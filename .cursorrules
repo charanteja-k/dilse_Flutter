@@ -10,6 +10,7 @@ This repository houses the brand-new, tactile, production Flutter UI targeting G
 - **Charan's Upstream Commits:** Charan is developing the core headless engine and initial skeletal structures on his local machine and pushing to this repository.
 - **Merge & Sync Invariant:** Always preserve Charan's commit integrity. Never overwrite or rebase away upstream commit history.
 - **Rule #10 (Remote Git Push Governance):** NEVER run `git push` automatically. Always work locally, write granular commits (`git commit`), and only run `git push` when the user explicitly commands you to push to remote.
+- **Rule #11 (Two-Phase Execution Protocol — Analyze First, Work Only on Command):** When the user presents references, PR data, feature designs, or architectural plans, HOLD YOUR HORSES. STRICTLY DO NOT modify, write, or refactor product code (`lib/`, `android/`, etc.). First perform thorough analysis, check readiness, and produce architectural documentation. ONLY begin implementing code when the user explicitly gives the command to work (e.g., *"Work"*, *"Implement"*, *"Proceed with coding"*).
 
 ---
 
@@ -81,4 +82,3 @@ Before claiming any task or feature is complete:
 2. `flutter analyze lib/` (must yield 0 errors, 0 warnings, 0 infos)
 3. `flutter test` (all unit and widget tests must pass 100%)
 4. Clean transient platform files: `git checkout -- linux/ macos/ windows/`
-
