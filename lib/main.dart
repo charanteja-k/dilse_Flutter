@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
+import 'core/storage/sqlite_music_database.dart';
 import 'core/theme/app_theme.dart';
 import 'data/datasources/local/audio_handler.dart';
 import 'data/datasources/local/audio_stream_buffer_manager.dart';
@@ -125,11 +126,20 @@ class DilseApp extends StatelessWidget {
               ),
         ),
 
-        ChangeNotifierProxyProvider<AudioRepository, HomeViewModel>(
-          create: (context) =>
-              HomeViewModel(audioRepository: context.read<AudioRepository>()),
-          update: (_, repo, previous) =>
-              previous ?? HomeViewModel(audioRepository: repo),
+        // Local Database for Liked Songs & LRU Playback History
+        Provider<SqliteMusicDatabase>(create: (_) => SqliteMusicDatabase()),
+
+        ChangeNotifierProxyProvider2<
+          AudioRepository,
+          SqliteMusicDatabase,
+          HomeViewModel
+        >(
+          create: (context) => HomeViewModel(
+            audioRepository: context.read<AudioRepository>(),
+            sqliteDb: context.read<SqliteMusicDatabase>(),
+          ),
+          update: (_, repo, db, previous) =>
+              previous ?? HomeViewModel(audioRepository: repo, sqliteDb: db),
         ),
 
         ChangeNotifierProxyProvider<AudioRepository, SearchViewModel>(
