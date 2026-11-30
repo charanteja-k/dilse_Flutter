@@ -128,16 +128,6 @@ class MiniPlayer extends StatelessWidget {
                       ),
                     ),
 
-                    // Skip Previous
-                    IconButton(
-                      icon: Icon(
-                        Icons.skip_previous_rounded,
-                        color: context.colors.textPrimary,
-                        size: context.sizes.iconMd,
-                      ),
-                      onPressed: () => context.read<AudioPlayerViewModel>().skipPrevious(),
-                    ),
-
                     // Play / Pause / Buffering Indicator
                     if (player.isBuffering)
                       Padding(
@@ -147,7 +137,7 @@ class MiniPlayer extends StatelessWidget {
                           height: context.sizes.iconMd,
                           child: CircularProgressIndicator(
                             strokeWidth: context.spacing.xxs,
-                            color: context.colors.brandRuby,
+                            color: context.colors.textPrimary,
                           ),
                         ),
                       )
@@ -155,9 +145,9 @@ class MiniPlayer extends StatelessWidget {
                       IconButton(
                         icon: Icon(
                           player.isPlaying
-                              ? Icons.pause_circle_filled_rounded
-                              : Icons.play_circle_filled_rounded,
-                          color: context.colors.brandRuby,
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: context.colors.textPrimary,
                           size: context.sizes.iconLg,
                         ),
                         onPressed: () => context.read<AudioPlayerViewModel>().togglePlayPause(),
@@ -181,7 +171,7 @@ class MiniPlayer extends StatelessWidget {
             LinearProgressIndicator(
               value: progress,
               backgroundColor: context.colors.cardDarkSurface,
-              valueColor: AlwaysStoppedAnimation<Color>(context.colors.brandRuby),
+              valueColor: AlwaysStoppedAnimation<Color>(context.colors.textPrimary),
               minHeight: context.spacing.xxs,
             ),
           ],

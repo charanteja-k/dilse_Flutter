@@ -34,6 +34,7 @@ class SongOptionsBottomSheet extends StatelessWidget {
     final player = context.watch<AudioPlayerViewModel>();
     final isLiked = player.isLiked(song.id);
     final isVinyl = player.artworkStyle == ArtworkStyle.vinyl;
+    final isWaveform = player.scrubberStyle == ScrubberStyle.waveform;
 
     return Container(
       padding: EdgeInsets.only(
@@ -50,8 +51,10 @@ class SongOptionsBottomSheet extends StatelessWidget {
           width: context.sizes.borderThin,
         ),
       ),
-      child: SafeArea(
-        top: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: SafeArea(
+          top: false,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -374,6 +377,27 @@ class SongOptionsBottomSheet extends StatelessWidget {
               },
             ),
 
+            // Action: Toggle Scrubber Style
+            ListTile(
+              leading: Icon(
+                isWaveform ? Icons.linear_scale_rounded : Icons.graphic_eq_rounded,
+                color: context.colors.textPrimary,
+                size: context.sizes.iconMd,
+              ),
+              title: Text(
+                isWaveform ? 'Switch to Minimalist Pill Scrubber' : 'Switch to Waveform Scrubber',
+                style: context.typography.titleMedium,
+              ),
+              subtitle: Text(
+                isWaveform ? 'Current: Monochrome Waveform' : 'Current: Apple Expanding Pill',
+                style: context.typography.captionMuted,
+              ),
+              onTap: () {
+                HapticFeedback.lightImpact();
+                context.read<AudioPlayerViewModel>().toggleScrubberStyle();
+              },
+            ),
+
             // Action: Equalizer
             ListTile(
               leading: Icon(
@@ -396,6 +420,7 @@ class SongOptionsBottomSheet extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

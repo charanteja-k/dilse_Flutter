@@ -16,11 +16,14 @@ export '../../../core/services/queue_calibrator.dart' show QueueMode, QueueTrack
 
 enum ArtworkStyle { card, vinyl }
 
+enum ScrubberStyle { applePill, waveform }
+
 /// ViewModel managing audio playback state, queue traversal, lyrics, equalizer, and driver interaction.
 /// Follows AGENTS.md Invariant 1 (Zero singletons, injected via Provider) and
 /// Invariant 3 (Strict MVVM, zero widget references, lifecycle cancellations).
 class AudioPlayerViewModel extends ChangeNotifier {
   static const String _queueModePrefKey = 'dilse_queue_mode_v1';
+  static const String _scrubberStylePrefKey = 'dilse_scrubber_style_v1';
 
   final SoLoudAudioDriver audioDriver;
   final QueueManager queueManager;
@@ -40,6 +43,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   bool get isAutoQueueLoading => _isAutoQueueLoading;
 
   ArtworkStyle _artworkStyle = ArtworkStyle.card;
+  ScrubberStyle _scrubberStyle = ScrubberStyle.applePill;
   QueueMode _queueMode = QueueMode.mix6040;
   final Map<String, QueueTrackBadge> _trackBadges = {};
 
@@ -108,6 +112,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     }
     _loadLikedSongs();
     _loadQueueModePreference();
+    _loadScrubberStylePreference();
     if (audioHandler != null) {
       audioHandler.onSkipToNext = skipNext;
       audioHandler.onSkipToPrevious = skipPrevious;
@@ -145,6 +150,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
       _trackBadges[songId] ?? QueueTrackBadge.discovery;
 
   ArtworkStyle get artworkStyle => _artworkStyle;
+  ScrubberStyle get scrubberStyle => _scrubberStyle;
   Set<String> get likedSongIds => Set.unmodifiable(_likedSongIds);
   bool isLiked(String songId) => _likedSongIds.contains(songId);
 
@@ -360,6 +366,42 @@ class AudioPlayerViewModel extends ChangeNotifier {
         ? ArtworkStyle.vinyl
         : ArtworkStyle.card;
     notifyListeners();
+  }
+
+  void setScrubberStyle(ScrubberStyle style) {
+    if (_scrubberStyle == style) return;
+    _scrubberStyle = style;
+    _saveScrubberStylePreference(style);
+    notifyListeners();
+  }
+
+  void toggleScrubberStyle() {
+    setScrubberStyle(
+      _scrubberStyle == ScrubberStyle.applePill
+          ? ScrubberStyle.waveform
+          : ScrubberStyle.applePill,
+    );
+  }
+
+  Future<void> _loadScrubberStylePreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_scrubberStylePrefKey);
+      if (saved != null) {
+        final parsed = ScrubberStyle.values.where((s) => s.name == saved);
+        if (parsed.isNotEmpty && parsed.first != _scrubberStyle) {
+          _scrubberStyle = parsed.first;
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveScrubberStylePreference(ScrubberStyle style) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_scrubberStylePrefKey, style.name);
+    } catch (_) {}
   }
 
   /// Sets the queue calibration mode, persists it, and immediately recalibrates upcoming tracks.

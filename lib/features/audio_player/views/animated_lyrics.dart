@@ -370,17 +370,8 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
           vertical: context.spacing.xs,
         ),
         decoration: BoxDecoration(
-          color: isSelected ? widget.vibrantColor : Colors.transparent,
+          color: isSelected ? context.colors.textPrimary : Colors.transparent,
           borderRadius: context.radius.asBorderRadiusFull,
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: widget.vibrantColor.withValues(alpha: 0.45),
-                    blurRadius: context.spacing.sm,
-                    offset: Offset(0, context.spacing.xxs),
-                  ),
-                ]
-              : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -389,9 +380,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
               icon,
               size: context.sizes.iconSm * 0.85,
               color: isSelected
-                  ? (widget.vibrantColor.computeLuminance() > 0.5
-                      ? context.colors.oledBackground
-                      : context.colors.textPrimary)
+                  ? context.colors.oledBackground
                   : context.colors.textSecondary,
             ),
             SizedBox(width: context.spacing.xs),
@@ -401,9 +390,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
                 fontSize: 12,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 color: isSelected
-                    ? (widget.vibrantColor.computeLuminance() > 0.5
-                        ? context.colors.oledBackground
-                        : context.colors.textPrimary)
+                    ? context.colors.oledBackground
                     : context.colors.textSecondary,
               ),
             ),
@@ -426,18 +413,10 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
             style: context.typography.headlineMedium.copyWith(
               color: isCurrent
                   ? context.colors.textPrimary
-                  : context.colors.textPrimary.withValues(alpha: 0.38),
+                  : context.colors.textSecondary.withValues(alpha: 0.52),
               fontSize: isCurrent ? 21.0 : 19.0,
               fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
               height: 1.35,
-              shadows: isCurrent
-                  ? [
-                      Shadow(
-                        color: widget.vibrantColor.withValues(alpha: 0.45),
-                        blurRadius: context.spacing.md,
-                      ),
-                    ]
-                  : null,
             ),
           ),
           SizedBox(height: context.spacing.xs),
@@ -446,8 +425,8 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
             textAlign: TextAlign.center,
             style: context.typography.bodyLarge.copyWith(
               color: isCurrent
-                  ? context.colors.textPrimary.withValues(alpha: 0.90)
-                  : context.colors.textSecondary.withValues(alpha: 0.35),
+                  ? context.colors.textPrimary.withValues(alpha: 0.88)
+                  : context.colors.textSecondary.withValues(alpha: 0.42),
               fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
               fontStyle: FontStyle.italic,
               letterSpacing: 0.2,
@@ -467,18 +446,10 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
       style: context.typography.headlineMedium.copyWith(
         color: isCurrent
             ? context.colors.textPrimary
-            : context.colors.textPrimary.withValues(alpha: 0.38),
+            : context.colors.textSecondary.withValues(alpha: 0.52),
         fontSize: isCurrent ? 22.0 : 20.0,
         fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
         height: 1.4,
-        shadows: isCurrent
-            ? [
-                Shadow(
-                  color: widget.vibrantColor.withValues(alpha: 0.45),
-                  blurRadius: context.spacing.md,
-                ),
-              ]
-            : null,
       ),
     );
   }
