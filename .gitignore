@@ -50,3 +50,8 @@ AGENTS.md
 # Scratch / Experimentation Scripts
 scratch/
 
+# Android Release Signing Secrets
+android/key.properties
+*.jks
+*.keystore
+

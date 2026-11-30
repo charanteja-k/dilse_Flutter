@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dilse/core/services/queue_calibrator.dart';
 import 'package:dilse/data/models/song_model.dart';
+import 'package:dilse/data/models/song_play_stats_model.dart';
 
 void main() {
   group('QueueCalibrator Unit Tests', () {
@@ -115,25 +116,128 @@ void main() {
       ),
     ];
 
-    test('Blend mode accurately paces discoveries and familiar anchors', () {
+    test('60/40 mode accurately paces AI discoveries and weighted known anchors', () {
+      final weightedKnown = [
+        SongModel(
+          id: 'wk_1',
+          title: 'Inkem Inkem Inkem Kaavaale',
+          artist: 'Sid Sriram',
+          album: 'Geetha Govindam',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: const Duration(seconds: 260),
+        ),
+        SongModel(
+          id: 'wk_2',
+          title: 'Buttabomma',
+          artist: 'Armaan Malik',
+          album: 'Ala Vaikunthapurramuloo',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: const Duration(seconds: 200),
+        ),
+      ];
+
       final calibrated = calibrator.calibrate(
         seedSong: seedSong,
         rawCandidates: rawCandidates,
-        mode: QueueMode.blend,
+        mode: QueueMode.mix6040,
         userLikedSongs: likedSongs,
         userHistory: historySongs,
+        userPlayStats: const [
+          SongPlayStatsModel(
+            songId: 'wk_1',
+            title: 'Inkem Inkem Inkem Kaavaale',
+            artist: 'Sid Sriram',
+            playCount: 15,
+            completedCount: 10,
+          ),
+        ],
+        weightedKnownPool: weightedKnown,
       );
 
       expect(calibrated.isNotEmpty, isTrue);
-      // Verify badges are assigned
-      final sidSriramTrack = calibrated.firstWhere((t) => t.song.title == 'Maate Vinadhuga');
-      expect(sidSriramTrack.badge, equals(QueueTrackBadge.topArtist));
+      // First tracks must come from AI discovery (unknown pool)
+      expect(calibrated.first.badge, equals(QueueTrackBadge.discovery));
+      // Weighted known pool must be interleaved inside the queue
+      expect(calibrated.any((t) => t.song.id == 'wk_1'), isTrue);
+      expect(calibrated.any((t) => t.song.id == 'wk_2'), isTrue);
+    });
 
-      final sarangaDariya = calibrated.firstWhere((t) => t.song.title == 'Saranga Dariya');
-      expect(sarangaDariya.badge, equals(QueueTrackBadge.discovery));
+    test('AI Queue mode preserves raw candidate order with normalized title dedup', () {
+      final rawWithVariant = [
+        SongModel(
+          id: 'dup_seed',
+          title: 'Chuttamalle (From "Devara")',
+          artist: 'Shilpa Rao',
+          album: 'DilSe Radio',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: const Duration(seconds: 220),
+        ),
+        ...rawCandidates,
+      ];
 
-      final aasaKooda = calibrated.firstWhere((t) => t.song.title == 'Aasa Kooda');
-      expect(aasaKooda.badge, equals(QueueTrackBadge.similarVibe));
+      final calibrated = calibrator.calibrate(
+        seedSong: seedSong,
+        rawCandidates: rawWithVariant,
+        mode: QueueMode.aiQueue,
+      );
+
+      expect(calibrated.any((t) => t.song.id == 'dup_seed'), isFalse);
+      expect(calibrated.first.song.id, equals('c_1'));
+      expect(calibrated.length, equals(rawCandidates.length));
+    });
+
+    test('DilSe Radio placeholder album never poisons English tracks as Hindi', () {
+      final englishSeed = SongModel(
+        id: 'en_seed',
+        title: 'Shape of You',
+        artist: 'Ed Sheeran',
+        album: 'Divide',
+        thumbnailUrl: '',
+        streamUrl: '',
+        duration: const Duration(seconds: 233),
+      );
+      final radioCandidates = [
+        SongModel(
+          id: 'en_1',
+          title: 'Levitating',
+          artist: 'Dua Lipa',
+          album: 'DilSe Radio',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: const Duration(seconds: 203),
+        ),
+        SongModel(
+          id: 'en_2',
+          title: 'Starboy',
+          artist: 'The Weeknd',
+          album: 'DilSe Radio',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: const Duration(seconds: 230),
+        ),
+        SongModel(
+          id: 'hi_1',
+          title: 'Kesariya',
+          artist: 'Arijit Singh',
+          album: 'DilSe Radio',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: const Duration(seconds: 240),
+        ),
+      ];
+
+      final calibrated = calibrator.calibrate(
+        seedSong: englishSeed,
+        rawCandidates: radioCandidates,
+        mode: QueueMode.singleLanguage,
+      );
+
+      expect(calibrated.any((t) => t.song.id == 'en_1'), isTrue);
+      expect(calibrated.any((t) => t.song.id == 'en_2'), isTrue);
+      expect(calibrated.any((t) => t.song.id == 'hi_1'), isFalse);
     });
 
     test('Single language mode strictly quarantines off-language tracks', () {
@@ -214,11 +318,11 @@ void main() {
       expect(calibrated.every((t) => t.song.title == 'Shape of You' || t.song.title == 'Save Your Tears'), isTrue);
     });
 
-    test('Discover mode prioritizes fresh discoveries', () {
+    test('Single language keeps strict same-language tracks in order', () {
       final calibrated = calibrator.calibrate(
         seedSong: seedSong,
         rawCandidates: rawCandidates,
-        mode: QueueMode.discover,
+        mode: QueueMode.singleLanguage,
         userLikedSongs: likedSongs,
         userHistory: historySongs,
       );

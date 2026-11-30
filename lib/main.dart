@@ -7,12 +7,15 @@ import 'package:provider/provider.dart';
 import 'core/theme/app_theme.dart';
 import 'data/datasources/local/audio_handler.dart';
 import 'data/datasources/local/audio_stream_buffer_manager.dart';
+import 'data/datasources/local/play_telemetry_datasource.dart';
 import 'data/datasources/local/queue_manager.dart';
 import 'data/datasources/local/soloud_audio_driver.dart';
 import 'data/datasources/remote/cloudflare_edge_datasource.dart';
 import 'data/datasources/remote/github_update_datasource.dart';
 import 'data/repositories/audio_repository.dart';
 import 'data/repositories/audio_repository_impl.dart';
+import 'data/repositories/telemetry_repository.dart';
+import 'data/repositories/telemetry_repository_impl.dart';
 import 'data/repositories/update_repository.dart';
 import 'data/repositories/update_repository_impl.dart';
 import 'data/datasources/local/storage_datasource.dart';
@@ -107,27 +110,38 @@ class DilseApp extends StatelessWidget {
           create: (_) => StorageDatasourceImpl(),
         ),
 
+        // Play Telemetry Datasource & Repository (Swap Local -> Firestore cleanly here)
+        Provider<PlayTelemetryDatasource>(
+          create: (_) => LocalPlayTelemetryDatasourceImpl(),
+        ),
+        ProxyProvider<PlayTelemetryDatasource, TelemetryRepository>(
+          update: (context, ds, previous) =>
+              previous ?? TelemetryRepositoryImpl(datasource: ds),
+        ),
+
         // Queue Manager
         Provider<QueueManager>(
           create: (_) => QueueManager(),
         ),
 
         // ViewModels
-        ChangeNotifierProxyProvider4<SoLoudAudioDriver, QueueManager, AudioRepository, StorageDatasource, AudioPlayerViewModel>(
+        ChangeNotifierProxyProvider5<SoLoudAudioDriver, QueueManager, AudioRepository, StorageDatasource, TelemetryRepository, AudioPlayerViewModel>(
           create: (context) => AudioPlayerViewModel(
             audioDriver: context.read<SoLoudAudioDriver>(),
             queueManager: context.read<QueueManager>(),
             audioRepository: context.read<AudioRepository>(),
             storageDatasource: context.read<StorageDatasource>(),
+            telemetryRepository: context.read<TelemetryRepository>(),
             audioHandler: audioHandler,
           ),
-          update: (_, driver, queue, repo, storage, previous) =>
+          update: (_, driver, queue, repo, storage, telemetry, previous) =>
               previous ??
               AudioPlayerViewModel(
                 audioDriver: driver,
                 queueManager: queue,
                 audioRepository: repo,
                 storageDatasource: storage,
+                telemetryRepository: telemetry,
                 audioHandler: audioHandler,
               ),
         ),

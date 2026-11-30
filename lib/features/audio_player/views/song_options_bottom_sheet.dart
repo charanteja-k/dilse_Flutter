@@ -327,25 +327,17 @@ class SongOptionsBottomSheet extends StatelessWidget {
                   children: [
                     _buildModeChip(
                       context: context,
-                      label: 'Blend Languages',
-                      icon: Icons.language_rounded,
-                      mode: QueueMode.blend,
+                      label: '60 / 40',
+                      icon: Icons.tune_rounded,
+                      mode: QueueMode.mix6040,
                       activeMode: player.queueMode,
                     ),
                     SizedBox(width: context.spacing.xs),
                     _buildModeChip(
                       context: context,
-                      label: 'Discover',
-                      icon: Icons.explore_rounded,
-                      mode: QueueMode.discover,
-                      activeMode: player.queueMode,
-                    ),
-                    SizedBox(width: context.spacing.xs),
-                    _buildModeChip(
-                      context: context,
-                      label: 'Familiar',
-                      icon: Icons.favorite_rounded,
-                      mode: QueueMode.familiar,
+                      label: 'AI Queue',
+                      icon: Icons.auto_awesome_rounded,
+                      mode: QueueMode.aiQueue,
                       activeMode: player.queueMode,
                     ),
                     SizedBox(width: context.spacing.xs),
@@ -467,12 +459,10 @@ class SongOptionsBottomSheet extends StatelessWidget {
 
   IconData _getQueueModeIcon(QueueMode mode) {
     switch (mode) {
-      case QueueMode.blend:
-        return Icons.language_rounded;
-      case QueueMode.discover:
-        return Icons.explore_rounded;
-      case QueueMode.familiar:
-        return Icons.favorite_rounded;
+      case QueueMode.mix6040:
+        return Icons.tune_rounded;
+      case QueueMode.aiQueue:
+        return Icons.auto_awesome_rounded;
       case QueueMode.singleLanguage:
         return Icons.lock_outline_rounded;
     }
@@ -480,12 +470,10 @@ class SongOptionsBottomSheet extends StatelessWidget {
 
   String _getQueueModeTitle(QueueMode mode) {
     switch (mode) {
-      case QueueMode.blend:
-        return 'Blend Languages';
-      case QueueMode.discover:
-        return 'Discover';
-      case QueueMode.familiar:
-        return 'Familiar';
+      case QueueMode.mix6040:
+        return '60 / 40';
+      case QueueMode.aiQueue:
+        return 'AI Queue';
       case QueueMode.singleLanguage:
         return 'Single Language';
     }
@@ -493,14 +481,12 @@ class SongOptionsBottomSheet extends StatelessWidget {
 
   String _getQueueModeRatio(QueueMode mode) {
     switch (mode) {
-      case QueueMode.blend:
-        return '60/40 Blend';
-      case QueueMode.discover:
-        return '70/30 Exploration';
-      case QueueMode.familiar:
-        return '40/60 Comfort';
+      case QueueMode.mix6040:
+        return '60% Discovery / 40% Taste';
+      case QueueMode.aiQueue:
+        return 'Pure Google ML Radio';
       case QueueMode.singleLanguage:
-        return '100% Strict Match';
+        return '100% Native Radio';
     }
   }
 }

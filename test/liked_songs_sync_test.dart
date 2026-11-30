@@ -64,6 +64,53 @@ class FakeAudioDriver implements SoLoudAudioDriver {
 
 class FakeAudioRepo implements AudioRepository {
   @override
+  Future<List<SongModel>> generateAlgorithmicQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async {
+    return [
+      seedSong,
+      const SongModel(
+        id: 'ai_1',
+        title: 'AI Track One',
+        artist: 'The Weeknd',
+        album: 'After Hours',
+        thumbnailUrl: '',
+        streamUrl: '',
+        duration: Duration(seconds: 200),
+      ),
+      const SongModel(
+        id: 'ai_2',
+        title: 'AI Track Two',
+        artist: 'Ed Sheeran',
+        album: 'Divide',
+        thumbnailUrl: '',
+        streamUrl: '',
+        duration: Duration(seconds: 210),
+      ),
+    ];
+  }
+
+  @override
+  Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async {
+    return [
+      seedSong,
+      const SongModel(
+        id: 'jio_1',
+        title: 'Inkem Inkem',
+        artist: 'Sid Sriram',
+        album: 'Geetha Govindam',
+        thumbnailUrl: '',
+        streamUrl: '',
+        duration: Duration(seconds: 220),
+      ),
+    ];
+  }
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -125,7 +172,7 @@ void main() {
     libraryVm.dispose();
   });
 
-  test('AudioPlayerViewModel cycleQueueMode smoothly cycles through all 4 QueueModes', () {
+  test('AudioPlayerViewModel cycleQueueMode smoothly cycles through all 3 QueueModes and updates queue', () async {
     final storage = MockStorageDatasource();
     final queueManager = QueueManager();
 
@@ -136,24 +183,27 @@ void main() {
       storageDatasource: storage,
     );
 
-    // Initial default is blend
-    expect(playerVm.queueMode, equals(QueueMode.blend));
+    queueManager.setQueue([sampleSong], initialIndex: 0);
 
-    // 1st cycle -> discover
-    expect(playerVm.cycleQueueMode(), equals(QueueMode.discover));
-    expect(playerVm.queueMode, equals(QueueMode.discover));
+    // Initial default is mix6040
+    expect(playerVm.queueMode, equals(QueueMode.mix6040));
 
-    // 2nd cycle -> familiar
-    expect(playerVm.cycleQueueMode(), equals(QueueMode.familiar));
-    expect(playerVm.queueMode, equals(QueueMode.familiar));
+    // 1st cycle -> aiQueue
+    expect(playerVm.cycleQueueMode(), equals(QueueMode.aiQueue));
+    expect(playerVm.queueMode, equals(QueueMode.aiQueue));
+    await Future.delayed(const Duration(milliseconds: 30));
+    expect(playerVm.queue.any((s) => s.id == 'ai_1'), isTrue);
 
-    // 3rd cycle -> singleLanguage
+    // 2nd cycle -> singleLanguage
     expect(playerVm.cycleQueueMode(), equals(QueueMode.singleLanguage));
     expect(playerVm.queueMode, equals(QueueMode.singleLanguage));
+    await Future.delayed(const Duration(milliseconds: 30));
+    expect(playerVm.queue.any((s) => s.id == 'jio_1'), isTrue);
+    expect(playerVm.queue.any((s) => s.id == 'ai_1'), isFalse);
 
-    // 4th cycle -> blend
-    expect(playerVm.cycleQueueMode(), equals(QueueMode.blend));
-    expect(playerVm.queueMode, equals(QueueMode.blend));
+    // 3rd cycle -> mix6040
+    expect(playerVm.cycleQueueMode(), equals(QueueMode.mix6040));
+    expect(playerVm.queueMode, equals(QueueMode.mix6040));
 
     playerVm.dispose();
   });

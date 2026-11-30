@@ -1,7 +1,9 @@
+import 'package:dilse/core/services/queue_calibrator.dart';
 import 'package:dilse/data/datasources/remote/cloudflare_edge_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
+import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 
 /// Implementation of AudioRepository.
@@ -26,20 +28,20 @@ class AudioRepositoryImpl implements AudioRepository {
     // 1. Fetch search results with requested limit
     final rawResults = await remoteDatasource.searchSongs(query, limit: limit, page: page);
 
-    // 2. Client-side fast deduplication: suppress identical title + artist playlist clones
-    final seenKeys = <String>{};
+    // 2. Background-normalized deduplication with cleanest-title-wins replacement
     final List<SongModel> distinctSongs = [];
+    final Map<String, List<int>> indicesByTitleKey = {};
 
     for (final song in rawResults) {
-      final key = '${song.title.trim()}:::${song.artist.trim()}';
-      if (!seenKeys.contains(key)) {
-        seenKeys.add(key);
-        distinctSongs.add(song);
-      }
+      _insertOrUpgradeSearchSong(
+        candidate: song,
+        distinctSongs: distinctSongs,
+        indicesByTitleKey: indicesByTitleKey,
+      );
     }
 
     // 3. Smart enrichment: if duplicate clones were removed, pull top artist tracks
-    // to fill the list up to the requested limit so the user has full variety.
+    // to fill the list up to the requested limit using the exact same deduplication logic.
     if (distinctSongs.isNotEmpty && distinctSongs.length < limit) {
       final primaryArtist = distinctSongs.first.artist.split(RegExp(r'[,/|&]')).first.trim();
       if (primaryArtist.isNotEmpty && !primaryArtist.toLowerCase().contains('unknown')) {
@@ -47,18 +49,144 @@ class AudioRepositoryImpl implements AudioRepository {
           final neededCount = limit - distinctSongs.length;
           final artistResults = await remoteDatasource.searchSongs(primaryArtist, limit: neededCount + 5, page: 1);
           for (final song in artistResults) {
-            final key = '${song.title.trim()}:::${song.artist.trim()}';
-            if (!seenKeys.contains(key)) {
-              seenKeys.add(key);
-              distinctSongs.add(song);
-              if (distinctSongs.length >= limit) break;
-            }
+            _insertOrUpgradeSearchSong(
+              candidate: song,
+              distinctSongs: distinctSongs,
+              indicesByTitleKey: indicesByTitleKey,
+              maxCount: limit,
+            );
+            if (distinctSongs.length >= limit) break;
           }
         } catch (_) {}
       }
     }
 
     return distinctSongs;
+  }
+
+  void _insertOrUpgradeSearchSong({
+    required SongModel candidate,
+    required List<SongModel> distinctSongs,
+    required Map<String, List<int>> indicesByTitleKey,
+    int? maxCount,
+  }) {
+    final titleKey = _searchComparisonKey(candidate.title);
+    if (titleKey.isEmpty) return;
+
+    final candidateArtists = _extractArtistTokens(candidate.artist);
+    final candidateIndices = indicesByTitleKey[titleKey];
+
+    if (candidateIndices != null) {
+      for (final idx in candidateIndices) {
+        final existing = distinctSongs[idx];
+        final existingArtists = _extractArtistTokens(existing.artist);
+
+        final artistsOverlap = candidateArtists.isEmpty ||
+            existingArtists.isEmpty ||
+            candidateArtists.intersection(existingArtists).isNotEmpty;
+
+        final durA = existing.duration.inSeconds;
+        final durB = candidate.duration.inSeconds;
+        final durationsMatch = durA <= 0 || durB <= 0 || (durA - durB).abs() <= 5;
+
+        if (artistsOverlap && durationsMatch) {
+          // Collision confirmed: replace in place if candidate has a cleaner title
+          if (_isCleanerSearchTitle(candidate, existing)) {
+            distinctSongs[idx] = candidate;
+          }
+          return;
+        }
+      }
+    }
+
+    if (maxCount != null && distinctSongs.length >= maxCount) return;
+
+    final newIdx = distinctSongs.length;
+    distinctSongs.add(candidate);
+    indicesByTitleKey.putIfAbsent(titleKey, () => []).add(newIdx);
+  }
+
+  static final RegExp _releaseClutterPattern = RegExp(
+    r'(\(|\[)\s*(?:from\b|original\s+motion\s+picture\s+soundtrack|soundtrack|ost|motion\s+picture|film\s+version|movie\s+version|video\s+version|full\s+(?:song|audio|video)|audio\s+song|lyrics?|lyrical|telugu|hindi|tamil|punjabi|malayalam|kannada|english|feat\.?|ft\.?)[^\)\]]*(\)|\])'
+    r'|\s*[-–—|:]\s*(?:from\s*["\x27]?[^"\x27]+["\x27]?|original\s+motion\s+picture\s+soundtrack).*$'
+    r'|\b(?:feat\.?|ft\.?)\s+[^(\[\-–—]+',
+    caseSensitive: false,
+  );
+
+  static const List<String> _preservedVariants = [
+    'remix',
+    'lofi',
+    'lo-fi',
+    'unplugged',
+    'acoustic',
+    'reprise',
+    'slowed',
+    'reverb',
+    'live',
+    'instrumental',
+    'sped up',
+    'mashup',
+    'karaoke',
+    'cover',
+  ];
+
+  static String _searchComparisonKey(String rawTitle) {
+    final normalized = rawTitle
+        .replaceAll('“', '"')
+        .replaceAll('”', '"')
+        .replaceAll('‘', "'")
+        .replaceAll('’', "'")
+        .toLowerCase();
+
+    // Extract genuine musical variant markers before stripping release clutter
+    final activeVariants = <String>[];
+    for (final v in _preservedVariants) {
+      if (RegExp('(^|[^a-z0-9])${RegExp.escape(v)}([^a-z0-9]|\$)').hasMatch(normalized)) {
+        activeVariants.add(v == 'lo-fi' ? 'lofi' : v);
+      }
+    }
+
+    var stripped = normalized.replaceAll(_releaseClutterPattern, ' ');
+    // Also remove variant words wrapped in brackets/parens if we extracted them,
+    // wait: keep base clean while appending sorted variant tokens as suffix
+    stripped = stripped
+        .replaceAll(RegExp(r'[\(\)\[\]]'), ' ')
+        .replaceAll(RegExp(r'[-–—|:]+\s*$'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    if (stripped.isEmpty) {
+      stripped = normalized.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+
+    if (activeVariants.isEmpty) return stripped;
+    final uniqueSorted = activeVariants.toSet().toList()..sort();
+    return '$stripped::${uniqueSorted.join("::")}';
+  }
+
+  static Set<String> _extractArtistTokens(String artistStr) {
+    if (artistStr.trim().isEmpty) return const {};
+    final lower = artistStr.toLowerCase();
+    final parts = lower.split(RegExp(r'[,&/;]+|\b(?:feat\.?|ft\.?|with)\b'));
+    final tokens = <String>{};
+    for (final part in parts) {
+      final clean = part.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (clean.isNotEmpty &&
+          clean != 'unknown artist' &&
+          clean != 'unknown' &&
+          clean != 'various artists') {
+        tokens.add(clean);
+      }
+    }
+    return tokens;
+  }
+
+  static bool _isCleanerSearchTitle(SongModel candidate, SongModel existing) {
+    final candHasClutter = _releaseClutterPattern.hasMatch(candidate.title);
+    final existHasClutter = _releaseClutterPattern.hasMatch(existing.title);
+    if (!candHasClutter && existHasClutter) return true;
+    if (candHasClutter && !existHasClutter) return false;
+    return candidate.title.trim().length < existing.title.trim().length;
   }
 
   @override
@@ -107,7 +235,7 @@ class AudioRepositoryImpl implements AudioRepository {
     }
 
     final List<SongModel> queue = [seedSong];
-    final seenTitles = <String>{seedSong.title.toLowerCase().trim()};
+    final seenTitles = <String>{_normalizeTitleKey(seedSong.title)};
 
     // Fallback Tier 2: If YouTube Music radio graph still returned empty,
     // populate queue using JioSaavn search on primary artist or title keywords
@@ -116,8 +244,8 @@ class AudioRepositoryImpl implements AudioRepository {
       try {
         final fallbackSongs = await searchSongs(fallbackTerm, limit: limit);
         for (final song in fallbackSongs) {
-          final cleanKey = song.title.toLowerCase().trim();
-          if (song.id != seedSong.id && !seenTitles.contains(cleanKey)) {
+          final cleanKey = _normalizeTitleKey(song.title);
+          if (song.id != seedSong.id && cleanKey.isNotEmpty && !seenTitles.contains(cleanKey)) {
             seenTitles.add(cleanKey);
             queue.add(song);
             if (queue.length >= limit) break;
@@ -136,8 +264,8 @@ class AudioRepositoryImpl implements AudioRepository {
       final rawDuration = track['duration'];
 
       if (id.isEmpty || title.isEmpty) continue;
-      final cleanTitleKey = title.toLowerCase().trim();
-      if (seenTitles.contains(cleanTitleKey)) continue;
+      final cleanTitleKey = _normalizeTitleKey(title);
+      if (cleanTitleKey.isEmpty || seenTitles.contains(cleanTitleKey)) continue;
       seenTitles.add(cleanTitleKey);
 
       Duration parsedDur = Duration.zero;
@@ -194,6 +322,165 @@ class AudioRepositoryImpl implements AudioRepository {
     }
 
     return queue;
+  }
+
+  @override
+  Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async {
+    final targetCount = (limit - 1).clamp(1, 49);
+    final raw = await remoteDatasource.fetchJioSaavnWebRadio([seedSong], limit: targetCount);
+    final seedLang = QueueCalibrator.inferSongLanguage(seedSong);
+
+    final List<SongModel> queue = [seedSong];
+    final seenTitles = <String>{_normalizeTitleKey(seedSong.title)};
+
+    if (raw.isNotEmpty) {
+      // Check majority language in JioSaavn's own native tags as ground-truth fallback
+      String effectiveLang = seedLang;
+      if (effectiveLang == 'unknown') {
+        final langCounts = <String, int>{};
+        for (final item in raw) {
+          if (item.language != 'unknown') {
+            langCounts[item.language] = (langCounts[item.language] ?? 0) + 1;
+          }
+        }
+        if (langCounts.isNotEmpty) {
+          effectiveLang = langCounts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+        }
+      }
+
+      for (final item in raw) {
+        final key = _normalizeTitleKey(item.song.title);
+        if (key.isEmpty || seenTitles.contains(key)) continue;
+        if (effectiveLang != 'unknown' &&
+            item.language != 'unknown' &&
+            item.language != effectiveLang) {
+          continue;
+        }
+        seenTitles.add(key);
+        queue.add(item.song);
+        if (queue.length >= limit) break;
+      }
+      return queue;
+    }
+
+    // Fallback: if JioSaavn WebRadio cannot match an obscure YouTube-only track,
+    // use Google ML radio filtered cleanly via QueueCalibrator's fixed detector.
+    return generateAlgorithmicQueue(seedSong: seedSong, limit: limit);
+  }
+
+  @override
+  Future<List<SongModel>> fetchProportionalWeightedKnownPool({
+    required List<SongPlayStatsModel> topPlayedStats,
+    int targetCount = 15,
+  }) async {
+    if (topPlayedStats.isEmpty || targetCount <= 0) return const [];
+
+    // Take up to Top 5 locally played songs and group by language bucket
+    final top5 = topPlayedStats.take(5).toList();
+    final buckets = <String, List<SongPlayStatsModel>>{};
+    for (final stat in top5) {
+      final lang = stat.language.isNotEmpty ? stat.language : 'unknown';
+      buckets.putIfAbsent(lang, () => []).add(stat);
+    }
+
+    // Compute exact proportional slot allocation per language group summing to targetCount
+    final totalEntries = top5.length;
+    final entries = buckets.entries.toList();
+    final allocations = <String, int>{};
+    int allocated = 0;
+
+    for (int i = 0; i < entries.length; i++) {
+      final lang = entries[i].key;
+      final count = entries[i].value.length;
+      if (i == entries.length - 1) {
+        allocations[lang] = (targetCount - allocated).clamp(1, targetCount);
+      } else {
+        final share = ((count / totalEntries) * targetCount).round().clamp(1, targetCount - allocated);
+        allocations[lang] = share;
+        allocated += share;
+      }
+    }
+
+    // Query JioSaavn WebRadio in parallel per language bucket (Case 2)
+    final futures = entries.map((entry) async {
+      final lang = entry.key;
+      final stats = entry.value;
+      final quota = allocations[lang] ?? 0;
+      if (quota <= 0) return <SongModel>[];
+
+      final seedModels = stats
+          .map((s) => SongModel(
+                id: s.songId,
+                title: s.title,
+                artist: s.artist,
+                album: s.album,
+                thumbnailUrl: s.thumbnailUrl,
+                streamUrl: '',
+                duration: Duration.zero,
+                source: 'local_telemetry',
+              ))
+          .toList();
+
+      final radioItems = await remoteDatasource.fetchJioSaavnWebRadio(
+        seedModels,
+        limit: quota + 6,
+      );
+
+      final bucketSongs = <SongModel>[];
+      final seen = <String>{};
+
+      // Include the top-played tracks themselves first, then their JioSaavn WebRadio expansions
+      for (final s in seedModels) {
+        final key = _normalizeTitleKey(s.title);
+        if (key.isNotEmpty && seen.add(key)) {
+          bucketSongs.add(s);
+          if (bucketSongs.length >= quota) break;
+        }
+      }
+
+      for (final item in radioItems) {
+        if (bucketSongs.length >= quota) break;
+        if (lang != 'unknown' && item.language != 'unknown' && item.language != lang) {
+          continue;
+        }
+        final key = _normalizeTitleKey(item.song.title);
+        if (key.isNotEmpty && seen.add(key)) {
+          bucketSongs.add(item.song);
+        }
+      }
+
+      return bucketSongs;
+    });
+
+    final perBucketResults = await Future.wait(futures);
+
+    // Round-robin interleave across language buckets so languages distribute smoothly
+    final combined = <SongModel>[];
+    final seenGlobal = <String>{};
+    int maxLen = 0;
+    for (final b in perBucketResults) {
+      if (b.length > maxLen) maxLen = b.length;
+    }
+    for (int i = 0; i < maxLen; i++) {
+      for (final b in perBucketResults) {
+        if (i < b.length) {
+          final key = _normalizeTitleKey(b[i].title);
+          if (key.isNotEmpty && seenGlobal.add(key)) {
+            combined.add(b[i]);
+            if (combined.length >= targetCount) return combined;
+          }
+        }
+      }
+    }
+    return combined;
+  }
+
+  static String _normalizeTitleKey(String raw) {
+    final cleaned = _cleanSeedTitle(raw).toLowerCase().trim();
+    return cleaned.isNotEmpty ? cleaned : raw.toLowerCase().trim();
   }
 
   @override

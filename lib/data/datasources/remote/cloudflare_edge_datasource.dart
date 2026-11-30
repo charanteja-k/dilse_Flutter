@@ -15,6 +15,10 @@ abstract class CloudflareEdgeDatasource {
   Future<SongModel?> resolveSingleTrack(String title, {String? artist});
   Future<List<SongModel>> getRecommendations({String query = 'telugu', int limit = 15});
   Future<List<Map<String, dynamic>>> fetchYtmRadioTracks(String seedQuery, {int limit = 50});
+  Future<List<({SongModel song, String language})>> fetchJioSaavnWebRadio(
+    List<SongModel> seedSongs, {
+    int limit = 49,
+  });
   Future<({String? plainLyrics, String? syncedLyrics})> fetchLyrics({
     required String title,
     String? artist,
@@ -292,6 +296,121 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
       }
     }
     return [];
+  }
+
+  @override
+  Future<List<({SongModel song, String language})>> fetchJioSaavnWebRadio(
+    List<SongModel> seedSongs, {
+    int limit = 49,
+  }) async {
+    if (seedSongs.isEmpty) return [];
+    try {
+      // Resolve JioSaavn song IDs in parallel for seeds that came from YouTube/Spotify/etc.
+      final resolvedIds = await Future.wait(
+        seedSongs.map((seed) => _resolveJioSaavnPid(seed)),
+      );
+      final jioIds = resolvedIds.whereType<String>().where((id) => id.isNotEmpty).toList();
+      if (jioIds.isEmpty) return [];
+
+      final stUri = Uri.parse(
+        'https://www.jiosaavn.com/api.php?__call=webradio.createEntityStation&_format=json&_marker=0&api_version=4&ctx=android&entity_id=${Uri.encodeComponent(jsonEncode(jioIds))}&entity_type=queue',
+      );
+      final stRes = await client
+          .get(stUri, headers: {'User-Agent': 'Mozilla/5.0'})
+          .timeout(const Duration(seconds: 8));
+      if (stRes.statusCode != 200) return [];
+
+      final stJson = jsonDecode(stRes.body);
+      final stationId = stJson is Map ? (stJson['stationid'] ?? '').toString() : '';
+      if (stationId.isEmpty) return [];
+
+      final wsUri = Uri.parse(
+        'https://www.jiosaavn.com/api.php?__call=webradio.getSong&_format=json&_marker=0&api_version=4&ctx=android&stationid=${Uri.encodeComponent(stationId)}&k=$limit&next=1',
+      );
+      final wsRes = await client
+          .get(wsUri, headers: {'User-Agent': 'Mozilla/5.0'})
+          .timeout(const Duration(seconds: 10));
+      if (wsRes.statusCode != 200) return [];
+
+      final wsJson = jsonDecode(wsRes.body);
+      if (wsJson is! Map) return [];
+
+      final tracks = <({SongModel song, String language})>[];
+      for (final entry in wsJson.values) {
+        if (entry is! Map || entry['song'] is! Map) continue;
+        final map = Map<String, dynamic>.from(entry['song'] as Map);
+        final title = _unescapeHtml((map['title'] ?? '').toString()).trim();
+        final id = (map['id'] ?? '').toString().trim();
+        if (title.isEmpty || id.isEmpty) continue;
+
+        final moreInfo = map['more_info'] is Map ? map['more_info'] as Map : const {};
+        final artistMap = moreInfo['artistMap'] is Map ? moreInfo['artistMap'] as Map : const {};
+        final primaryList = artistMap['primary_artists'] is List ? artistMap['primary_artists'] as List : const [];
+        final primaryNames = primaryList
+            .whereType<Map>()
+            .map((a) => _unescapeHtml((a['name'] ?? '').toString()))
+            .where((n) => n.isNotEmpty)
+            .toList();
+
+        final artist = primaryNames.isNotEmpty
+            ? primaryNames.join(', ')
+            : _unescapeHtml((map['subtitle'] ?? 'Unknown Artist').toString());
+        final album = _unescapeHtml((moreInfo['album'] ?? map['album'] ?? '').toString());
+        final durSec = int.tryParse((moreInfo['duration'] ?? map['duration'] ?? '0').toString()) ?? 0;
+
+        String thumb = (map['image'] ?? '').toString();
+        if (thumb.contains('150x150')) {
+          thumb = thumb.replaceAll('150x150', '500x500');
+        } else if (thumb.contains('50x50')) {
+          thumb = thumb.replaceAll('50x50', '500x500');
+        }
+
+        final nativeLang = (map['language'] ?? 'unknown').toString().toLowerCase().trim();
+
+        tracks.add((
+          song: SongModel(
+            id: id,
+            title: title,
+            artist: artist,
+            album: album,
+            thumbnailUrl: thumb,
+            streamUrl: '',
+            duration: Duration(seconds: durSec),
+            source: 'jiosaavn_webradio',
+            bitrate: '320kbps',
+          ),
+          language: nativeLang.isEmpty ? 'unknown' : nativeLang,
+        ));
+      }
+      return tracks;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<String?> _resolveJioSaavnPid(SongModel seed) async {
+    final isJioSource = seed.source == 'jiosaavn' || seed.source == 'jiosaavn_webradio';
+    if (isJioSource && seed.id.isNotEmpty && seed.id.length <= 12) {
+      return seed.id;
+    }
+    try {
+      final primaryArtist = seed.artist.split(RegExp(r'[,/|&]')).first.trim();
+      final q = Uri.encodeComponent('${seed.title} $primaryArtist'.trim());
+      final sUri = Uri.parse(
+        'https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=1&p=1&q=$q',
+      );
+      final sRes = await client
+          .get(sUri, headers: {'User-Agent': 'Mozilla/5.0'})
+          .timeout(const Duration(seconds: 6));
+      if (sRes.statusCode == 200) {
+        final sJson = jsonDecode(sRes.body);
+        final results = (sJson is Map ? sJson['results'] : null) as List?;
+        if (results != null && results.isNotEmpty && results.first is Map) {
+          return (results.first['id'] ?? '').toString();
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   static const Map<String, String> _ytmHeaders = {

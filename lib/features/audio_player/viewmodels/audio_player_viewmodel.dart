@@ -6,7 +6,9 @@ import '../../../data/datasources/local/queue_manager.dart';
 import '../../../data/datasources/local/soloud_audio_driver.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/repositories/audio_repository.dart';
+import '../../../data/repositories/telemetry_repository.dart';
 import '../../../core/services/queue_calibrator.dart';
 
 export '../../../data/datasources/local/queue_manager.dart' show RepeatMode;
@@ -18,10 +20,13 @@ enum ArtworkStyle { card, vinyl }
 /// Follows AGENTS.md Invariant 1 (Zero singletons, injected via Provider) and
 /// Invariant 3 (Strict MVVM, zero widget references, lifecycle cancellations).
 class AudioPlayerViewModel extends ChangeNotifier {
+  static const String _queueModePrefKey = 'dilse_queue_mode_v1';
+
   final SoLoudAudioDriver audioDriver;
   final QueueManager queueManager;
   final AudioRepository audioRepository;
   final StorageDatasource? storageDatasource;
+  final TelemetryRepository? telemetryRepository;
 
   late final StreamSubscription<PlaybackState> _stateSub;
   late final StreamSubscription<Duration> _positionSub;
@@ -35,9 +40,20 @@ class AudioPlayerViewModel extends ChangeNotifier {
   bool get isAutoQueueLoading => _isAutoQueueLoading;
 
   ArtworkStyle _artworkStyle = ArtworkStyle.card;
-  QueueMode _queueMode = QueueMode.blend;
+  QueueMode _queueMode = QueueMode.mix6040;
   final Map<String, QueueTrackBadge> _trackBadges = {};
+
+  // Per-seed queue caches so toggling modes switches cleanly without stale state
+  String? _cachedSeedKey;
   List<SongModel> _lastRawCandidates = [];
+  List<SongModel> _lastJioSingleLangCandidates = [];
+  List<SongModel> _lastWeightedKnownPool = [];
+  int _recalibrateRequestId = 0;
+
+  // Implicit play telemetry tracking for the active song
+  String? _activeTelemetrySongId;
+  bool _completionRecordedForActiveSong = false;
+
   final Set<String> _likedSongIds = {};
 
   String? _currentLyricsPlain;
@@ -77,6 +93,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     required this.queueManager,
     required this.audioRepository,
     this.storageDatasource,
+    this.telemetryRepository,
     DilSeAudioHandler? audioHandler,
   }) {
     _stateSub = audioDriver.stateStream.listen(_onStateChanged);
@@ -90,6 +107,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
       });
     }
     _loadLikedSongs();
+    _loadQueueModePreference();
     if (audioHandler != null) {
       audioHandler.onSkipToNext = skipNext;
       audioHandler.onSkipToPrevious = skipPrevious;
@@ -150,6 +168,15 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   void _onPositionChanged(Duration pos) {
     _position = pos;
+    if (!_completionRecordedForActiveSong &&
+        _duration.inSeconds >= 30 &&
+        pos.inMilliseconds >= (_duration.inMilliseconds * 0.5)) {
+      final active = currentSong;
+      if (active != null && active.id == _activeTelemetrySongId) {
+        _completionRecordedForActiveSong = true;
+        telemetryRepository?.recordCompletion(active);
+      }
+    }
     notifyListeners();
   }
 
@@ -160,17 +187,28 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   int _autoQueueRequestId = 0;
 
+  void _checkAndRecordEarlySkip() {
+    final prev = currentSong;
+    if (prev == null || _activeTelemetrySongId != prev.id) return;
+    if (!_completionRecordedForActiveSong && _duration.inSeconds >= 30 && _position.inSeconds < 20) {
+      telemetryRepository?.recordEarlySkip(prev);
+    }
+  }
+
   Future<void> playSong(SongModel song) async {
+    _checkAndRecordEarlySkip();
     final requestId = ++_autoQueueRequestId;
+    _resetSeedCachesIfNeeded(song);
     queueManager.setQueue([song], initialIndex: 0);
 
-    // Concurrently trigger Google InnerTube radio queue generation immediately
+    // Concurrently trigger radio queue generation immediately for active mode
     _triggerBackgroundRadio(song, requestId);
 
     await _startPlayback(song);
   }
 
   Future<void> playFromQueue(List<SongModel> songs, {int initialIndex = 0}) async {
+    _checkAndRecordEarlySkip();
     queueManager.setQueue(songs, initialIndex: initialIndex);
     final song = queueManager.currentSong;
     if (song != null) {
@@ -211,6 +249,11 @@ class AudioPlayerViewModel extends ChangeNotifier {
         }
       }
     }
+
+    // Track play start (for both liked and unliked songs)
+    _activeTelemetrySongId = playableSong.id;
+    _completionRecordedForActiveSong = false;
+    telemetryRepository?.recordPlayStart(playableSong);
 
     await audioDriver.playSong(playableSong);
     notifyListeners();
@@ -267,6 +310,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> skipNext() async {
+    _checkAndRecordEarlySkip();
     final nextSong = queueManager.skipToNext();
     if (nextSong != null) {
       await _startPlayback(nextSong);
@@ -276,6 +320,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> skipPrevious() async {
+    _checkAndRecordEarlySkip();
     final prevSong = queueManager.skipToPrevious();
     if (prevSong != null) {
       await _startPlayback(prevSong);
@@ -283,6 +328,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> skipToIndex(int index) async {
+    _checkAndRecordEarlySkip();
     final song = queueManager.skipToIndex(index);
     if (song != null) {
       await _startPlayback(song);
@@ -316,62 +362,172 @@ class AudioPlayerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sets the queue calibration mode and recalibrates upcoming tracks smoothly.
+  /// Sets the queue calibration mode, persists it, and immediately recalibrates upcoming tracks.
   void setQueueMode(QueueMode mode) {
     if (_queueMode == mode) return;
     _queueMode = mode;
-    _recalibrateUpcomingQueue();
+    _saveQueueModePreference(mode);
+    final reqId = ++_recalibrateRequestId;
     notifyListeners();
+    _recalibrateUpcomingQueue(mode: mode, requestId: reqId);
   }
 
   /// Cycles to the next queue calibration mode:
-  /// blend -> discover -> familiar -> singleLanguage -> blend
+  /// mix6040 -> aiQueue -> singleLanguage -> mix6040
   QueueMode cycleQueueMode() {
     final next = switch (_queueMode) {
-      QueueMode.blend => QueueMode.discover,
-      QueueMode.discover => QueueMode.familiar,
-      QueueMode.familiar => QueueMode.singleLanguage,
-      QueueMode.singleLanguage => QueueMode.blend,
+      QueueMode.mix6040 => QueueMode.aiQueue,
+      QueueMode.aiQueue => QueueMode.singleLanguage,
+      QueueMode.singleLanguage => QueueMode.mix6040,
     };
     setQueueMode(next);
     return next;
+  }
+
+  Future<void> _loadQueueModePreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_queueModePrefKey);
+      if (saved != null) {
+        final parsed = QueueMode.values.where((m) => m.name == saved);
+        if (parsed.isNotEmpty && parsed.first != _queueMode) {
+          _queueMode = parsed.first;
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveQueueModePreference(QueueMode mode) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_queueModePrefKey, mode.name);
+    } catch (_) {}
+  }
+
+  void _resetSeedCachesIfNeeded(SongModel seedSong) {
+    final key = '${seedSong.id}:::${seedSong.title}';
+    if (_cachedSeedKey != key) {
+      _cachedSeedKey = key;
+      _lastRawCandidates = [];
+      _lastJioSingleLangCandidates = [];
+      _lastWeightedKnownPool = [];
+    }
   }
 
   /// Clears upcoming tracks in the queue while preserving the active song.
   void clearUpcomingQueue() {
     queueManager.clearUpcoming();
     _lastRawCandidates.clear();
+    _lastJioSingleLangCandidates.clear();
+    _lastWeightedKnownPool.clear();
     _trackBadges.clear();
     notifyListeners();
   }
 
-  Future<void> _recalibrateUpcomingQueue() async {
+  Future<void> _recalibrateUpcomingQueue({
+    required QueueMode mode,
+    required int requestId,
+  }) async {
     final activeSong = queueManager.currentSong;
-    if (activeSong == null || _lastRawCandidates.isEmpty) return;
+    if (activeSong == null) return;
 
-    final calibrator = const QueueCalibrator();
-    final likedSongs = storageDatasource != null
-        ? await storageDatasource!.getLikedSongs()
-        : <SongModel>[];
-    final historySongs = storageDatasource != null
-        ? await storageDatasource!.getListeningHistory()
-        : <SongModel>[];
+    _isAutoQueueLoading = true;
+    notifyListeners();
 
-    final calibrated = calibrator.calibrate(
-      seedSong: activeSong,
+    try {
+      final upcomingWithBadges = await _buildCalibratedTracks(
+        seedSong: activeSong,
+        targetMode: mode,
+      );
+
+      if (requestId != _recalibrateRequestId || _queueMode != mode || _isDisposed) {
+        return;
+      }
+
+      _trackBadges.clear();
+      final newUpcoming = <SongModel>[];
+      for (final item in upcomingWithBadges) {
+        newUpcoming.add(item.song);
+        _trackBadges[item.song.id] = item.badge;
+      }
+      queueManager.replaceUpcoming(newUpcoming);
+    } catch (_) {} finally {
+      if (requestId == _recalibrateRequestId) {
+        _isAutoQueueLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<List<({SongModel song, QueueTrackBadge badge})>> _buildCalibratedTracks({
+    required SongModel seedSong,
+    required QueueMode targetMode,
+  }) async {
+    _resetSeedCachesIfNeeded(seedSong);
+    const calibrator = QueueCalibrator();
+
+    if (targetMode == QueueMode.singleLanguage) {
+      if (_lastJioSingleLangCandidates.isEmpty) {
+        final jioQueue = await audioRepository.generateJioSaavnSingleLanguageQueue(
+          seedSong: seedSong,
+          limit: 50,
+        );
+        _lastJioSingleLangCandidates = jioQueue.length > 1 ? jioQueue.sublist(1) : <SongModel>[];
+      }
+      return calibrator.calibrate(
+        seedSong: seedSong,
+        rawCandidates: _lastJioSingleLangCandidates,
+        mode: QueueMode.singleLanguage,
+      );
+    }
+
+    // Ensure Google ML AI candidates exist for aiQueue and mix6040
+    if (_lastRawCandidates.isEmpty) {
+      final radioTracks = await audioRepository.generateAlgorithmicQueue(
+        seedSong: seedSong,
+        limit: 50,
+      );
+      _lastRawCandidates = radioTracks.length > 1 ? radioTracks.sublist(1) : <SongModel>[];
+    }
+
+    if (targetMode == QueueMode.aiQueue) {
+      return calibrator.calibrate(
+        seedSong: seedSong,
+        rawCandidates: _lastRawCandidates,
+        mode: QueueMode.aiQueue,
+      );
+    }
+
+    // Mode 1: 60% Unknown (AI) / 40% Known (Case 2 proportional Top 1..5 local plays + library)
+    final results = await Future.wait([
+      storageDatasource != null ? storageDatasource!.getLikedSongs() : Future.value(<SongModel>[]),
+      storageDatasource != null ? storageDatasource!.getListeningHistory() : Future.value(<SongModel>[]),
+      telemetryRepository != null ? telemetryRepository!.getAllStats() : Future.value(<SongPlayStatsModel>[]),
+      telemetryRepository != null ? telemetryRepository!.getTopPlayed(limit: 5) : Future.value(<SongPlayStatsModel>[]),
+    ]);
+
+    final likedSongs = results[0] as List<SongModel>;
+    final historySongs = results[1] as List<SongModel>;
+    final allPlayStats = results[2] as List<SongPlayStatsModel>;
+    final top5Stats = results[3] as List<SongPlayStatsModel>;
+
+    if (_lastWeightedKnownPool.isEmpty && top5Stats.isNotEmpty) {
+      _lastWeightedKnownPool = await audioRepository.fetchProportionalWeightedKnownPool(
+        topPlayedStats: top5Stats,
+        targetCount: 15,
+      );
+    }
+
+    return calibrator.calibrate(
+      seedSong: seedSong,
       rawCandidates: _lastRawCandidates,
-      mode: _queueMode,
+      mode: QueueMode.mix6040,
       userLikedSongs: likedSongs,
       userHistory: historySongs,
+      userPlayStats: allPlayStats,
+      weightedKnownPool: _lastWeightedKnownPool,
     );
-
-    _trackBadges.clear();
-    final newUpcoming = <SongModel>[];
-    for (final item in calibrated) {
-      newUpcoming.add(item.song);
-      _trackBadges[item.song.id] = item.badge;
-    }
-    queueManager.replaceUpcoming(newUpcoming);
   }
 
   Future<void> toggleLike(SongModel song) async {
@@ -469,13 +625,21 @@ class AudioPlayerViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final radioTracks = await audioRepository.generateAlgorithmicQueue(
+      final targetMode = _queueMode;
+      final calibrated = await _buildCalibratedTracks(
         seedSong: seedSong,
-        limit: 50,
+        targetMode: targetMode,
       );
 
-      // Verify that this request is still the active one (user hasn't selected another song)
+      // Verify that this request and selected mode are still active
       if (requestId != _autoQueueRequestId || _isDisposed) {
+        return;
+      }
+
+      // If the user switched mode while the initial fetch was inflight, recalibrate cleanly for the new mode
+      if (targetMode != _queueMode) {
+        final recalcId = ++_recalibrateRequestId;
+        await _recalibrateUpcomingQueue(mode: _queueMode, requestId: recalcId);
         return;
       }
 
@@ -486,31 +650,14 @@ class AudioPlayerViewModel extends ChangeNotifier {
         return;
       }
 
-      if (radioTracks.length > 1) {
-        _lastRawCandidates = radioTracks.sublist(1);
-        final calibrator = const QueueCalibrator();
-        final likedSongs = storageDatasource != null
-            ? await storageDatasource!.getLikedSongs()
-            : <SongModel>[];
-        final historySongs = storageDatasource != null
-            ? await storageDatasource!.getListeningHistory()
-            : <SongModel>[];
-
-        final calibrated = calibrator.calibrate(
-          seedSong: seedSong,
-          rawCandidates: _lastRawCandidates,
-          mode: _queueMode,
-          userLikedSongs: likedSongs,
-          userHistory: historySongs,
-        );
-
+      if (calibrated.isNotEmpty) {
         _trackBadges.clear();
         final upcoming = <SongModel>[];
         for (final item in calibrated) {
           upcoming.add(item.song);
           _trackBadges[item.song.id] = item.badge;
         }
-        queueManager.addTracks(upcoming);
+        queueManager.replaceUpcoming(upcoming);
         notifyListeners();
       }
     } catch (_) {} finally {

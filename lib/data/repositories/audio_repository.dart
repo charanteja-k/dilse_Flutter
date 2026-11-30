@@ -1,6 +1,7 @@
 import '../models/album_model.dart';
 import '../models/artist_model.dart';
 import '../models/song_model.dart';
+import '../models/song_play_stats_model.dart';
 
 /// Repository contract for song fetching, search, and recommendation flows.
 abstract class AudioRepository {
@@ -17,6 +18,20 @@ abstract class AudioRepository {
   Future<List<SongModel>> generateAlgorithmicQueue({
     required SongModel seedSong,
     int limit = 50,
+  });
+
+  /// Generates a strictly single-language queue powered by JioSaavn WebRadio
+  /// verified via native `language` metadata (falling back to filtered AI radio).
+  Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  });
+
+  /// Queries JioSaavn WebRadio in parallel per language group for the user's
+  /// Top 1..5 locally played songs (Case 2 proportional multi-language split).
+  Future<List<SongModel>> fetchProportionalWeightedKnownPool({
+    required List<SongPlayStatsModel> topPlayedStats,
+    int targetCount = 15,
   });
 
   /// Fetches synchronized and plain text lyrics across Edge, Backend, JioSaavn, YTM, and LRCLIB tiers.
