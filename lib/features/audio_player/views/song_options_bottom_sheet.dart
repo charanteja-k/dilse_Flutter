@@ -55,8 +55,9 @@ class SongOptionsBottomSheet extends StatelessWidget {
         type: MaterialType.transparency,
         child: SafeArea(
           top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
           children: [
             // Drag handle pill
             Container(
@@ -398,6 +399,87 @@ class SongOptionsBottomSheet extends StatelessWidget {
               },
             ),
 
+            // Action: Crossfade Transitions & Overlap Duration
+            ListTile(
+              leading: Icon(
+                Icons.merge_type_rounded,
+                color: context.colors.textPrimary,
+                size: context.sizes.iconMd,
+              ),
+              title: Text(
+                'Crossfade Tracks',
+                style: context.typography.titleMedium,
+              ),
+              subtitle: Text(
+                player.crossfadeEnabled
+                    ? 'Equal-power ${player.crossfadeSeconds}s overlap without gaps'
+                    : 'Off • 0ms standby gapless handoff active',
+                style: context.typography.captionMuted,
+              ),
+              trailing: Switch(
+                value: player.crossfadeEnabled,
+                activeThumbColor: context.colors.oledBackground,
+                activeTrackColor: context.colors.textPrimary,
+                inactiveThumbColor: context.colors.textSecondary,
+                inactiveTrackColor: context.colors.cardDarkSurface,
+                onChanged: (val) {
+                  HapticFeedback.lightImpact();
+                  context.read<AudioPlayerViewModel>().setCrossfadeEnabled(val);
+                },
+              ),
+              onTap: () {
+                HapticFeedback.lightImpact();
+                context.read<AudioPlayerViewModel>().toggleCrossfade();
+              },
+            ),
+
+            if (player.crossfadeEnabled)
+              Padding(
+                padding: EdgeInsets.only(
+                  left: context.spacing.lg,
+                  right: context.spacing.lg,
+                  bottom: context.spacing.xs,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Overlap Duration',
+                          style: context.typography.captionMuted,
+                        ),
+                        Text(
+                          '${player.crossfadeSeconds}s',
+                          style: context.typography.titleMedium,
+                        ),
+                      ],
+                    ),
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        activeTrackColor: context.colors.textPrimary,
+                        inactiveTrackColor: context.colors.solidMatteBorder,
+                        thumbColor: context.colors.textPrimary,
+                        overlayColor: context.colors.textPrimary.withAlpha(32),
+                        trackHeight: context.sizes.playerProgressTrackThin,
+                      ),
+                      child: Slider(
+                        value: player.crossfadeSeconds.toDouble(),
+                        min: 1,
+                        max: 12,
+                        divisions: 11,
+                        onChanged: (val) {
+                          context
+                              .read<AudioPlayerViewModel>()
+                              .setCrossfadeSeconds(val.round());
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
             // Action: Equalizer
             ListTile(
               leading: Icon(
@@ -420,6 +502,7 @@ class SongOptionsBottomSheet extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
       ),
     );

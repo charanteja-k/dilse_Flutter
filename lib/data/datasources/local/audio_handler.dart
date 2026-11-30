@@ -10,7 +10,7 @@ import '../../models/song_model.dart';
 /// - Invariant 1: No static singletons. Injected via Provider in main.dart.
 /// - Invariant 3: Clean separation between Audio Driver, Handler, and ViewModel.
 class DilSeAudioHandler extends BaseAudioHandler with SeekHandler {
-  final ja.AudioPlayer _player;
+  ja.AudioPlayer _player;
   StreamSubscription<ja.PlaybackEvent>? _playbackEventSub;
   StreamSubscription<ja.PlayerState>? _playerStateSub;
   StreamSubscription<Duration?>? _durationSub;
@@ -28,6 +28,21 @@ class DilSeAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   ja.AudioPlayer get player => _player;
+
+  /// Rebinds lockscreen & media session streams to the currently active deck player
+  /// during gapless or equal-power crossfade transitions.
+  void bindPlayer(ja.AudioPlayer player) {
+    if (identical(_player, player) && _playbackEventSub != null) {
+      _broadcastPlaybackState();
+      return;
+    }
+    _playbackEventSub?.cancel();
+    _playerStateSub?.cancel();
+    _durationSub?.cancel();
+    _player = player;
+    _initStreams();
+    _broadcastPlaybackState();
+  }
 
   void _broadcastPlaybackState({int? queueIndex}) {
     final playing = _player.playing;
