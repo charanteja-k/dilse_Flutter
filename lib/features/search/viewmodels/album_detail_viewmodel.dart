@@ -10,6 +10,7 @@ import '../../../data/repositories/audio_repository.dart';
 class AlbumDetailViewModel extends ChangeNotifier {
   final AudioRepository audioRepository;
   final AlbumModel album;
+  final List<SongModel>? initialTracks;
 
   bool _isLoading = true;
   bool get isLoading => _isLoading;
@@ -25,8 +26,14 @@ class AlbumDetailViewModel extends ChangeNotifier {
   AlbumDetailViewModel({
     required this.audioRepository,
     required this.album,
+    this.initialTracks,
   }) {
-    fetchAlbumTracks();
+    if (initialTracks != null && initialTracks!.isNotEmpty) {
+      _tracks = List<SongModel>.from(initialTracks!);
+      _isLoading = false;
+    } else {
+      fetchAlbumTracks();
+    }
   }
 
   Future<void> fetchAlbumTracks() async {

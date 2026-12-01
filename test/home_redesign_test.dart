@@ -16,6 +16,7 @@ import 'package:dilse/data/models/app_update_info.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/dilse_radio_state.dart';
 import 'package:dilse/data/models/playlist_model.dart';
+import 'package:dilse/data/models/quick_access_item.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
@@ -25,7 +26,12 @@ import 'package:dilse/data/repositories/update_repository.dart';
 import 'package:dilse/features/app_update/viewmodels/update_viewmodel.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'package:dilse/features/home/viewmodels/home_viewmodel.dart';
+import 'package:dilse/features/home/views/collection_detail_screen.dart';
 import 'package:dilse/features/home/views/home_screen.dart';
+import 'package:dilse/features/home/views/profile_screen.dart';
+import 'package:dilse/features/library/viewmodels/library_viewmodel.dart';
+import 'package:dilse/features/library/views/liked_songs_screen.dart';
+import 'package:dilse/features/search/views/album_detail_screen.dart';
 
 class _FakeAudioDriver implements SoLoudAudioDriver {
   final _stateCtrl = StreamController<PlaybackState>.broadcast();
@@ -735,7 +741,190 @@ void main() {
         );
         expect(find.text('DilSe Radio'), findsOneWidget);
         expect(find.text('Tune In'), findsOneWidget);
+
+        // Profile icon restored in top bar without replacing Update or Theme buttons
+        expect(find.byIcon(Icons.person_rounded), findsWidgets);
+        expect(find.byIcon(Icons.system_update_rounded), findsOneWidget);
       }
     });
+
+    test('LibraryViewModel resolves real artist portraits and vault album tracks',
+        () async {
+      final storage = _FakeStorageDatasource(
+        liked: const [
+          SongModel(
+            id: 's1',
+            title: 'Song One',
+            artist: 'Sid Sriram, Anirudh',
+            album: 'My Vault Album',
+            thumbnailUrl: 'https://example.com/song_album_cover.jpg',
+            streamUrl: '',
+            duration: Duration(seconds: 200),
+          ),
+        ],
+      );
+      final libVm = LibraryViewModel(
+        storageDatasource: storage,
+        homeCatalogRepository: _FakeArtistPortraitCatalogRepository(),
+      );
+      addTearDown(libVm.dispose);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(libVm.derivedArtists, containsAll(['Sid Sriram', 'Anirudh']));
+      final profile = libVm.artistProfileFor('Sid Sriram');
+      expect(profile, isNotNull);
+      expect(profile!.thumbnailUrl, isNot('https://example.com/song_album_cover.jpg'));
+      expect(libVm.songsForVaultAlbum('My Vault Album').length, equals(1));
+    });
+
+    testWidgets(
+        'CollectionDetailScreen, LikedSongsScreen, ProfileScreen, and Vault AlbumDetailScreen render cleanly',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final driver = _FakeAudioDriver();
+      final audioVm = AudioPlayerViewModel(
+        audioDriver: driver,
+        queueManager: QueueManager(),
+        audioRepository: _FakeAudioRepository(),
+      );
+      final storage = _FakeStorageDatasource(
+        liked: const [
+          SongModel(
+            id: 'liked_1',
+            title: 'Liked Track Alpha',
+            artist: 'Sid Sriram',
+            album: 'Vault Album',
+            thumbnailUrl: '',
+            streamUrl: '',
+            duration: Duration(seconds: 210),
+          ),
+        ],
+      );
+      final libVm = LibraryViewModel(
+        storageDatasource: storage,
+        homeCatalogRepository: _FakeHomeCatalogRepository(),
+      );
+      final homeVm = HomeViewModel(
+        audioRepository: _FakeAudioRepository(),
+        homeCatalogRepository: _FakeHomeCatalogRepository(),
+        storageDatasource: storage,
+        telemetryDatasource: _FakeTelemetryDatasource(),
+      );
+      final updateVm = UpdateViewModel(updateRepository: _StubUpdateRepository());
+      addTearDown(() {
+        audioVm.dispose();
+        libVm.dispose();
+        homeVm.dispose();
+        updateVm.dispose();
+      });
+
+      Widget wrap(Widget child) => MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                  create: (_) => ThemeViewModel()),
+              Provider<AudioRepository>.value(value: _FakeAudioRepository()),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(value: audioVm),
+              ChangeNotifierProvider<LibraryViewModel>.value(value: libVm),
+              ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
+              ChangeNotifierProvider<UpdateViewModel>.value(value: updateVm),
+              Provider<PlayTelemetryDatasource>.value(
+                  value: _FakeTelemetryDatasource()),
+            ],
+            child: MaterialApp(theme: AppTheme.darkTheme, home: child),
+          );
+
+      // 1. CollectionDetailScreen (2x2 Grid target)
+      await tester.pumpWidget(
+        wrap(
+          const CollectionDetailScreen(
+            item: QuickAccessItem(
+              id: 'nostalgic',
+              title: 'Nostalgic',
+              subtitle: '50 deep cuts',
+              iconKey: 'nostalgic',
+              songs: [
+                SongModel(
+                  id: 'n1',
+                  title: 'Retro Track',
+                  artist: 'SPB',
+                  album: 'Classic',
+                  thumbnailUrl: '',
+                  streamUrl: '',
+                  duration: Duration(seconds: 240),
+                ),
+              ],
+            ),
+            fallbackIcon: Icons.auto_awesome_rounded,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Nostalgic'), findsWidgets);
+      expect(find.text('Retro Track'), findsOneWidget);
+
+      // 2. Shared LikedSongsScreen
+      await tester.pumpWidget(wrap(const LikedSongsScreen()));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Liked Songs'), findsWidgets);
+      expect(find.text('Liked Track Alpha'), findsOneWidget);
+
+      // 3. ProfileScreen
+      await tester.pumpWidget(wrap(const ProfileScreen()));
+      await tester.pump();
+      expect(find.text('DilSe Listener'), findsOneWidget);
+      expect(find.text('YOUR LISTENING SNAPSHOT'), findsOneWidget);
+
+      // 4. Vault AlbumDetailScreen with initialTracks
+      await tester.pumpWidget(
+        wrap(
+          const AlbumDetailScreen(
+            album: AlbumModel(
+              id: 'liked_1',
+              title: 'Vault Album',
+              subtitle: 'Sid Sriram',
+              artist: 'Sid Sriram',
+              year: '',
+              language: '',
+              thumbnailUrl: '',
+              songCount: 1,
+            ),
+            initialTracks: [
+              SongModel(
+                id: 'liked_1',
+                title: 'Liked Track Alpha',
+                artist: 'Sid Sriram',
+                album: 'Vault Album',
+                thumbnailUrl: '',
+                streamUrl: '',
+                duration: Duration(seconds: 210),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Vault Album'), findsWidgets);
+      expect(find.text('Liked Track Alpha'), findsOneWidget);
+    });
   });
+}
+
+class _FakeArtistPortraitCatalogRepository extends _FakeHomeCatalogRepository {
+  @override
+  Future<List<ArtistModel>> fetchArtistProfiles(
+    List<String> artistNames, {
+    int limit = 8,
+  }) async =>
+      artistNames
+          .take(limit)
+          .map(
+            (name) => ArtistModel(
+              id: 'real_artist_$name',
+              name: name,
+              role: 'Artist',
+              thumbnailUrl: 'https://example.com/real_artist_$name.jpg',
+            ),
+          )
+          .toList();
 }

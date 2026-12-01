@@ -19,10 +19,12 @@ import '../viewmodels/album_detail_viewmodel.dart';
 /// - Invariant 4: Strict Monochrome & B&W Theme (zero gradients, zero neons; artwork is sole exception).
 class AlbumDetailScreen extends StatelessWidget {
   final AlbumModel album;
+  final List<SongModel>? initialTracks;
 
   const AlbumDetailScreen({
     super.key,
     required this.album,
+    this.initialTracks,
   });
 
   @override
@@ -31,6 +33,7 @@ class AlbumDetailScreen extends StatelessWidget {
       create: (ctx) => AlbumDetailViewModel(
         audioRepository: ctx.read<AudioRepository>(),
         album: album,
+        initialTracks: initialTracks,
       ),
       child: const _AlbumDetailView(),
     );

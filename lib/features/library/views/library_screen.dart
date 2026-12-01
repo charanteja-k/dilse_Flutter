@@ -12,6 +12,7 @@ import '../../audio_player/views/song_options_bottom_sheet.dart';
 import '../../search/views/album_detail_screen.dart';
 import '../../search/views/artist_detail_screen.dart';
 import '../viewmodels/library_viewmodel.dart';
+import 'liked_songs_screen.dart';
 
 /// Pure Monochrome Library Screen ("MY VAULT") adhering to AGENTS.md Invariants 1-4.
 /// Features:
@@ -273,7 +274,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 title: 'Liked Songs',
                 subtitle: '${likedSongs.length} Tracks',
                 icon: Icons.favorite_rounded,
-                onTap: () => vm.selectSection(LibrarySection.liked),
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const LikedSongsScreen(),
+                    ),
+                  );
+                },
                 onPlay: likedSongs.isEmpty
                     ? null
                     : () {
@@ -718,23 +726,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String albumName,
     LibraryViewModel vm,
   ) {
-    // Find representative song for thumbnail
-    final allSongs = [...vm.likedSongs, ...vm.history];
-    for (final p in vm.playlists) {
-      allSongs.addAll(p.songs);
-    }
-    final match = allSongs.firstWhere(
-      (s) => s.album.trim().toLowerCase() == albumName.toLowerCase(),
-      orElse: () => SongModel(
-        id: '',
-        title: '',
-        artist: '',
-        album: albumName,
-        thumbnailUrl: '',
-        streamUrl: '',
-        duration: Duration.zero,
-      ),
-    );
+    final vaultSongs = vm.songsForVaultAlbum(albumName);
+    final match = vaultSongs.isNotEmpty
+        ? vaultSongs.first
+        : SongModel(
+            id: '',
+            title: '',
+            artist: '',
+            album: albumName,
+            thumbnailUrl: '',
+            streamUrl: '',
+            duration: Duration.zero,
+          );
 
     return InkWell(
       onTap: () {
@@ -750,8 +753,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 year: '',
                 language: '',
                 thumbnailUrl: match.thumbnailUrl,
-                songCount: 0,
+                songCount: vaultSongs.length,
               ),
+              initialTracks: vaultSongs,
             ),
           ),
         );
@@ -840,15 +844,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _buildArtistBubble(BuildContext context, String artistName, LibraryViewModel vm) {
-    // Find representative thumbnail
-    final allSongs = [...vm.likedSongs, ...vm.history];
-    for (final p in vm.playlists) {
-      allSongs.addAll(p.songs);
-    }
-    final match = allSongs.firstWhere(
-      (s) => s.artist.trim().toLowerCase().contains(artistName.toLowerCase()),
-      orElse: () => SongModel(id: '', title: '', artist: artistName, album: '', thumbnailUrl: '', streamUrl: '', duration: Duration.zero),
-    );
+    final profile = vm.artistProfileFor(artistName);
+    final avatarUrl = profile?.thumbnailUrl ?? '';
 
     return InkWell(
       onTap: () {
@@ -856,12 +853,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => ArtistDetailScreen(
-              artist: ArtistModel(
-                id: match.id,
-                name: artistName,
-                role: 'Artist',
-                thumbnailUrl: match.thumbnailUrl,
-              ),
+              artist: profile ??
+                  ArtistModel(
+                    id: artistName,
+                    name: artistName,
+                    role: 'Artist',
+                    thumbnailUrl: '',
+                  ),
             ),
           ),
         );
@@ -881,9 +879,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
             clipBehavior: Clip.antiAlias,
-            child: match.thumbnailUrl.isNotEmpty
+            child: avatarUrl.isNotEmpty
                 ? Image.network(
-                    match.thumbnailUrl,
+                    avatarUrl,
                     fit: BoxFit.cover,
                     errorBuilder: (context, error, stackTrace) => _buildPlaceholderIcon(context, Icons.person_rounded),
                   )
@@ -909,14 +907,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _buildArtistRow(BuildContext context, String artistName, LibraryViewModel vm) {
-    final allSongs = [...vm.likedSongs, ...vm.history];
-    for (final p in vm.playlists) {
-      allSongs.addAll(p.songs);
-    }
-    final match = allSongs.firstWhere(
-      (s) => s.artist.trim().toLowerCase().contains(artistName.toLowerCase()),
-      orElse: () => SongModel(id: '', title: '', artist: artistName, album: '', thumbnailUrl: '', streamUrl: '', duration: Duration.zero),
-    );
+    final profile = vm.artistProfileFor(artistName);
+    final avatarUrl = profile?.thumbnailUrl ?? '';
 
     return InkWell(
       onTap: () {
@@ -924,12 +916,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => ArtistDetailScreen(
-              artist: ArtistModel(
-                id: match.id,
-                name: artistName,
-                role: 'Artist',
-                thumbnailUrl: match.thumbnailUrl,
-              ),
+              artist: profile ??
+                  ArtistModel(
+                    id: artistName,
+                    name: artistName,
+                    role: 'Artist',
+                    thumbnailUrl: '',
+                  ),
             ),
           ),
         );
@@ -962,9 +955,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
               clipBehavior: Clip.antiAlias,
-              child: match.thumbnailUrl.isNotEmpty
+              child: avatarUrl.isNotEmpty
                   ? Image.network(
-                      match.thumbnailUrl,
+                      avatarUrl,
                       fit: BoxFit.cover,
                       errorBuilder: (context, error, stackTrace) => _buildPlaceholderIcon(context, Icons.person_rounded),
                     )

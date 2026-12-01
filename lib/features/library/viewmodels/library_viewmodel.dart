@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
+import '../../../data/models/artist_model.dart';
 import '../../../data/models/playlist_model.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/repositories/home_catalog_repository.dart';
 
 enum LibrarySection {
   all,
@@ -38,12 +40,17 @@ extension LibrarySectionExt on LibrarySection {
 /// - Invariant 3: Strict MVVM (zero BuildContext, zero UI widgets).
 class LibraryViewModel extends ChangeNotifier {
   final StorageDatasource storageDatasource;
+  final HomeCatalogRepository? homeCatalogRepository;
   late final StreamSubscription<List<SongModel>> _likedSub;
 
-  LibraryViewModel({required this.storageDatasource}) {
+  LibraryViewModel({
+    required this.storageDatasource,
+    this.homeCatalogRepository,
+  }) {
     _likedSub = storageDatasource.likedSongsStream.listen((songs) {
       _likedSongs = List.from(songs);
       notifyListeners();
+      unawaited(_resolveArtistProfiles());
     });
     loadLibrary();
   }
@@ -52,6 +59,10 @@ class LibraryViewModel extends ChangeNotifier {
   List<PlaylistModel> _playlists = [];
   List<SongModel> _likedSongs = [];
   List<SongModel> _history = [];
+  final Map<String, ArtistModel> _artistProfiles = {};
+  final Set<String> _resolvedArtistAttempts = {};
+  bool _isResolvingArtists = false;
+  bool _isDisposed = false;
   bool _isLoading = false;
   String _searchFilter = '';
 
@@ -110,15 +121,92 @@ class LibraryViewModel extends ChangeNotifier {
     for (final p in _playlists) {
       all.addAll(p.songs);
     }
-    final artists = all
-        .map((s) => s.artist.trim())
-        .where((a) => a.isNotEmpty && !a.toLowerCase().contains('unknown'))
-        .toSet()
-        .toList();
+    final seen = <String>{};
+    final artists = <String>[];
+    for (final s in all) {
+      for (final part in s.artist.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false))) {
+        final name = part.trim();
+        if (name.length < 2 || name.toLowerCase().contains('unknown')) continue;
+        if (seen.add(name.toLowerCase())) {
+          artists.add(name);
+        }
+      }
+    }
     if (_searchFilter.isEmpty) return artists;
     return artists
         .where((a) => a.toLowerCase().contains(_searchFilter.toLowerCase()))
         .toList();
+  }
+
+  ArtistModel? artistProfileFor(String artistName) =>
+      _artistProfiles[artistName.trim().toLowerCase()];
+
+  /// Returns all unique songs in the user's vault belonging to [albumName].
+  List<SongModel> songsForVaultAlbum(String albumName) {
+    final target = albumName.trim().toLowerCase();
+    final all = [..._likedSongs, ..._history];
+    for (final p in _playlists) {
+      all.addAll(p.songs);
+    }
+    final seenIds = <String>{};
+    final matches = <SongModel>[];
+    for (final s in all) {
+      if (s.album.trim().toLowerCase() == target && seenIds.add(s.id)) {
+        matches.add(s);
+      }
+    }
+    return matches;
+  }
+
+  Future<void> _resolveArtistProfiles() async {
+    if (homeCatalogRepository == null || _isResolvingArtists || _isDisposed) {
+      return;
+    }
+    final pending = derivedArtists
+        .where((name) => !_resolvedArtistAttempts.contains(name.toLowerCase()))
+        .take(24)
+        .toList();
+    if (pending.isEmpty) return;
+
+    _isResolvingArtists = true;
+    for (final name in pending) {
+      _resolvedArtistAttempts.add(name.toLowerCase());
+    }
+    try {
+      final profiles = await homeCatalogRepository!.fetchArtistProfiles(
+        pending,
+        limit: pending.length,
+      );
+      if (_isDisposed) return;
+      bool changed = false;
+      for (final profile in profiles) {
+        final key = profile.name.trim().toLowerCase();
+        if (key.isNotEmpty && profile.thumbnailUrl.isNotEmpty) {
+          _artistProfiles[key] = profile;
+          changed = true;
+        }
+      }
+      // Also match back to queried pending names if JioSaavn normalized spacing/casing
+      for (final queried in pending) {
+        final qKey = queried.trim().toLowerCase();
+        if (_artistProfiles.containsKey(qKey)) continue;
+        for (final profile in profiles) {
+          final pKey = profile.name.trim().toLowerCase();
+          if ((pKey.contains(qKey) || qKey.contains(pKey)) &&
+              profile.thumbnailUrl.isNotEmpty) {
+            _artistProfiles[qKey] = profile;
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed && !_isDisposed) {
+        notifyListeners();
+      }
+    } catch (_) {
+    } finally {
+      _isResolvingArtists = false;
+    }
   }
 
   void selectSection(LibrarySection section) {
@@ -146,6 +234,7 @@ class LibraryViewModel extends ChangeNotifier {
     } finally {
       _isLoading = false;
       notifyListeners();
+      unawaited(_resolveArtistProfiles());
     }
   }
 
@@ -218,6 +307,7 @@ class LibraryViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _likedSub.cancel();
     super.dispose();
   }

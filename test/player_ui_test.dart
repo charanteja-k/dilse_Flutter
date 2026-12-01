@@ -27,6 +27,7 @@ class _FakeAudioDriver implements SoLoudAudioDriver {
   PlaybackState _state = PlaybackState.idle;
   Duration _pos = Duration.zero;
   Duration _dur = const Duration(minutes: 3, seconds: 20);
+  final List<String> playSongCalls = [];
 
   @override
   PlaybackState get currentState => _state;
@@ -51,6 +52,7 @@ class _FakeAudioDriver implements SoLoudAudioDriver {
 
   @override
   Future<void> playSong(SongModel song) async {
+    playSongCalls.add(song.id);
     _dur = song.duration > Duration.zero
         ? song.duration
         : const Duration(minutes: 3, seconds: 20);
@@ -365,6 +367,69 @@ void main() {
 
       expect(vm.scrubberStyle, ScrubberStyle.waveform);
       expect(find.text('Switch to Minimalist Pill Scrubber'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Resuming after multiple background song advances syncs carousel without restarting current song or timer',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final driver = _FakeAudioDriver();
+      final vm = AudioPlayerViewModel(
+        audioDriver: driver,
+        queueManager: QueueManager(),
+        audioRepository: _StubAudioRepository(),
+      );
+      addTearDown(vm.dispose);
+
+      final songs = List.generate(
+        6,
+        (i) => SongModel(
+          id: 'bg_$i',
+          title: 'Track $i',
+          artist: 'Artist $i',
+          album: 'Album',
+          thumbnailUrl: '',
+          streamUrl: 'https://example.com/$i.mp4',
+          duration: const Duration(minutes: 3, seconds: 20),
+        ),
+      );
+
+      await vm.playFromQueue(songs, initialIndex: 0);
+      await tester.pumpWidget(
+        wrapWithProviders(
+          playerVm: vm,
+          theme: AppTheme.darkTheme,
+          child: const PlayerScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Simulate 4 songs advancing while UI frames are paused in background
+      for (int i = 0; i < 4; i++) {
+        await vm.skipNext();
+      }
+      await vm.seek(const Duration(seconds: 90));
+      await Future.microtask(() {});
+      expect(vm.currentIndex, 4);
+      expect(vm.position, const Duration(seconds: 90));
+
+      driver.playSongCalls.clear();
+
+      // Resume UI at 60fps: carousel jumps to index 4 without calling playSong/skipToIndex
+      await tester.pump();
+      for (int f = 0; f < 30; f++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      expect(driver.playSongCalls, isEmpty);
+      expect(vm.currentIndex, 4);
+      expect(vm.position, const Duration(seconds: 90));
+
+      // Manual swipe on the artwork PageView still skips to index 5
+      await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(vm.currentIndex, 5);
+      expect(driver.playSongCalls, ['bg_5']);
     });
   });
 }

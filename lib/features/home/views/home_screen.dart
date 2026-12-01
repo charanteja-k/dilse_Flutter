@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/services/notification_permission_service.dart';
 import '../../../core/theme/theme_viewmodel.dart';
-import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/dilse_radio_state.dart';
@@ -18,11 +17,14 @@ import '../../audio_player/views/floating_vinyl_disc.dart';
 import '../../audio_player/views/mini_player.dart';
 import '../../downloads/views/downloads_screen.dart';
 import '../../library/views/library_screen.dart';
+import '../../library/views/liked_songs_screen.dart';
 import '../../search/views/album_detail_screen.dart';
 import '../../search/views/artist_detail_screen.dart';
 import '../../search/views/search_screen.dart';
 import '../viewmodels/home_viewmodel.dart';
+import 'collection_detail_screen.dart';
 import 'floating_nav_dock.dart';
+import 'profile_screen.dart';
 
 /// Apple-Minimalist Monochrome Home Screen powered by real listening telemetry,
 /// JioSaavn + Google InnerTube catalogs, and the shared 24h Live DilSe Radio.
@@ -324,8 +326,6 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const UpdateTopBarButton(),
-              SizedBox(width: context.spacing.xs),
               GestureDetector(
                 onTap: () {
                   HapticFeedback.lightImpact();
@@ -344,6 +344,36 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   child: Icon(
                     isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                    color: context.colors.textPrimary,
+                    size: context.sizes.iconSm,
+                  ),
+                ),
+              ),
+              SizedBox(width: context.spacing.xs),
+              const UpdateTopBarButton(),
+              SizedBox(width: context.spacing.xs),
+              GestureDetector(
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const ProfileScreen(),
+                    ),
+                  );
+                },
+                child: Container(
+                  width: context.sizes.avatarSm,
+                  height: context.sizes.avatarSm,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: context.colors.cardDarkSurface,
+                    border: Border.all(
+                      color: context.colors.solidMatteBorder,
+                      width: context.sizes.borderThin,
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.person_rounded,
                     color: context.colors.textPrimary,
                     size: context.sizes.iconSm,
                   ),
@@ -586,17 +616,22 @@ class _HomeScreenState extends State<HomeScreen> {
         borderRadius: context.radius.asBorderRadiusMd,
         onTap: () {
           HapticFeedback.lightImpact();
-          if (item.songs.isEmpty) {
-            DilSeNotification.info(
-              context,
-              item.title,
-              subtitle: 'Play songs to build this mix',
+          if (item.id == 'liked_songs') {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const LikedSongsScreen(),
+              ),
             );
             return;
           }
-          context
-              .read<AudioPlayerViewModel>()
-              .playFromQueue(item.songs, initialIndex: 0);
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => CollectionDetailScreen(
+                item: item,
+                fallbackIcon: _quickAccessIcon(item.iconKey),
+              ),
+            ),
+          );
         },
         child: Container(
           decoration: BoxDecoration(

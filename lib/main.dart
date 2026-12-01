@@ -185,12 +185,18 @@ class DilseApp extends StatelessWidget {
         ),
 
         // Library & Downloads ViewModels
-        ChangeNotifierProxyProvider<StorageDatasource, LibraryViewModel>(
+        ChangeNotifierProxyProvider2<StorageDatasource, HomeCatalogRepository,
+            LibraryViewModel>(
           create: (context) => LibraryViewModel(
             storageDatasource: context.read<StorageDatasource>(),
+            homeCatalogRepository: context.read<HomeCatalogRepository>(),
           ),
-          update: (_, storage, previous) =>
-              previous ?? LibraryViewModel(storageDatasource: storage),
+          update: (_, storage, homeCatalog, previous) =>
+              previous ??
+              LibraryViewModel(
+                storageDatasource: storage,
+                homeCatalogRepository: homeCatalog,
+              ),
         ),
 
         ChangeNotifierProxyProvider<StorageDatasource, DownloadsViewModel>(

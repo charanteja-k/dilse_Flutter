@@ -28,6 +28,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late final PageController _pageController;
   int _activePageIndex = 0;
   bool _isUserDraggingPage = false;
+  bool _isProgrammaticSync = false;
+  int? _pendingSyncIndex;
   bool _showLyrics = false;
 
   int? _doubleTapSeekDirection;
@@ -79,8 +81,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         .seekRelative(Duration(seconds: direction * 10));
     _doubleTapSeekTimer?.cancel();
     setState(() {
+      _doubleTapSeekCounter =
+          _doubleTapSeekDirection == direction ? _doubleTapSeekCounter + 1 : 1;
       _doubleTapSeekDirection = direction;
-      _doubleTapSeekCounter++;
     });
     _doubleTapSeekTimer = Timer(const Duration(milliseconds: 650), () {
       if (mounted) {
@@ -93,22 +96,44 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _syncCarouselWithPlayer(int currentIndex) {
-    if (_pageController.hasClients &&
-        _pageController.position.hasContentDimensions &&
-        !_isUserDraggingPage) {
-      final currentPage = _pageController.page?.round() ?? _activePageIndex;
-      if (currentPage != currentIndex) {
-        if (_showLyrics) {
-          _pageController.jumpToPage(currentIndex);
+    if (_isUserDraggingPage || _pendingSyncIndex == currentIndex) return;
+    final currentPage = (_pageController.hasClients &&
+            _pageController.position.hasContentDimensions)
+        ? (_pageController.page?.round() ?? _activePageIndex)
+        : _activePageIndex;
+    if (currentPage == currentIndex) return;
+
+    _pendingSyncIndex = currentIndex;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final target = _pendingSyncIndex;
+      _pendingSyncIndex = null;
+      if (!mounted ||
+          target == null ||
+          !_pageController.hasClients ||
+          !_pageController.position.hasContentDimensions ||
+          _isUserDraggingPage) {
+        return;
+      }
+      final latestPage = _pageController.page?.round() ?? _activePageIndex;
+      if (latestPage == target) return;
+
+      _isProgrammaticSync = true;
+      try {
+        // Jump directly when multiple tracks advanced in the background so intermediate
+        // tracks do not flash or fire onPageChanged skips; slide smoothly for 1-track steps.
+        if (_showLyrics || (latestPage - target).abs() > 1) {
+          _pageController.jumpToPage(target);
         } else {
-          _pageController.animateToPage(
-            currentIndex,
+          await _pageController.animateToPage(
+            target,
             duration: const Duration(milliseconds: 380),
             curve: Curves.easeOutCubic,
           );
         }
+      } finally {
+        _isProgrammaticSync = false;
       }
-    }
+    });
   }
 
   void _ensureArtworkPaletteExtracted(SongModel song) {
@@ -339,7 +364,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                     child: NotificationListener<ScrollNotification>(
                                       onNotification: (notification) {
                                         if (notification is ScrollStartNotification) {
-                                          _isUserDraggingPage = true;
+                                          if (notification.dragDetails != null) {
+                                            _isProgrammaticSync = false;
+                                            _isUserDraggingPage = true;
+                                          }
                                         } else if (notification
                                             is ScrollEndNotification) {
                                           _isUserDraggingPage = false;
@@ -356,6 +384,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                             });
                                           }
                                           if (_isUserDraggingPage &&
+                                              !_isProgrammaticSync &&
                                               index != player.currentIndex) {
                                             HapticFeedback.selectionClick();
                                             context
@@ -513,26 +542,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                               ),
                                                             ),
 
-                                                      // Double-Tap Quick Seek Visual Badge
+                                                      // Option 1: Floating Monochrome Capsule Seek Pill
                                                       if (isCurrent &&
                                                           _doubleTapSeekDirection !=
                                                               null)
                                                         Positioned.fill(
                                                           child: IgnorePointer(
-                                                            child: Container(
-                                                              decoration:
-                                                                  BoxDecoration(
-                                                                borderRadius:
-                                                                    BorderRadius
-                                                                        .circular(
-                                                                  context.sizes
-                                                                      .playerArtworkRadius,
-                                                                ),
-                                                                color: context
-                                                                    .colors
-                                                                    .oledBackground
-                                                                    .withAlpha(
-                                                                        110),
+                                                            child: Padding(
+                                                              padding: EdgeInsets
+                                                                  .symmetric(
+                                                                horizontal:
+                                                                    context
+                                                                        .spacing
+                                                                        .lg,
                                                               ),
                                                               child: Align(
                                                                 alignment:
@@ -543,65 +565,108 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                         : Alignment
                                                                             .centerRight,
                                                                 child:
-                                                                    Container(
-                                                                  width:
-                                                                      carouselSize *
-                                                                          0.48,
-                                                                  height:
-                                                                      carouselSize,
-                                                                  decoration:
-                                                                      BoxDecoration(
-                                                                    borderRadius:
-                                                                        BorderRadius
-                                                                            .horizontal(
-                                                                      left: _doubleTapSeekDirection ==
-                                                                              -1
-                                                                          ? Radius.circular(
-                                                                              context.sizes.playerArtworkRadius)
-                                                                          : Radius
-                                                                              .zero,
-                                                                      right: _doubleTapSeekDirection ==
-                                                                              1
-                                                                          ? Radius.circular(
-                                                                              context.sizes.playerArtworkRadius)
-                                                                          : Radius
-                                                                              .zero,
-                                                                    ),
-                                                                    color: context
-                                                                        .colors
-                                                                        .cardDarkSurface
-                                                                        .withAlpha(
-                                                                            175),
+                                                                    TweenAnimationBuilder<
+                                                                        double>(
+                                                                  key: ValueKey(
+                                                                    '${_doubleTapSeekDirection}_$_doubleTapSeekCounter',
                                                                   ),
-                                                                  child: Column(
-                                                                    mainAxisAlignment:
-                                                                        MainAxisAlignment
-                                                                            .center,
-                                                                    children: [
-                                                                      Icon(
-                                                                        _doubleTapSeekDirection ==
-                                                                                -1
-                                                                            ? Icons.replay_10_rounded
-                                                                            : Icons.forward_10_rounded,
+                                                                  tween: Tween(
+                                                                    begin: 0.86,
+                                                                    end: 1.0,
+                                                                  ),
+                                                                  duration:
+                                                                      const Duration(
+                                                                    milliseconds:
+                                                                        180,
+                                                                  ),
+                                                                  curve: Curves
+                                                                      .easeOutBack,
+                                                                  builder: (context,
+                                                                          scale,
+                                                                          child) =>
+                                                                      Transform
+                                                                          .scale(
+                                                                    scale:
+                                                                        scale,
+                                                                    child:
+                                                                        child,
+                                                                  ),
+                                                                  child:
+                                                                      Container(
+                                                                    padding: EdgeInsets
+                                                                        .symmetric(
+                                                                      horizontal:
+                                                                          context
+                                                                              .spacing
+                                                                              .md,
+                                                                      vertical:
+                                                                          context
+                                                                              .spacing
+                                                                              .sm,
+                                                                    ),
+                                                                    decoration:
+                                                                        BoxDecoration(
+                                                                      color: context
+                                                                          .colors
+                                                                          .cardDarkSurface
+                                                                          .withAlpha(
+                                                                              235),
+                                                                      borderRadius:
+                                                                          context
+                                                                              .radius
+                                                                              .asBorderRadiusFull,
+                                                                      border:
+                                                                          Border
+                                                                              .all(
                                                                         color: context
                                                                             .colors
-                                                                            .textPrimary,
-                                                                        size: context
+                                                                            .solidMatteBorder,
+                                                                        width: context
                                                                             .sizes
-                                                                            .playerSeekBadgeIconSize,
+                                                                            .borderThin,
                                                                       ),
-                                                                      SizedBox(
-                                                                        height: context
-                                                                            .spacing
-                                                                            .xs,
-                                                                      ),
-                                                                      Text(
-                                                                        '${_doubleTapSeekCounter * 10}s',
-                                                                        style: context
-                                                                            .typography
-                                                                            .titleMedium,
-                                                                      ),
-                                                                    ],
+                                                                    ),
+                                                                    child: Row(
+                                                                      mainAxisSize:
+                                                                          MainAxisSize
+                                                                              .min,
+                                                                      children: [
+                                                                        if (_doubleTapSeekDirection ==
+                                                                            -1) ...[
+                                                                          Icon(
+                                                                            Icons.replay_10_rounded,
+                                                                            color: context.colors.textPrimary,
+                                                                            size: context.sizes.iconMd,
+                                                                          ),
+                                                                          SizedBox(
+                                                                            width: context.spacing.xs,
+                                                                          ),
+                                                                          Text(
+                                                                            '-${_doubleTapSeekCounter * 10}s',
+                                                                            style: context.typography.titleMedium.copyWith(
+                                                                              color: context.colors.textPrimary,
+                                                                              fontWeight: FontWeight.w700,
+                                                                            ),
+                                                                          ),
+                                                                        ] else ...[
+                                                                          Text(
+                                                                            '+${_doubleTapSeekCounter * 10}s',
+                                                                            style: context.typography.titleMedium.copyWith(
+                                                                              color: context.colors.textPrimary,
+                                                                              fontWeight: FontWeight.w700,
+                                                                            ),
+                                                                          ),
+                                                                          SizedBox(
+                                                                            width: context.spacing.xs,
+                                                                          ),
+                                                                          Icon(
+                                                                            Icons.forward_10_rounded,
+                                                                            color: context.colors.textPrimary,
+                                                                            size: context.sizes.iconMd,
+                                                                          ),
+                                                                        ],
+                                                                      ],
+                                                                    ),
                                                                   ),
                                                                 ),
                                                               ),
