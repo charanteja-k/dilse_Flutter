@@ -23,7 +23,7 @@ class DilSeAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onSkipToPrevious;
 
   DilSeAudioHandler({ja.AudioPlayer? player})
-      : _player = player ?? ja.AudioPlayer() {
+      : _player = player ?? ja.AudioPlayer(handleInterruptions: false) {
     _initStreams();
   }
 

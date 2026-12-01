@@ -14,6 +14,8 @@ import 'data/datasources/remote/cloudflare_edge_datasource.dart';
 import 'data/datasources/remote/github_update_datasource.dart';
 import 'data/repositories/audio_repository.dart';
 import 'data/repositories/audio_repository_impl.dart';
+import 'data/repositories/home_catalog_repository.dart';
+import 'data/repositories/home_catalog_repository_impl.dart';
 import 'data/repositories/telemetry_repository.dart';
 import 'data/repositories/telemetry_repository_impl.dart';
 import 'data/repositories/update_repository.dart';
@@ -92,6 +94,16 @@ class DilseApp extends StatelessWidget {
               previous ?? AudioRepositoryImpl(remoteDatasource: datasource),
         ),
 
+        // Home Catalog Repository (Charts, Nostalgic 50, Albums, Artists, 24h Live Radio)
+        ProxyProvider2<http.Client, CloudflareEdgeDatasource, HomeCatalogRepository>(
+          update: (context, client, datasource, previous) =>
+              previous ??
+              HomeCatalogRepositoryImpl(
+                client: client,
+                cloudflareDatasource: datasource,
+              ),
+        ),
+
         // Audio Stream Buffer Manager
         ProxyProvider<http.Client, AudioStreamBufferManager>(
           update: (context, client, previous) =>
@@ -146,12 +158,22 @@ class DilseApp extends StatelessWidget {
               ),
         ),
 
-        ChangeNotifierProxyProvider<AudioRepository, HomeViewModel>(
+        ChangeNotifierProxyProvider4<AudioRepository, HomeCatalogRepository,
+            StorageDatasource, PlayTelemetryDatasource, HomeViewModel>(
           create: (context) => HomeViewModel(
             audioRepository: context.read<AudioRepository>(),
+            homeCatalogRepository: context.read<HomeCatalogRepository>(),
+            storageDatasource: context.read<StorageDatasource>(),
+            telemetryDatasource: context.read<PlayTelemetryDatasource>(),
           ),
-          update: (_, repo, previous) =>
-              previous ?? HomeViewModel(audioRepository: repo),
+          update: (_, audioRepo, homeRepo, storage, telemetry, previous) =>
+              previous ??
+              HomeViewModel(
+                audioRepository: audioRepo,
+                homeCatalogRepository: homeRepo,
+                storageDatasource: storage,
+                telemetryDatasource: telemetry,
+              ),
         ),
 
         ChangeNotifierProxyProvider<AudioRepository, SearchViewModel>(

@@ -9,8 +9,10 @@ import '../../../data/models/song_model.dart';
 import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/telemetry_repository.dart';
+import '../../../core/services/ai_song_sync_engine.dart';
 import '../../../core/services/queue_calibrator.dart';
 
+export '../../../core/services/ai_song_sync_engine.dart' show AiTransitionPlan;
 export '../../../data/datasources/local/queue_manager.dart' show RepeatMode;
 export '../../../core/services/queue_calibrator.dart' show QueueMode, QueueTrackBadge;
 
@@ -26,12 +28,14 @@ class AudioPlayerViewModel extends ChangeNotifier {
   static const String _scrubberStylePrefKey = 'dilse_scrubber_style_v1';
   static const String _crossfadeEnabledPrefKey = 'dilse_crossfade_enabled_v1';
   static const String _crossfadeSecondsPrefKey = 'dilse_crossfade_seconds_v1';
+  static const String _smartCrossfadePrefKey = 'dilse_smart_crossfade_v1';
 
   final SoLoudAudioDriver audioDriver;
   final QueueManager queueManager;
   final AudioRepository audioRepository;
   final StorageDatasource? storageDatasource;
   final TelemetryRepository? telemetryRepository;
+  final AiSongSyncEngine aiSyncEngine;
 
   late final StreamSubscription<PlaybackState> _stateSub;
   late final StreamSubscription<Duration> _positionSub;
@@ -47,9 +51,12 @@ class AudioPlayerViewModel extends ChangeNotifier {
   ArtworkStyle _artworkStyle = ArtworkStyle.card;
   ScrubberStyle _scrubberStyle = ScrubberStyle.applePill;
   bool _crossfadeEnabled = true;
+  bool _smartCrossfadeEnabled = true;
   int _crossfadeSeconds = 4;
   bool _isCrossfadeTransitioning = false;
   bool _isPrewarmingNextTrack = false;
+  final Map<String, ({String? plainLyrics, String? syncedLyrics})> _lyricsCache = {};
+  final Set<String> _prefetchingLyricsIds = {};
   QueueMode _queueMode = QueueMode.mix6040;
   final Map<String, QueueTrackBadge> _trackBadges = {};
 
@@ -104,6 +111,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     required this.audioRepository,
     this.storageDatasource,
     this.telemetryRepository,
+    this.aiSyncEngine = const AiSongSyncEngine(),
     DilSeAudioHandler? audioHandler,
   }) {
     _stateSub = audioDriver.stateStream.listen(_onStateChanged);
@@ -159,10 +167,20 @@ class AudioPlayerViewModel extends ChangeNotifier {
   ArtworkStyle get artworkStyle => _artworkStyle;
   ScrubberStyle get scrubberStyle => _scrubberStyle;
   bool get crossfadeEnabled => _crossfadeEnabled;
+  bool get smartCrossfadeEnabled => _smartCrossfadeEnabled;
   int get crossfadeSeconds => _crossfadeSeconds;
   bool get isCrossfading =>
       audioDriver is CrossfadeAudioDriver &&
       (audioDriver as CrossfadeAudioDriver).isCrossfading;
+
+  /// Returns the calculated AI Song Sync transition plan between the active track and next track.
+  AiTransitionPlan? get currentTransitionPlan {
+    final active = currentSong;
+    final nextTrack = _peekNextTrackCandidate();
+    if (!_crossfadeEnabled || active == null || nextTrack == null) return null;
+    return _computeTransitionPlan(active, nextTrack);
+  }
+
   Set<String> get likedSongIds => Set.unmodifiable(_likedSongIds);
   bool isLiked(String songId) => _likedSongIds.contains(songId);
 
@@ -214,6 +232,27 @@ class AudioPlayerViewModel extends ChangeNotifier {
     return null;
   }
 
+  AiTransitionPlan _computeTransitionPlan(
+    SongModel outgoing,
+    SongModel incoming,
+  ) {
+    final outgoingLrc = (_lyricsSongId == outgoing.id && _currentLyricsSynced != null)
+        ? _currentLyricsSynced
+        : _lyricsCache[outgoing.id]?.syncedLyrics;
+    final incomingLrc = _lyricsCache[incoming.id]?.syncedLyrics;
+    final effectiveOutDur = _duration > Duration.zero ? _duration : outgoing.duration;
+
+    return aiSyncEngine.computePlan(
+      outgoingSong: outgoing,
+      incomingSong: incoming,
+      outgoingDuration: effectiveOutDur,
+      baseCrossfadeSeconds: _crossfadeSeconds,
+      aiSyncEnabled: _smartCrossfadeEnabled,
+      outgoingSyncedLyrics: outgoingLrc,
+      incomingSyncedLyrics: incomingLrc,
+    );
+  }
+
   void _checkContinuousPlaybackSync(Duration pos) {
     if (!isPlaying || _isCrossfadeTransitioning || isCrossfading || _isDisposed) {
       return;
@@ -223,19 +262,27 @@ class AudioPlayerViewModel extends ChangeNotifier {
     final remaining = _duration - pos;
     if (remaining <= Duration.zero) return;
 
+    final activeSong = currentSong;
     final nextTrack = _peekNextTrackCandidate();
-    if (nextTrack == null) return;
+    if (activeSong == null || nextTrack == null) return;
 
-    final int effectiveCrossfadeSec = _crossfadeEnabled ? _crossfadeSeconds : 0;
+    final plan = _computeTransitionPlan(activeSong, nextTrack);
+    final int effectiveCrossfadeSec =
+        _crossfadeEnabled ? plan.triggerAtRemaining.inSeconds : 0;
     final int urlPrewarmSec = (effectiveCrossfadeSec + 20).clamp(25, 45);
     final int standbyPrewarmSec = (effectiveCrossfadeSec + 12).clamp(18, 35);
 
-    // 1. Proactive Stream URL Resolution ahead of track ending
+    // 1. Proactive Stream URL & Next-Track LRC Phrase Resolution ahead of track ending
     if (remaining <= Duration(seconds: urlPrewarmSec) &&
-        remaining > const Duration(seconds: 3) &&
-        nextTrack.streamUrl.trim().isEmpty &&
-        !_isPrewarmingNextTrack) {
-      _prewarmNextTrack(alsoPrimeStandby: remaining <= Duration(seconds: standbyPrewarmSec));
+        remaining > const Duration(seconds: 3)) {
+      _prewarmNextTrackLyrics(nextTrack);
+      if (nextTrack.streamUrl.trim().isEmpty && !_isPrewarmingNextTrack) {
+        _prewarmNextTrack(
+          alsoPrimeStandby: remaining <= Duration(seconds: standbyPrewarmSec),
+          standbyInitialPosition:
+              _crossfadeEnabled ? plan.incomingStartPosition : Duration.zero,
+        );
+      }
     }
 
     // 2. Proactive Standby Deck Audio Frame Pre-Buffering (0ms gapless & crossfade ready)
@@ -245,20 +292,26 @@ class AudioPlayerViewModel extends ChangeNotifier {
         audioDriver is CrossfadeAudioDriver) {
       final crossfadeDriver = audioDriver as CrossfadeAudioDriver;
       if (!crossfadeDriver.isStandbyPrepared(nextTrack.id)) {
-        unawaited(crossfadeDriver.prewarmStandbyTrack(nextTrack));
+        unawaited(
+          crossfadeDriver.prewarmStandbyTrack(
+            nextTrack,
+            initialPosition:
+                _crossfadeEnabled ? plan.incomingStartPosition : Duration.zero,
+          ),
+        );
       }
     }
 
     // 3. Equal-Power Crossfade Merge Trigger
     if (_crossfadeEnabled &&
         pos >= const Duration(seconds: 5) &&
-        remaining <= Duration(seconds: _crossfadeSeconds) &&
-        remaining > const Duration(milliseconds: 500)) {
-      unawaited(_triggerCrossfadeTransition());
+        remaining <= plan.triggerAtRemaining &&
+        remaining > const Duration(milliseconds: 400)) {
+      unawaited(_triggerCrossfadeTransition(plan));
     }
   }
 
-  Future<void> _triggerCrossfadeTransition() async {
+  Future<void> _triggerCrossfadeTransition(AiTransitionPlan plan) async {
     if (_isCrossfadeTransitioning || _isDisposed) return;
     _isCrossfadeTransitioning = true;
     try {
@@ -266,7 +319,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
       if (nextSong == null) return;
       await _startPlayback(
         nextSong,
-        crossfadeDuration: Duration(seconds: _crossfadeSeconds),
+        crossfadeDuration: plan.fadeDuration,
+        initialPosition: plan.incomingStartPosition,
       );
     } finally {
       _isCrossfadeTransitioning = false;
@@ -300,18 +354,23 @@ class AudioPlayerViewModel extends ChangeNotifier {
     await _startPlayback(song);
   }
 
-  Future<void> playFromQueue(List<SongModel> songs, {int initialIndex = 0}) async {
+  Future<void> playFromQueue(
+    List<SongModel> songs, {
+    int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
+  }) async {
     _checkAndRecordEarlySkip();
     queueManager.setQueue(songs, initialIndex: initialIndex);
     final song = queueManager.currentSong;
     if (song != null) {
-      await _startPlayback(song);
+      await _startPlayback(song, initialPosition: initialPosition);
     }
   }
 
   Future<void> _startPlayback(
     SongModel song, {
     Duration? crossfadeDuration,
+    Duration initialPosition = Duration.zero,
   }) async {
     SongModel playableSong = song;
     if (playableSong.streamUrl.isEmpty) {
@@ -358,7 +417,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     }
 
     // Track play start (for both liked and unliked songs)
-    _position = Duration.zero;
+    _position = initialPosition;
     _activeTelemetrySongId = playableSong.id;
     _completionRecordedForActiveSong = false;
     telemetryRepository?.recordPlayStart(playableSong);
@@ -367,9 +426,13 @@ class AudioPlayerViewModel extends ChangeNotifier {
       await (audioDriver as CrossfadeAudioDriver).crossfadeToSong(
         playableSong,
         duration: crossfadeDuration,
+        initialPosition: initialPosition,
       );
     } else {
       await audioDriver.playSong(playableSong);
+      if (initialPosition > Duration.zero) {
+        await audioDriver.seek(initialPosition);
+      }
     }
     notifyListeners();
     fetchLyricsForCurrentSong();
@@ -377,15 +440,50 @@ class AudioPlayerViewModel extends ChangeNotifier {
     _prewarmNextTrack();
   }
 
-  void _prewarmNextTrack({bool alsoPrimeStandby = false}) {
+  void _prewarmNextTrackLyrics(SongModel nextSong) {
+    if (_lyricsCache.containsKey(nextSong.id) ||
+        _prefetchingLyricsIds.contains(nextSong.id)) {
+      return;
+    }
+    _prefetchingLyricsIds.add(nextSong.id);
+    audioRepository
+        .fetchLyrics(
+      title: nextSong.title,
+      artist: nextSong.artist,
+      duration: nextSong.duration,
+      videoId: nextSong.id,
+    )
+        .then((res) {
+      if (_isDisposed) return;
+      if (_lyricsCache.length >= 25) {
+        _lyricsCache.remove(_lyricsCache.keys.first);
+      }
+      _lyricsCache[nextSong.id] = res;
+      notifyListeners();
+    }).catchError((_) {}).whenComplete(() {
+      _prefetchingLyricsIds.remove(nextSong.id);
+    });
+  }
+
+  void _prewarmNextTrack({
+    bool alsoPrimeStandby = false,
+    Duration standbyInitialPosition = Duration.zero,
+  }) {
     final nextSong = _peekNextTrackCandidate();
     if (nextSong == null) return;
+
+    _prewarmNextTrackLyrics(nextSong);
 
     if (nextSong.streamUrl.trim().isNotEmpty) {
       if (alsoPrimeStandby && audioDriver is CrossfadeAudioDriver) {
         final driver = audioDriver as CrossfadeAudioDriver;
         if (!driver.isStandbyPrepared(nextSong.id)) {
-          unawaited(driver.prewarmStandbyTrack(nextSong));
+          unawaited(
+            driver.prewarmStandbyTrack(
+              nextSong,
+              initialPosition: standbyInitialPosition,
+            ),
+          );
         }
       }
       return;
@@ -417,7 +515,12 @@ class AudioPlayerViewModel extends ChangeNotifier {
             audioDriver is CrossfadeAudioDriver) {
           final driver = audioDriver as CrossfadeAudioDriver;
           if (!driver.isStandbyPrepared(updated.id)) {
-            unawaited(driver.prewarmStandbyTrack(updated));
+            unawaited(
+              driver.prewarmStandbyTrack(
+                updated,
+                initialPosition: standbyInitialPosition,
+              ),
+            );
           }
         }
       }
@@ -548,6 +651,16 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   void toggleCrossfade() => setCrossfadeEnabled(!_crossfadeEnabled);
 
+  void setSmartCrossfadeEnabled(bool enabled) {
+    if (_smartCrossfadeEnabled == enabled) return;
+    _smartCrossfadeEnabled = enabled;
+    _saveCrossfadePreferences();
+    notifyListeners();
+  }
+
+  void toggleSmartCrossfade() =>
+      setSmartCrossfadeEnabled(!_smartCrossfadeEnabled);
+
   void setCrossfadeSeconds(int seconds) {
     final clamped = seconds.clamp(1, 12);
     if (_crossfadeSeconds == clamped) return;
@@ -560,10 +673,15 @@ class AudioPlayerViewModel extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final enabled = prefs.getBool(_crossfadeEnabledPrefKey);
+      final smart = prefs.getBool(_smartCrossfadePrefKey);
       final seconds = prefs.getInt(_crossfadeSecondsPrefKey);
       bool changed = false;
       if (enabled != null && enabled != _crossfadeEnabled) {
         _crossfadeEnabled = enabled;
+        changed = true;
+      }
+      if (smart != null && smart != _smartCrossfadeEnabled) {
+        _smartCrossfadeEnabled = smart;
         changed = true;
       }
       if (seconds != null) {
@@ -581,6 +699,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_crossfadeEnabledPrefKey, _crossfadeEnabled);
+      await prefs.setBool(_smartCrossfadePrefKey, _smartCrossfadeEnabled);
       await prefs.setInt(_crossfadeSecondsPrefKey, _crossfadeSeconds);
     } catch (_) {}
   }
@@ -799,6 +918,17 @@ class AudioPlayerViewModel extends ChangeNotifier {
       return;
     }
 
+    final cached = _lyricsCache[song.id];
+    if (cached != null &&
+        (cached.plainLyrics != null || cached.syncedLyrics != null)) {
+      _lyricsSongId = song.id;
+      _currentLyricsPlain = cached.plainLyrics;
+      _currentLyricsSynced = cached.syncedLyrics;
+      _isLoadingLyrics = false;
+      notifyListeners();
+      return;
+    }
+
     _lyricsSongId = song.id;
     _isLoadingLyrics = true;
     notifyListeners();
@@ -810,6 +940,12 @@ class AudioPlayerViewModel extends ChangeNotifier {
         duration: song.duration,
         videoId: song.id,
       );
+      if (res.plainLyrics != null || res.syncedLyrics != null) {
+        if (_lyricsCache.length >= 25) {
+          _lyricsCache.remove(_lyricsCache.keys.first);
+        }
+        _lyricsCache[song.id] = res;
+      }
       if (_lyricsSongId == song.id) {
         _currentLyricsPlain = res.plainLyrics;
         _currentLyricsSynced = res.syncedLyrics;

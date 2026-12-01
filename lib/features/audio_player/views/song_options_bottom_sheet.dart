@@ -399,7 +399,7 @@ class SongOptionsBottomSheet extends StatelessWidget {
               },
             ),
 
-            // Action: Crossfade Transitions & Overlap Duration
+            // Action: Crossfade Transitions, AI Song Sync & Overlap Duration
             ListTile(
               leading: Icon(
                 Icons.merge_type_rounded,
@@ -412,16 +412,15 @@ class SongOptionsBottomSheet extends StatelessWidget {
               ),
               subtitle: Text(
                 player.crossfadeEnabled
-                    ? 'Equal-power ${player.crossfadeSeconds}s overlap without gaps'
+                    ? (player.smartCrossfadeEnabled
+                        ? 'AI Sync active • Exact vocal & beat transitions'
+                        : 'Equal-power ${player.crossfadeSeconds}s overlap without gaps')
                     : 'Off • 0ms standby gapless handoff active',
                 style: context.typography.captionMuted,
               ),
-              trailing: Switch(
+              trailing: _buildMonochromeSwitch(
+                context: context,
                 value: player.crossfadeEnabled,
-                activeThumbColor: context.colors.oledBackground,
-                activeTrackColor: context.colors.textPrimary,
-                inactiveThumbColor: context.colors.textSecondary,
-                inactiveTrackColor: context.colors.cardDarkSurface,
                 onChanged: (val) {
                   HapticFeedback.lightImpact();
                   context.read<AudioPlayerViewModel>().setCrossfadeEnabled(val);
@@ -433,7 +432,43 @@ class SongOptionsBottomSheet extends StatelessWidget {
               },
             ),
 
-            if (player.crossfadeEnabled)
+            if (player.crossfadeEnabled) ...[
+              ListTile(
+                contentPadding: EdgeInsets.only(
+                  left: context.spacing.xl,
+                  right: context.spacing.md,
+                ),
+                leading: Icon(
+                  Icons.auto_awesome_rounded,
+                  color: context.colors.textPrimary,
+                  size: context.sizes.iconSm,
+                ),
+                title: Text(
+                  'AI Song Sync Mode',
+                  style: context.typography.titleMedium,
+                ),
+                subtitle: Text(
+                  player.smartCrossfadeEnabled
+                      ? (player.currentTransitionPlan?.syncSummary ??
+                          'Locks transitions to vocal exits, intros & beat bars')
+                      : 'Off • Fixed ${player.crossfadeSeconds}s timer',
+                  style: context.typography.captionMuted,
+                ),
+                trailing: _buildMonochromeSwitch(
+                  context: context,
+                  value: player.smartCrossfadeEnabled,
+                  onChanged: (val) {
+                    HapticFeedback.lightImpact();
+                    context
+                        .read<AudioPlayerViewModel>()
+                        .setSmartCrossfadeEnabled(val);
+                  },
+                ),
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  context.read<AudioPlayerViewModel>().toggleSmartCrossfade();
+                },
+              ),
               Padding(
                 padding: EdgeInsets.only(
                   left: context.spacing.lg,
@@ -451,7 +486,10 @@ class SongOptionsBottomSheet extends StatelessWidget {
                           style: context.typography.captionMuted,
                         ),
                         Text(
-                          '${player.crossfadeSeconds}s',
+                          player.smartCrossfadeEnabled &&
+                                  player.currentTransitionPlan != null
+                              ? 'AI ${(player.currentTransitionPlan!.fadeDuration.inMilliseconds / 1000).toStringAsFixed(1)}s (${player.crossfadeSeconds}s base)'
+                              : '${player.crossfadeSeconds}s',
                           style: context.typography.titleMedium,
                         ),
                       ],
@@ -479,6 +517,7 @@ class SongOptionsBottomSheet extends StatelessWidget {
                   ],
                 ),
               ),
+            ],
 
             // Action: Equalizer
             ListTile(
@@ -505,6 +544,21 @@ class SongOptionsBottomSheet extends StatelessWidget {
       ),
       ),
       ),
+    );
+  }
+
+  Widget _buildMonochromeSwitch({
+    required BuildContext context,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Switch(
+      value: value,
+      activeThumbColor: context.colors.oledBackground,
+      activeTrackColor: context.colors.textPrimary,
+      inactiveThumbColor: context.colors.textSecondary,
+      inactiveTrackColor: context.colors.cardDarkSurface,
+      onChanged: onChanged,
     );
   }
 

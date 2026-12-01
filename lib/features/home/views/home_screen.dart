@@ -4,7 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/services/notification_permission_service.dart';
+import '../../../core/theme/theme_viewmodel.dart';
 import '../../../core/widgets/dilse_notification.dart';
+import '../../../data/models/album_model.dart';
+import '../../../data/models/artist_model.dart';
+import '../../../data/models/dilse_radio_state.dart';
+import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
 import '../../app_update/viewmodels/update_viewmodel.dart';
 import '../../app_update/views/update_top_bar_button.dart';
@@ -13,16 +18,20 @@ import '../../audio_player/views/floating_vinyl_disc.dart';
 import '../../audio_player/views/mini_player.dart';
 import '../../downloads/views/downloads_screen.dart';
 import '../../library/views/library_screen.dart';
-import '../../library/viewmodels/library_viewmodel.dart';
+import '../../search/views/album_detail_screen.dart';
+import '../../search/views/artist_detail_screen.dart';
 import '../../search/views/search_screen.dart';
 import '../viewmodels/home_viewmodel.dart';
 import 'floating_nav_dock.dart';
 
-/// Full DilSe Home Feed presentation recreated faithfully from legacy music_app.
+/// Apple-Minimalist Monochrome Home Screen powered by real listening telemetry,
+/// JioSaavn + Google InnerTube catalogs, and the shared 24h Live DilSe Radio.
+///
 /// Strictly adheres to AGENTS.md:
-/// - Invariant 1: Provider & Streams only (strictly zero static singletons).
-/// - Invariant 2: Context-Exposed Design Tokens (strictly zero magic numbers/raw colors).
-/// - Invariant 3: Strict MVVM (View contains presentation only, zero business logic).
+/// - Invariant 1: Provider & Streams only (zero singletons).
+/// - Invariant 2: Context-exposed design tokens only (zero magic numbers).
+/// - Invariant 3: Pure presentation (zero business logic).
+/// - Invariant 4: Strict Dark/Light monochrome parity (artwork is sole color exception).
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -33,57 +42,43 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedNavIndex = 0;
   bool _isNavVisible = true;
+  late final PageController _chartsPageController;
 
   @override
   void initState() {
     super.initState();
+    _chartsPageController = PageController(viewportFraction: 0.90);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       context.read<HomeViewModel>().loadHomeFeed();
       context.read<UpdateViewModel>().initialize();
       NotificationPermissionService.promptIfNeeded(context);
     });
   }
 
+  @override
+  void dispose() {
+    _chartsPageController.dispose();
+    super.dispose();
+  }
+
   String _getGreeting() {
     final hour = DateTime.now().hour;
-    if (hour < 12) return 'GOOD MORNING,';
-    if (hour < 17) return 'GOOD AFTERNOON,';
-    return 'GOOD EVENING,';
+    if (hour < 12) return 'GOOD MORNING';
+    if (hour < 17) return 'GOOD AFTERNOON';
+    return 'GOOD EVENING';
   }
 
-  Color _getQuickAccessColor(BuildContext context, String iconKey) {
-    switch (iconKey) {
-      case 'daily_mix_1':
-        return context.colors.mixBlue;
-      case 'liked_songs':
-        return context.colors.mixPurple;
-      case 'daily_mix_2':
-        return context.colors.mixTeal;
-      case 'nostalgic':
-        return context.colors.mixAmber;
-      case 'top_charts':
-        return context.colors.mixGreen;
-      case 'trending':
-        return context.colors.mixCrimson;
-      default:
-        return context.colors.cardDarkSurface;
-    }
-  }
-
-  IconData _getQuickAccessIcon(String iconKey) {
+  IconData _quickAccessIcon(String iconKey) {
     switch (iconKey) {
       case 'daily_mix_1':
         return Icons.shuffle_rounded;
       case 'liked_songs':
         return Icons.favorite_rounded;
-      case 'daily_mix_2':
-        return Icons.graphic_eq_rounded;
       case 'nostalgic':
         return Icons.auto_awesome_rounded;
       case 'top_charts':
         return Icons.trending_up_rounded;
-      case 'trending':
-        return Icons.whatshot_rounded;
       default:
         return Icons.music_note_rounded;
     }
@@ -106,19 +101,11 @@ class _HomeScreenState extends State<HomeScreen> {
           if (notification.metrics.axis == Axis.vertical) {
             if (notification is UserScrollNotification) {
               if (notification.direction == ScrollDirection.reverse) {
-                // User scrolls down the content -> slide down and hide nav bar
-                if (_isNavVisible) {
-                  setState(() => _isNavVisible = false);
-                }
+                if (_isNavVisible) setState(() => _isNavVisible = false);
               } else if (notification.direction == ScrollDirection.forward) {
-                // User swipes up / scrolls back up -> slide up and reveal nav bar
-                if (!_isNavVisible) {
-                  setState(() => _isNavVisible = true);
-                }
+                if (!_isNavVisible) setState(() => _isNavVisible = true);
               }
             }
-
-            // Always reveal nav bar if at the very top or bottom edge of any list
             if ((notification.metrics.pixels <= 20 ||
                     (notification.metrics.maxScrollExtent > 100 &&
                         notification.metrics.pixels >=
@@ -131,7 +118,6 @@ class _HomeScreenState extends State<HomeScreen> {
         },
         child: Stack(
           children: [
-            // Main Body: Home Feed (0), Search (1), Library (2), Downloads (3)
             if (_selectedNavIndex == 1)
               SearchScreen(
                 onBackToHome: () => setState(() {
@@ -145,168 +131,178 @@ class _HomeScreenState extends State<HomeScreen> {
               const DownloadsScreen()
             else
               SafeArea(
-              bottom: false,
-              child: Column(
-                children: [
-                _buildTopBar(context, homeVm),
-                Expanded(
-                  child: homeVm.isLoading
-                      ? Center(
-                          child: CircularProgressIndicator(
-                            color: context.colors.brandRuby,
-                          ),
-                        )
-                      : homeVm.errorMessage != null
-                          ? _buildErrorView(context, homeVm)
-                          : RefreshIndicator(
-                              color: context.colors.brandRuby,
-                              backgroundColor: context.colors.cardDarkSurface,
-                              onRefresh: () => homeVm.loadHomeFeed(),
-                              child: ListView(
-                                physics: const BouncingScrollPhysics(),
-                                padding: EdgeInsets.only(
-                                  top: context.spacing.xs,
-                                  bottom: context.sizes.miniPlayerHeight +
-                                      context.sizes.navDockHeight +
-                                      context.spacing.xl,
-                                ),
-                                children: [
-                                  // 1. Smart Playback Quick Resume Banner (when no active track is loaded)
-                                  if (!hasActivePlayback && homeVm.quickResumeSong != null)
-                                    _buildQuickResumeBanner(
-                                      context,
-                                      homeVm.quickResumeSong!,
-                                      homeVm,
-                                    ),
-
-                                  // 2. 2x3 Minimalist Quick Access Grid (Daily Mix 1, Liked Songs, Mix 2, Nostalgic, Charts, Trending)
-                                  if (homeVm.quickAccessItems.isNotEmpty)
-                                    _buildQuickAccessGrid(context, homeVm),
-
-                                  SizedBox(height: context.spacing.sm),
-
-                                  // 3. Horizontal Mood & Activity Filter Chips
-                                  _buildMoodChips(context, homeVm),
-
-                                  SizedBox(height: context.spacing.md),
-
-                                  // 4. Dedicated Vibe Radio Hub vs Standard Home Feed Shelves
-                                  if (homeVm.selectedMoodIndex != 0)
-                                    _buildVibeRadioView(context, homeVm)
-                                  else ...[
-                                    // Circadian Time-of-Day Contextual Shelf
-                                    if (homeVm.circadianMix.isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        '${homeVm.circadianContext.emoji} ${homeVm.circadianContext.title.toUpperCase()}',
-                                        homeVm.circadianContext.subtitle,
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildHorizontalSongShelf(context, homeVm.circadianMix),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    // TOP CHARTS: INDIA
-                                    if (homeVm.topChartsIndia.isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'TOP CHARTS: INDIA',
-                                        'Updated Daily • ${homeVm.selectedLanguage}',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildHorizontalSongShelf(context, homeVm.topChartsIndia),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    // BLOCKBUSTER SOUNDTRACKS & ALBUMS
-                                    if (homeVm.blockbusterAlbums.isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'BLOCKBUSTER SOUNDTRACKS & ALBUMS',
-                                        'Original Soundtracks & Compilations',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildHorizontalSongShelf(context, homeVm.blockbusterAlbums),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    // MADE FOR YOU
-                                    if (homeVm.madeForYou.isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'MADE FOR YOU',
-                                        'Curated for your taste',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildHorizontalSongShelf(context, homeVm.madeForYou),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-                                  ],
-                                ],
+                bottom: false,
+                child: Column(
+                  children: [
+                    _buildTopBar(context),
+                    Expanded(
+                      child: homeVm.isLoading
+                          ? Center(
+                              child: CircularProgressIndicator(
+                                color: context.colors.textPrimary,
+                                strokeWidth: context.spacing.xxs,
                               ),
-                            ),
-                ),
-              ],
-            ),
-          ),
+                            )
+                          : homeVm.errorMessage != null
+                              ? _buildErrorView(context, homeVm)
+                              : RefreshIndicator(
+                                  color: context.colors.textPrimary,
+                                  backgroundColor:
+                                      context.colors.cardDarkSurface,
+                                  onRefresh: () => homeVm.loadHomeFeed(),
+                                  child: ListView(
+                                    physics: const BouncingScrollPhysics(),
+                                    padding: EdgeInsets.only(
+                                      top: context.spacing.xs,
+                                      bottom: context.sizes.miniPlayerHeight +
+                                          context.sizes.navDockHeight +
+                                          context.spacing.xl,
+                                    ),
+                                    children: [
+                                      if (!hasActivePlayback &&
+                                          homeVm.quickResumeSong != null)
+                                        _buildQuickResumeBanner(
+                                          context,
+                                          homeVm.quickResumeSong!,
+                                          homeVm,
+                                        ),
 
-          // Floating MiniPlayer & Matte Navigation Dock stacked at the bottom
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: AnimatedSlide(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeInOutCubic,
-              offset: isDockVisible ? Offset.zero : const Offset(0, 1.4),
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 200),
-                opacity: isDockVisible ? 1.0 : 0.0,
-                child: IgnorePointer(
-                  ignoring: !isDockVisible,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const MiniPlayer(),
-                      FloatingNavDock(
-                        selectedIndex: _selectedNavIndex,
-                        onTabSelected: (index) {
-                          setState(() {
-                            _selectedNavIndex = index;
-                            _isNavVisible = true;
-                          });
-                        },
-                      ),
-                    ],
+                                      if (homeVm.heroPickSong != null &&
+                                          homeVm.selectedMoodIndex == 0) ...[
+                                        _buildHeroPickCard(context, homeVm),
+                                        SizedBox(height: context.spacing.lg),
+                                      ],
+
+                                      if (homeVm.quickAccessItems.isNotEmpty) ...[
+                                        _buildQuickAccessGrid(context, homeVm),
+                                        SizedBox(height: context.spacing.md),
+                                      ],
+
+                                      _buildMoodChips(context, homeVm),
+                                      SizedBox(height: context.spacing.lg),
+
+                                      if (homeVm.selectedMoodIndex != 0)
+                                        _buildVibeRadioView(context, homeVm)
+                                      else ...[
+                                        if (homeVm.topChartsIndia.isNotEmpty) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Top Charts',
+                                            'Updated daily across India & Global',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildTopChartsCarousel(
+                                            context,
+                                            homeVm.topChartsIndia,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ],
+
+                                        if (homeVm.mightLikeAlbums.isNotEmpty) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Albums You Might Like',
+                                            'From your top-listened artists',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildMightLikeAlbums(
+                                            context,
+                                            homeVm.mightLikeAlbums,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ],
+
+                                        if (homeVm.frequentArtists.isNotEmpty) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Frequently Visited Artists',
+                                            'Your top voices on rotation',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildFrequentArtists(
+                                            context,
+                                            homeVm.frequentArtists,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ],
+
+                                        if (homeVm.dilSeRadio != null) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'DilSe Radio',
+                                            'Live 24-hour broadcast • Same for every listener',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildDilSeLiveRadioCard(
+                                            context,
+                                            homeVm,
+                                            homeVm.dilSeRadio!,
+                                          ),
+                                        ],
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                    ),
+                  ],
+                ),
+              ),
+
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeInOutCubic,
+                offset: isDockVisible ? Offset.zero : const Offset(0, 1.4),
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 200),
+                  opacity: isDockVisible ? 1.0 : 0.0,
+                  child: IgnorePointer(
+                    ignoring: !isDockVisible,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const MiniPlayer(),
+                        FloatingNavDock(
+                          selectedIndex: _selectedNavIndex,
+                          onTabSelected: (index) {
+                            setState(() {
+                              _selectedNavIndex = index;
+                              _isNavVisible = true;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
 
-          // Floating Spinning Vinyl CD Player (Appears when scrolled down and playback is active, draggable between left & right)
-          if (hasActivePlayback)
-            FloatingVinylDisc(
-              isVisible: !isDockVisible,
-              song: currentSong,
-              isPlaying: isPlaying,
-            ),
-        ],
+            if (hasActivePlayback)
+              FloatingVinylDisc(
+                isVisible: !isDockVisible,
+                song: currentSong,
+                isPlaying: isPlaying,
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
   }
 
-  Widget _buildTopBar(BuildContext context, HomeViewModel homeVm) {
+  Widget _buildTopBar(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: context.spacing.md,
-        vertical: context.spacing.xs,
+        vertical: context.spacing.sm,
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // Greeting & User Name
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -317,96 +313,40 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 SizedBox(height: context.spacing.xxs),
                 Text(
-                  'Charan',
-                  style: context.typography.headlineMedium.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  'Home',
+                  style: context.typography.displayLarge,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
           ),
-
-          // Language Selector Pill, Update & Avatar
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              PopupMenuButton<String>(
-                color: context.colors.cardDarkSurface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: context.radius.asBorderRadiusMd,
-                  side: BorderSide(
-                    color: context.colors.solidMatteBorder,
-                    width: context.sizes.borderThin,
-                  ),
-                ),
-                onSelected: (lang) => homeVm.selectLanguage(lang),
-                itemBuilder: (context) => homeVm.availableLanguages
-                    .map(
-                      (lang) => PopupMenuItem(
-                        value: lang,
-                        child: Text(
-                          lang,
-                          style: context.typography.titleMedium.copyWith(
-                            color: lang == homeVm.selectedLanguage
-                                ? context.colors.textPrimary
-                                : context.colors.textSecondary,
-                            fontWeight: lang == homeVm.selectedLanguage
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ),
-                    )
-                    .toList(),
+              const UpdateTopBarButton(),
+              SizedBox(width: context.spacing.xs),
+              GestureDetector(
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  context.read<ThemeViewModel>().toggleTheme();
+                },
                 child: Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: context.spacing.sm,
-                    vertical: context.spacing.xs,
-                  ),
+                  width: context.sizes.avatarSm,
+                  height: context.sizes.avatarSm,
                   decoration: BoxDecoration(
+                    shape: BoxShape.circle,
                     color: context.colors.cardDarkSurface,
-                    borderRadius: context.radius.asBorderRadiusFull,
                     border: Border.all(
                       color: context.colors.solidMatteBorder,
                       width: context.sizes.borderThin,
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Text(
-                        homeVm.selectedLanguage,
-                        style: context.typography.titleMedium,
-                      ),
-                      SizedBox(width: context.spacing.xxs),
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: context.colors.textSecondary,
-                        size: context.sizes.iconSm,
-                      ),
-                    ],
+                  child: Icon(
+                    isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                    color: context.colors.textPrimary,
+                    size: context.sizes.iconSm,
                   ),
-                ),
-              ),
-              SizedBox(width: context.spacing.xs),
-              const UpdateTopBarButton(),
-              SizedBox(width: context.spacing.xs),
-              Container(
-                width: context.sizes.avatarSm,
-                height: context.sizes.avatarSm,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: context.colors.cardDarkSurface,
-                  border: Border.all(
-                    color: context.colors.solidMatteBorder,
-                    width: context.sizes.borderThin,
-                  ),
-                ),
-                child: Icon(
-                  Icons.person_rounded,
-                  color: context.colors.textPrimary,
-                  size: context.sizes.iconSm,
                 ),
               ),
             ],
@@ -422,236 +362,284 @@ class _HomeScreenState extends State<HomeScreen> {
     HomeViewModel homeVm,
   ) {
     return Container(
-      margin: EdgeInsets.symmetric(
-        horizontal: context.spacing.md,
+      margin: EdgeInsets.only(
+        left: context.spacing.md,
+        right: context.spacing.md,
+        bottom: context.spacing.md,
+      ),
+      padding: EdgeInsets.symmetric(
+        horizontal: context.spacing.sm,
         vertical: context.spacing.xs,
       ),
-      padding: EdgeInsets.all(context.spacing.sm),
       decoration: BoxDecoration(
         color: context.colors.cardDarkSurface,
-        borderRadius: context.radius.asBorderRadiusLg,
+        borderRadius: context.radius.asBorderRadiusFull,
         border: Border.all(
           color: context.colors.solidMatteBorder,
           width: context.sizes.borderThin,
         ),
       ),
-      child: Row(
-        children: [
-          // Album Artwork
-          ClipRRect(
-            borderRadius: context.radius.asBorderRadiusSm,
-            child: Container(
-              width: context.sizes.thumbnailMd,
-              height: context.sizes.thumbnailMd,
-              color: context.colors.oledBackground,
-              child: song.thumbnailUrl.isNotEmpty
-                  ? Image.network(
-                      song.thumbnailUrl,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Icon(
-                        Icons.music_note,
-                        color: context.colors.textSecondary,
-                        size: context.sizes.iconMd,
-                      ),
-                    )
-                  : Icon(
-                      Icons.music_note,
-                      color: context.colors.textSecondary,
-                      size: context.sizes.iconMd,
-                    ),
+      child: InkWell(
+        borderRadius: context.radius.asBorderRadiusFull,
+        onTap: () {
+          HapticFeedback.lightImpact();
+          context.read<AudioPlayerViewModel>().playSong(song);
+        },
+        child: Row(
+          children: [
+            _buildArtwork(
+              context,
+              imageUrl: song.thumbnailUrl,
+              size: context.sizes.avatarSm,
+              radius: context.radius.full,
+            ),
+            SizedBox(width: context.spacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'RESUME',
+                    style: context.typography.captionMuted,
+                  ),
+                  Text(
+                    '${song.title} • ${song.artist}',
+                    style: context.typography.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: Icon(
+                Icons.play_arrow_rounded,
+                color: context.colors.textPrimary,
+                size: context.sizes.iconMd,
+              ),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                context.read<AudioPlayerViewModel>().playSong(song);
+              },
+            ),
+            IconButton(
+              icon: Icon(
+                Icons.close_rounded,
+                color: context.colors.textSecondary,
+                size: context.sizes.iconSm,
+              ),
+              onPressed: () => homeVm.dismissQuickResume(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeroPickCard(BuildContext context, HomeViewModel homeVm) {
+    final heroSong = homeVm.heroPickSong!;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.mediumImpact();
+          context
+              .read<AudioPlayerViewModel>()
+              .playFromQueue(homeVm.heroQueue, initialIndex: 0);
+        },
+        child: Container(
+          height: context.sizes.heroCardHeight,
+          decoration: BoxDecoration(
+            color: context.colors.cardDarkSurface,
+            borderRadius: context.radius.asBorderRadiusCard,
+            border: Border.all(
+              color: context.colors.solidMatteBorder,
+              width: context.sizes.borderThin,
             ),
           ),
-          SizedBox(width: context.spacing.sm),
-
-          // Title & Artist
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (heroSong.thumbnailUrl.isNotEmpty)
+                Image.network(
+                  heroSong.thumbnailUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Container(
+                    color: context.colors.cardDarkSurface,
+                  ),
+                ),
+              // Subtle solid bottom fade overlay for crisp typography contrast
+              Container(
+                color: context.colors.oledBackground.withAlpha(115),
+              ),
+              Padding(
+                padding: EdgeInsets.all(context.spacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    Icon(
-                      Icons.history_rounded,
-                      size: context.sizes.iconSm,
-                      color: context.colors.textSecondary,
-                    ),
-                    SizedBox(width: context.spacing.xxs),
                     Text(
-                      'JUMP BACK IN',
-                      style: context.typography.eyebrow,
+                      homeVm.heroSubtitle.toUpperCase(),
+                      style: context.typography.eyebrow.copyWith(
+                        color: context.colors.textPrimary.withAlpha(200),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    SizedBox(height: context.spacing.xs),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                heroSong.title,
+                                style: context.typography.headlineMedium.copyWith(
+                                  color: context.colors.textPrimary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              SizedBox(height: context.spacing.xxs),
+                              Text(
+                                '${homeVm.circadianContext.title} • ${heroSong.artist}',
+                                style: context.typography.bodyMedium.copyWith(
+                                  color: context.colors.textPrimary
+                                      .withAlpha(190),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(width: context.spacing.sm),
+                        Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: context.spacing.md,
+                            vertical: context.spacing.xs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: context.colors.textPrimary,
+                            borderRadius: context.radius.asBorderRadiusFull,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.play_arrow_rounded,
+                                color: context.colors.oledBackground,
+                                size: context.sizes.iconSm,
+                              ),
+                              SizedBox(width: context.spacing.xxs),
+                              Text(
+                                'Play',
+                                style: context.typography.titleMedium.copyWith(
+                                  color: context.colors.oledBackground,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                SizedBox(height: context.spacing.xxs),
-                Text(
-                  song.title,
-                  style: context.typography.titleMedium,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  song.artist,
-                  style: context.typography.bodyMedium,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-
-          // Resume Play Button
-          IconButton(
-            onPressed: () {
-              HapticFeedback.mediumImpact();
-              context.read<AudioPlayerViewModel>().playSong(song);
-            },
-            icon: Icon(
-              Icons.play_circle_fill_rounded,
-              color: context.colors.textPrimary,
-              size: context.sizes.iconLg,
-            ),
-          ),
-
-          // Dismiss Button
-          IconButton(
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              homeVm.dismissQuickResume();
-            },
-            icon: Icon(
-              Icons.close_rounded,
-              color: context.colors.textSecondary,
-              size: context.sizes.iconSm,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildQuickAccessGrid(BuildContext context, HomeViewModel homeVm) {
+    final items = homeVm.quickAccessItems.take(4).toList();
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
       child: GridView.builder(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
-        itemCount: homeVm.quickAccessItems.length,
+        itemCount: items.length,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 2,
-          mainAxisSpacing: context.spacing.xs,
-          crossAxisSpacing: context.spacing.xs,
+          mainAxisSpacing: context.spacing.sm,
+          crossAxisSpacing: context.spacing.sm,
           mainAxisExtent: context.sizes.quickAccessTileHeight,
         ),
         itemBuilder: (context, index) {
-          final item = homeVm.quickAccessItems[index];
-          final solidColor = _getQuickAccessColor(context, item.iconKey);
-          final iconData = _getQuickAccessIcon(item.iconKey);
+          final item = items[index];
+          return _buildQuickAccessTile(context, item);
+        },
+      ),
+    );
+  }
 
-          return GestureDetector(
-            onTap: () {
-              HapticFeedback.lightImpact();
-              if (item.iconKey == 'liked_songs' || item.id == 'liked_songs') {
-                final liked = context.read<LibraryViewModel>().likedSongs;
-                if (liked.isNotEmpty) {
-                  context.read<AudioPlayerViewModel>().playFromQueue(liked);
-                } else {
-                  DilSeNotification.info(
-                    context,
-                    item.title,
-                    subtitle: 'No liked songs yet. Heart songs while listening to save them here.',
-                  );
-                }
-                return;
-              }
-              if (item.songs.isNotEmpty) {
-                context.read<AudioPlayerViewModel>().playFromQueue(item.songs);
-              } else {
-                DilSeNotification.info(
-                  context,
-                  item.title,
-                  subtitle: 'Will sync with your library soon.',
-                );
-              }
-            },
-            child: Container(
-              decoration: BoxDecoration(
-                color: context.colors.cardDarkSurface,
-                borderRadius: context.radius.asBorderRadiusMd,
-                border: Border.all(
-                  color: context.colors.solidMatteBorder,
-                  width: context.sizes.borderThin,
+  Widget _buildQuickAccessTile(BuildContext context, QuickAccessItem item) {
+    return Material(
+      color: context.colors.cardDarkSurface,
+      borderRadius: context.radius.asBorderRadiusMd,
+      child: InkWell(
+        borderRadius: context.radius.asBorderRadiusMd,
+        onTap: () {
+          HapticFeedback.lightImpact();
+          if (item.songs.isEmpty) {
+            DilSeNotification.info(
+              context,
+              item.title,
+              subtitle: 'Play songs to build this mix',
+            );
+            return;
+          }
+          context
+              .read<AudioPlayerViewModel>()
+              .playFromQueue(item.songs, initialIndex: 0);
+        },
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: context.radius.asBorderRadiusMd,
+            border: Border.all(
+              color: context.colors.solidMatteBorder,
+              width: context.sizes.borderThin,
+            ),
+          ),
+          padding: EdgeInsets.all(context.spacing.xs),
+          child: Row(
+            children: [
+              _buildArtwork(
+                context,
+                imageUrl: item.imageUrl ?? '',
+                size: context.sizes.avatarMd,
+                radius: context.radius.sm,
+                fallbackIcon: _quickAccessIcon(item.iconKey),
+              ),
+              SizedBox(width: context.spacing.sm),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      style: context.typography.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      item.subtitle,
+                      style: context.typography.captionMuted,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
               ),
-              child: Row(
-                children: [
-                  // Icon / Thumbnail block
-                  Container(
-                    width: context.sizes.thumbnailMd,
-                    height: double.infinity,
-                    decoration: BoxDecoration(
-                      color: solidColor,
-                      borderRadius: BorderRadius.only(
-                        topLeft: Radius.circular(context.radius.md),
-                        bottomLeft: Radius.circular(context.radius.md),
-                      ),
-                    ),
-                    child: item.imageUrl != null && item.imageUrl!.isNotEmpty
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.only(
-                              topLeft: Radius.circular(context.radius.md),
-                              bottomLeft: Radius.circular(context.radius.md),
-                            ),
-                            child: Image.network(
-                              item.imageUrl!,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) => Icon(
-                                iconData,
-                                color: context.colors.textPrimary,
-                                size: context.sizes.iconSm,
-                              ),
-                            ),
-                          )
-                        : Icon(
-                            iconData,
-                            color: context.colors.textPrimary,
-                            size: context.sizes.iconSm,
-                          ),
-                  ),
-                  SizedBox(width: context.spacing.xs),
-
-                  // Title & Subtitle
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        vertical: context.spacing.xxs,
-                        horizontal: context.spacing.xxs,
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.title,
-                            style: context.typography.titleMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            item.subtitle,
-                            style: context.typography.captionMuted,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -660,41 +648,40 @@ class _HomeScreenState extends State<HomeScreen> {
     return SizedBox(
       height: context.sizes.chipHeight,
       child: ListView.separated(
-        padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
         itemCount: homeVm.availableMoods.length,
-        separatorBuilder: (context, index) => SizedBox(width: context.spacing.xs),
+        separatorBuilder: (_, _) => SizedBox(width: context.spacing.xs),
         itemBuilder: (context, index) {
-          final mood = homeVm.availableMoods[index];
-          final isSelected = index == homeVm.selectedMoodIndex;
-
+          final isSelected = homeVm.selectedMoodIndex == index;
           return GestureDetector(
             onTap: () {
-              HapticFeedback.lightImpact();
+              HapticFeedback.selectionClick();
               homeVm.selectMood(index);
             },
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              padding: EdgeInsets.symmetric(
-                horizontal: context.spacing.md,
-                vertical: context.spacing.xs,
-              ),
+              duration: const Duration(milliseconds: 180),
+              padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
               decoration: BoxDecoration(
-                color: isSelected ? context.colors.brandRuby : context.colors.cardDarkSurface,
+                color: isSelected
+                    ? context.colors.textPrimary
+                    : context.colors.cardDarkSurface,
                 borderRadius: context.radius.asBorderRadiusFull,
                 border: Border.all(
-                  color: isSelected ? context.colors.brandRuby : context.colors.solidMatteBorder,
+                  color: isSelected
+                      ? context.colors.textPrimary
+                      : context.colors.solidMatteBorder,
                   width: context.sizes.borderThin,
                 ),
               ),
-              child: Center(
-                child: Text(
-                  mood,
-                  style: context.typography.titleMedium.copyWith(
-                    color: isSelected ? context.colors.oledBackground : context.colors.textSecondary,
-                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  ),
+              alignment: Alignment.center,
+              child: Text(
+                homeVm.availableMoods[index],
+                style: context.typography.titleMedium.copyWith(
+                  color: isSelected
+                      ? context.colors.oledBackground
+                      : context.colors.textSecondary,
                 ),
               ),
             ),
@@ -705,348 +692,245 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildVibeRadioView(BuildContext context, HomeViewModel homeVm) {
-    final activeMood = homeVm.activeMoodCategory;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Vibe Hero Card
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
-          child: Container(
-            width: double.infinity,
-            padding: EdgeInsets.all(context.spacing.md),
-            decoration: BoxDecoration(
-              color: context.colors.cardDarkSurface,
-              borderRadius: context.radius.asBorderRadiusLg,
-              border: Border.all(
-                color: context.colors.solidMatteBorder,
-                width: context.sizes.borderThin,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: context.spacing.sm,
-                        vertical: context.spacing.xxs,
-                      ),
-                      decoration: BoxDecoration(
-                        color: context.colors.brandRuby,
-                        borderRadius: context.radius.asBorderRadiusFull,
-                      ),
-                      child: Text(
-                        'VIBE RADIO',
-                        style: context.typography.eyebrow.copyWith(
-                          color: context.colors.oledBackground,
-                        ),
-                      ),
-                    ),
-                    if (!homeVm.isLoadingVibe && homeVm.vibeRadioTracks.isNotEmpty)
-                      Text(
-                        '${homeVm.vibeRadioTracks.length} tracks',
-                        style: context.typography.captionMuted,
-                      ),
-                  ],
-                ),
-                SizedBox(height: context.spacing.sm),
-                Text(
-                  activeMood.label,
-                  style: context.typography.headlineMedium,
-                ),
-                SizedBox(height: context.spacing.xxs),
-                Text(
-                  activeMood.description,
-                  style: context.typography.bodyMedium,
-                ),
-                if (!homeVm.isLoadingVibe && homeVm.vibeRadioTracks.isNotEmpty) ...[
-                  SizedBox(height: context.spacing.md),
-                  Row(
-                    children: [
-                      ElevatedButton.icon(
-                        icon: Icon(
-                          Icons.play_arrow_rounded,
-                          size: context.sizes.iconMd,
-                          color: context.colors.oledBackground,
-                        ),
-                        label: Text(
-                          'Play Vibe Radio',
-                          style: context.typography.titleMedium.copyWith(
-                            color: context.colors.oledBackground,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: context.colors.textPrimary,
-                          foregroundColor: context.colors.oledBackground,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: context.spacing.md,
-                            vertical: context.spacing.xs,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: context.radius.asBorderRadiusMd,
-                          ),
-                          elevation: 0,
-                        ),
-                        onPressed: () {
-                          HapticFeedback.lightImpact();
-                          context.read<AudioPlayerViewModel>().playFromQueue(
-                                homeVm.vibeRadioTracks,
-                                initialIndex: 0,
-                              );
-                        },
-                      ),
-                      SizedBox(width: context.spacing.sm),
-                      OutlinedButton.icon(
-                        icon: Icon(
-                          Icons.shuffle_rounded,
-                          size: context.sizes.iconSm,
-                        ),
-                        label: Text(
-                          'Shuffle',
-                          style: context.typography.titleMedium,
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: context.colors.textPrimary,
-                          side: BorderSide(
-                            color: context.colors.solidMatteBorder,
-                            width: context.sizes.borderThin,
-                          ),
-                          padding: EdgeInsets.symmetric(
-                            horizontal: context.spacing.md,
-                            vertical: context.spacing.xs,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: context.radius.asBorderRadiusMd,
-                          ),
-                        ),
-                        onPressed: () {
-                          HapticFeedback.lightImpact();
-                          final shuffled = homeVm.buildShuffledVibeQueue();
-                          context.read<AudioPlayerViewModel>().playFromQueue(
-                                shuffled,
-                                initialIndex: 0,
-                              );
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
+    final mood =
+        homeVm.moodCategories[homeVm.selectedMoodIndex.clamp(0, homeVm.moodCategories.length - 1)];
+    if (homeVm.isLoadingVibe) {
+      return Padding(
+        padding: EdgeInsets.symmetric(vertical: context.spacing.xl),
+        child: Center(
+          child: CircularProgressIndicator(
+            color: context.colors.textPrimary,
+            strokeWidth: context.spacing.xxs,
           ),
         ),
-        SizedBox(height: context.spacing.lg),
+      );
+    }
 
-        if (homeVm.isLoadingVibe)
-          Center(
-            child: Padding(
-              padding: EdgeInsets.all(context.spacing.lg),
-              child: CircularProgressIndicator(color: context.colors.brandRuby),
-            ),
-          )
-        else if (homeVm.vibeRadioTracks.isEmpty)
-          Center(
-            child: Padding(
-              padding: EdgeInsets.all(context.spacing.xl),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.music_off_rounded,
-                    size: context.sizes.iconLg,
-                    color: context.colors.textSecondary,
-                  ),
-                  SizedBox(height: context.spacing.sm),
-                  Text(
-                    'No tracks found for ${activeMood.label}',
-                    style: context.typography.bodyLarge,
-                  ),
-                  SizedBox(height: context.spacing.xs),
-                  TextButton(
-                    onPressed: () => homeVm.selectMood(0),
-                    child: Text(
-                      'Return to All Hits',
-                      style: context.typography.titleMedium.copyWith(
-                        color: context.colors.brandRuby,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          )
-        else ...[
-          _buildSectionHeader(
-            context,
-            'HIGHLIGHTS',
-            'Top Picks for ${activeMood.label}',
-          ),
-          SizedBox(height: context.spacing.sm),
-          _buildHorizontalSongShelf(context, homeVm.vibeRadioTracks),
-          SizedBox(height: context.spacing.lg),
-          _buildSectionHeader(
-            context,
-            'VIBE TRACKLIST',
-            '${homeVm.vibeRadioTracks.length} Songs',
-          ),
-          SizedBox(height: context.spacing.xs),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
-            child: ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: homeVm.vibeRadioTracks.length,
-              separatorBuilder: (context, index) => SizedBox(height: context.spacing.xs),
-              itemBuilder: (context, index) {
-                final song = homeVm.vibeRadioTracks[index];
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: ClipRRect(
-                    borderRadius: context.radius.asBorderRadiusSm,
-                    child: Container(
-                      width: context.sizes.thumbnailMd,
-                      height: context.sizes.thumbnailMd,
-                      color: context.colors.cardDarkSurface,
-                      child: song.thumbnailUrl.isNotEmpty
-                          ? Image.network(
-                              song.thumbnailUrl,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) => Icon(
-                                Icons.music_note,
-                                color: context.colors.textSecondary,
-                              ),
-                            )
-                          : Icon(Icons.music_note, color: context.colors.textSecondary),
-                    ),
-                  ),
-                  title: Text(
-                    song.title,
-                    style: context.typography.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    song.artist,
-                    style: context.typography.bodyMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: IconButton(
-                    icon: Icon(
-                      Icons.play_arrow_rounded,
-                      color: context.colors.textSecondary,
-                      size: context.sizes.iconMd,
-                    ),
-                    onPressed: () {
-                      HapticFeedback.lightImpact();
-                      context.read<AudioPlayerViewModel>().playFromQueue(
-                            homeVm.vibeRadioTracks,
-                            initialIndex: index,
-                          );
-                    },
-                  ),
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    context.read<AudioPlayerViewModel>().playFromQueue(
-                          homeVm.vibeRadioTracks,
-                          initialIndex: index,
-                        );
-                  },
-                );
-              },
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildSectionHeader(BuildContext context, String title, String subtitle) {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: context.typography.titleLarge,
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(mood.label, style: context.typography.headlineMedium),
+                    Text(mood.description, style: context.typography.captionMuted),
+                  ],
+                ),
+              ),
+              if (homeVm.vibeRadioTracks.isNotEmpty)
+                GestureDetector(
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    context.read<AudioPlayerViewModel>().playFromQueue(
+                          homeVm.buildShuffledVibeQueue(),
+                          initialIndex: 0,
+                        );
+                  },
+                  child: Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: context.spacing.md,
+                      vertical: context.spacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.colors.textPrimary,
+                      borderRadius: context.radius.asBorderRadiusFull,
+                    ),
+                    child: Text(
+                      'Shuffle',
+                      style: context.typography.titleMedium.copyWith(
+                        color: context.colors.oledBackground,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
-          SizedBox(height: context.spacing.xxs),
-          Text(
-            subtitle,
-            style: context.typography.bodyMedium,
-          ),
+          SizedBox(height: context.spacing.md),
+          ...List.generate(homeVm.vibeRadioTracks.length, (i) {
+            final song = homeVm.vibeRadioTracks[i];
+            return _buildChartTrackTile(
+              context,
+              rank: i + 1,
+              song: song,
+              onTap: () => context.read<AudioPlayerViewModel>().playFromQueue(
+                    homeVm.vibeRadioTracks,
+                    initialIndex: i,
+                  ),
+            );
+          }),
         ],
       ),
     );
   }
 
-  Widget _buildHorizontalSongShelf(BuildContext context, List<SongModel> tracks) {
+  /// Signature Apple Music 3-row numbered horizontal paged chart carousel.
+  Widget _buildTopChartsCarousel(
+    BuildContext context,
+    List<SongModel> charts,
+  ) {
+    final pageCount = (charts.length / 3).ceil();
     return SizedBox(
       height: context.sizes.trackShelfHeight,
+      child: PageView.builder(
+        controller: _chartsPageController,
+        physics: const BouncingScrollPhysics(),
+        itemCount: pageCount,
+        itemBuilder: (context, pageIdx) {
+          final start = pageIdx * 3;
+          final end = (start + 3).clamp(0, charts.length);
+          final slice = charts.sublist(start, end);
+
+          return Padding(
+            padding: EdgeInsets.only(right: context.spacing.md),
+            child: Column(
+              children: List.generate(slice.length, (rowIdx) {
+                final globalIdx = start + rowIdx;
+                final song = slice[rowIdx];
+                return Expanded(
+                  child: _buildChartTrackTile(
+                    context,
+                    rank: globalIdx + 1,
+                    song: song,
+                    showDivider: rowIdx < slice.length - 1,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      context
+                          .read<AudioPlayerViewModel>()
+                          .playFromQueue(charts, initialIndex: globalIdx);
+                    },
+                  ),
+                );
+              }),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildChartTrackTile(
+    BuildContext context, {
+    required int rank,
+    required SongModel song,
+    required VoidCallback onTap,
+    bool showDivider = true,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: context.radius.asBorderRadiusSm,
+      child: Container(
+        decoration: showDivider
+            ? BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: context.colors.solidMatteBorder,
+                    width: context.sizes.borderThin,
+                  ),
+                ),
+              )
+            : null,
+        padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
+        child: Row(
+          children: [
+            _buildArtwork(
+              context,
+              imageUrl: song.thumbnailUrl,
+              size: context.sizes.avatarLg,
+              radius: context.radius.sm,
+            ),
+            SizedBox(width: context.spacing.sm),
+            SizedBox(
+              width: context.spacing.lg,
+              child: Text(
+                '$rank',
+                style: context.typography.titleMedium.copyWith(
+                  color: context.colors.textSecondary,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    song.title,
+                    style: context.typography.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    song.artist,
+                    style: context.typography.captionMuted,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.play_arrow_rounded,
+              color: context.colors.textSecondary,
+              size: context.sizes.iconSm,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMightLikeAlbums(
+    BuildContext context,
+    List<AlbumModel> albums,
+  ) {
+    return SizedBox(
+      height: context.sizes.songCardSize + context.spacing.xxl,
       child: ListView.separated(
-        padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
-        itemCount: tracks.length,
-        separatorBuilder: (context, index) => SizedBox(width: context.spacing.md),
+        padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+        itemCount: albums.length,
+        separatorBuilder: (_, _) => SizedBox(width: context.spacing.md),
         itemBuilder: (context, index) {
-          final song = tracks[index];
-
+          final album = albums[index];
           return GestureDetector(
             onTap: () {
               HapticFeedback.lightImpact();
-              context.read<AudioPlayerViewModel>().playFromQueue(tracks, initialIndex: index);
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => AlbumDetailScreen(album: album),
+                ),
+              );
             },
             child: SizedBox(
               width: context.sizes.songCardSize,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Square Artwork
-                  ClipRRect(
-                    borderRadius: context.radius.asBorderRadiusMd,
-                    child: Container(
-                      width: context.sizes.songCardSize,
-                      height: context.sizes.songCardSize,
-                      color: context.colors.cardDarkSurface,
-                      child: song.thumbnailUrl.isNotEmpty
-                          ? Image.network(
-                              song.thumbnailUrl,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) => Icon(
-                                Icons.music_note,
-                                color: context.colors.textSecondary,
-                                size: context.sizes.iconLg,
-                              ),
-                            )
-                          : Icon(
-                              Icons.music_note,
-                              color: context.colors.textSecondary,
-                              size: context.sizes.iconLg,
-                            ),
-                    ),
+                  _buildArtwork(
+                    context,
+                    imageUrl: album.thumbnailUrl,
+                    size: context.sizes.songCardSize,
+                    radius: context.radius.md,
+                    fallbackIcon: Icons.album_rounded,
                   ),
                   SizedBox(height: context.spacing.xs),
-
-                  // Title
                   Text(
-                    song.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    album.title,
                     style: context.typography.titleMedium,
-                  ),
-                  SizedBox(height: context.spacing.xxs),
-
-                  // Artist
-                  Text(
-                    song.artist,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: context.typography.bodyMedium,
+                  ),
+                  Text(
+                    album.artist.isNotEmpty ? album.artist : album.year,
+                    style: context.typography.captionMuted,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),
@@ -1057,43 +941,271 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildFrequentArtists(
+    BuildContext context,
+    List<ArtistModel> artists,
+  ) {
+    final avatarDiameter = context.sizes.avatarLg + context.spacing.lg;
+    return SizedBox(
+      height: avatarDiameter + context.spacing.xl,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+        itemCount: artists.length,
+        separatorBuilder: (_, _) => SizedBox(width: context.spacing.md),
+        itemBuilder: (context, index) {
+          final artist = artists[index];
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.lightImpact();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ArtistDetailScreen(artist: artist),
+                ),
+              );
+            },
+            child: SizedBox(
+              width: avatarDiameter + context.spacing.xs,
+              child: Column(
+                children: [
+                  _buildArtwork(
+                    context,
+                    imageUrl: artist.thumbnailUrl,
+                    size: avatarDiameter,
+                    radius: context.radius.full,
+                    fallbackIcon: Icons.person_rounded,
+                  ),
+                  SizedBox(height: context.spacing.xs),
+                  Text(
+                    artist.name,
+                    style: context.typography.captionMuted.copyWith(
+                      color: context.colors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildDilSeLiveRadioCard(
+    BuildContext context,
+    HomeViewModel homeVm,
+    DilSeRadioState radio,
+  ) {
+    final onAir = radio.nowPlaying;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+      child: Container(
+        padding: EdgeInsets.all(context.spacing.md),
+        decoration: BoxDecoration(
+          color: context.colors.cardDarkSurface,
+          borderRadius: context.radius.asBorderRadiusCard,
+          border: Border.all(
+            color: context.colors.solidMatteBorder,
+            width: context.sizes.borderThin,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: context.sizes.badgeDotSize,
+                  height: context.sizes.badgeDotSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: context.colors.textPrimary,
+                  ),
+                ),
+                SizedBox(width: context.spacing.xs),
+                Text(
+                  'LIVE • 24H BEAT-WAVE RADIO',
+                  style: context.typography.eyebrow.copyWith(
+                    color: context.colors.textPrimary,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${radio.totalTracks} tracks',
+                  style: context.typography.captionMuted,
+                ),
+              ],
+            ),
+            SizedBox(height: context.spacing.md),
+            Row(
+              children: [
+                _buildArtwork(
+                  context,
+                  imageUrl: onAir.thumbnailUrl,
+                  size: context.sizes.thumbnailMd,
+                  radius: context.radius.md,
+                  fallbackIcon: Icons.radio_rounded,
+                ),
+                SizedBox(width: context.spacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ON AIR NOW',
+                        style: context.typography.captionMuted,
+                      ),
+                      SizedBox(height: context.spacing.xxs),
+                      Text(
+                        onAir.title,
+                        style: context.typography.titleLarge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        onAir.artist,
+                        style: context.typography.bodyMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(width: context.spacing.sm),
+                GestureDetector(
+                  onTap: () async {
+                    HapticFeedback.mediumImpact();
+                    final audioVm = context.read<AudioPlayerViewModel>();
+                    final latest = await homeVm.refreshLiveRadio() ?? radio;
+                    await audioVm.playFromQueue(
+                      latest.queueFromLive,
+                      initialIndex: 0,
+                      initialPosition:
+                          Duration(seconds: latest.seekOffsetSeconds),
+                    );
+                  },
+                  child: Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: context.spacing.md,
+                      vertical: context.spacing.sm,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.colors.textPrimary,
+                      borderRadius: context.radius.asBorderRadiusFull,
+                    ),
+                    child: Text(
+                      'Tune In',
+                      style: context.typography.titleMedium.copyWith(
+                        color: context.colors.oledBackground,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionHeader(
+    BuildContext context,
+    String title,
+    String subtitle,
+  ) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: context.typography.headlineMedium),
+          SizedBox(height: context.spacing.xxs),
+          Text(subtitle, style: context.typography.captionMuted),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildArtwork(
+    BuildContext context, {
+    required String imageUrl,
+    required double size,
+    required double radius,
+    IconData fallbackIcon = Icons.music_note_rounded,
+  }) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: context.colors.floatingDockSurface,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: context.colors.solidMatteBorder,
+          width: context.sizes.borderThin,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: imageUrl.isNotEmpty
+            ? Image.network(
+                imageUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Icon(
+                  fallbackIcon,
+                  color: context.colors.textSecondary,
+                  size: context.sizes.iconMd,
+                ),
+              )
+            : Icon(
+                fallbackIcon,
+                color: context.colors.textSecondary,
+                size: context.sizes.iconMd,
+              ),
+      ),
+    );
+  }
+
   Widget _buildErrorView(BuildContext context, HomeViewModel homeVm) {
     return Center(
       child: Padding(
         padding: EdgeInsets.all(context.spacing.lg),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.cloud_off_rounded,
-              color: context.colors.warningAmber,
+              Icons.wifi_off_rounded,
+              color: context.colors.textSecondary,
               size: context.sizes.iconLg,
             ),
             SizedBox(height: context.spacing.md),
             Text(
-              'Unable to load feed',
-              style: context.typography.headlineMedium,
-            ),
-            SizedBox(height: context.spacing.sm),
-            Text(
-              homeVm.errorMessage ?? 'Please check your connection and retry.',
+              homeVm.errorMessage ?? 'Unable to load Home',
+              style: context.typography.bodyLarge,
               textAlign: TextAlign.center,
-              style: context.typography.bodyMedium,
             ),
-            SizedBox(height: context.spacing.lg),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: context.colors.brandRuby,
-                foregroundColor: context.colors.oledBackground,
-                shape: RoundedRectangleBorder(
-                  borderRadius: context.radius.asBorderRadiusCard,
+            SizedBox(height: context.spacing.md),
+            GestureDetector(
+              onTap: () => homeVm.loadHomeFeed(),
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: context.spacing.lg,
+                  vertical: context.spacing.sm,
                 ),
-              ),
-              onPressed: () => homeVm.loadHomeFeed(),
-              child: Text(
-                'Retry',
-                style: context.typography.titleMedium.copyWith(
-                  color: context.colors.oledBackground,
+                decoration: BoxDecoration(
+                  color: context.colors.textPrimary,
+                  borderRadius: context.radius.asBorderRadiusFull,
+                ),
+                child: Text(
+                  'Retry',
+                  style: context.typography.titleMedium.copyWith(
+                    color: context.colors.oledBackground,
+                  ),
                 ),
               ),
             ),

@@ -15,6 +15,7 @@ class SongPlayStatsModel {
   final int completedCount;
   final int earlySkipCount;
   final int lastPlayedAtMs;
+  final int lastNostalgicAtMs;
 
   const SongPlayStatsModel({
     required this.songId,
@@ -27,6 +28,7 @@ class SongPlayStatsModel {
     this.completedCount = 0,
     this.earlySkipCount = 0,
     this.lastPlayedAtMs = 0,
+    this.lastNostalgicAtMs = 0,
   });
 
   /// Composite affinity score used for ranking Top 1..5 local plays.
@@ -47,6 +49,7 @@ class SongPlayStatsModel {
     int? completedCount,
     int? earlySkipCount,
     int? lastPlayedAtMs,
+    int? lastNostalgicAtMs,
   }) {
     return SongPlayStatsModel(
       songId: songId ?? this.songId,
@@ -59,6 +62,7 @@ class SongPlayStatsModel {
       completedCount: completedCount ?? this.completedCount,
       earlySkipCount: earlySkipCount ?? this.earlySkipCount,
       lastPlayedAtMs: lastPlayedAtMs ?? this.lastPlayedAtMs,
+      lastNostalgicAtMs: lastNostalgicAtMs ?? this.lastNostalgicAtMs,
     );
   }
 
@@ -75,6 +79,7 @@ class SongPlayStatsModel {
       'completedCount': completedCount,
       'earlySkipCount': earlySkipCount,
       'lastPlayedAtMs': lastPlayedAtMs,
+      'lastNostalgicAtMs': lastNostalgicAtMs,
     };
   }
 
@@ -90,6 +95,7 @@ class SongPlayStatsModel {
       completedCount: (json['completedCount'] as num?)?.toInt() ?? 0,
       earlySkipCount: (json['earlySkipCount'] as num?)?.toInt() ?? 0,
       lastPlayedAtMs: (json['lastPlayedAtMs'] as num?)?.toInt() ?? 0,
+      lastNostalgicAtMs: (json['lastNostalgicAtMs'] as num?)?.toInt() ?? 0,
     );
   }
 }

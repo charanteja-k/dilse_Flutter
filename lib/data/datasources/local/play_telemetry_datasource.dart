@@ -17,7 +17,7 @@ abstract class PlayTelemetryDatasource {
 /// Uses a bounded map (up to 300 songs) keyed by songId for fast read/write.
 class LocalPlayTelemetryDatasourceImpl implements PlayTelemetryDatasource {
   static const _telemetryKey = 'dilse_play_telemetry_v1';
-  static const int _maxStoredEntries = 300;
+  static const int _maxStoredEntries = 600;
 
   final _controller = StreamController<List<SongPlayStatsModel>>.broadcast();
   List<SongPlayStatsModel>? _cache;

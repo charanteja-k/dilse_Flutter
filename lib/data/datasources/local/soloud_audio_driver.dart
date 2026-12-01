@@ -34,8 +34,15 @@ abstract class SoLoudAudioDriver {
 abstract class CrossfadeAudioDriver {
   bool get isCrossfading;
   bool isStandbyPrepared(String songId);
-  Future<void> prewarmStandbyTrack(SongModel song);
-  Future<void> crossfadeToSong(SongModel song, {required Duration duration});
+  Future<void> prewarmStandbyTrack(
+    SongModel song, {
+    Duration initialPosition = Duration.zero,
+  });
+  Future<void> crossfadeToSong(
+    SongModel song, {
+    required Duration duration,
+    Duration initialPosition = Duration.zero,
+  });
 }
 
 /// High-performance dual-deck audio driver powered by `just_audio` & Android ExoPlayer.
@@ -62,6 +69,7 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
 
   String? _standbyBufferedSongId;
   String? _standbyPrebufferingSongId;
+  Duration _standbyInitialPosition = Duration.zero;
   bool _isCrossfading = false;
   bool _isDisposed = false;
   int _fadeSession = 0;
@@ -71,8 +79,14 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
     ja.AudioPlayer? player,
     ja.AudioPlayer? standbyPlayer,
     DilSeAudioHandler? audioHandler,
-  })  : _playerA = player ?? audioHandler?.player ?? ja.AudioPlayer(),
-        _playerB = standbyPlayer ?? ja.AudioPlayer(),
+  })  : _playerA = player ??
+            audioHandler?.player ??
+            ja.AudioPlayer(handleInterruptions: false),
+        _playerB = standbyPlayer ??
+            ja.AudioPlayer(
+              handleInterruptions: false,
+              handleAudioSessionActivation: false,
+            ),
         _audioHandler = audioHandler {
     _activePlayer = _playerA;
     _standbyPlayer = _playerB;
@@ -180,9 +194,13 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
   Future<void> initialize() async {}
 
   @override
-  Future<void> prewarmStandbyTrack(SongModel song) async {
+  Future<void> prewarmStandbyTrack(
+    SongModel song, {
+    Duration initialPosition = Duration.zero,
+  }) async {
     if (_isDisposed || song.streamUrl.trim().isEmpty) return;
-    if (_standbyBufferedSongId == song.id ||
+    if ((_standbyBufferedSongId == song.id &&
+            _standbyInitialPosition == initialPosition) ||
         _standbyPrebufferingSongId == song.id ||
         _isCrossfading) {
       return;
@@ -196,16 +214,20 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
       await _standbyPlayer.setVolume(1.0);
       await _standbyPlayer.setAudioSource(
         _buildAudioSource(song),
+        initialPosition:
+            initialPosition > Duration.zero ? initialPosition : null,
         preload: true,
       );
       if (!_isDisposed && session == _standbySession) {
         _standbyBufferedSongId = song.id;
+        _standbyInitialPosition = initialPosition;
         debugPrint('[Gapless] Standby deck primed for "${song.title}"');
       }
     } catch (e) {
       debugPrint('[Gapless] Standby pre-buffer skipped for "${song.title}": $e');
       if (session == _standbySession) {
         _standbyBufferedSongId = null;
+        _standbyInitialPosition = Duration.zero;
       }
     } finally {
       if (_standbyPrebufferingSongId == song.id) {
@@ -222,8 +244,10 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
         _fadeSession++;
         _isCrossfading = false;
         _standbySession++;
+        final wasPreSeeked = _standbyInitialPosition > Duration.zero;
         _standbyBufferedSongId = null;
         _standbyPrebufferingSongId = null;
+        _standbyInitialPosition = Duration.zero;
 
         final outgoing = _activePlayer;
         final incoming = _standbyPlayer;
@@ -235,6 +259,9 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
           await outgoing.setVolume(1.0);
         } catch (_) {}
 
+        if (wasPreSeeked) {
+          await _activePlayer.seek(Duration.zero);
+        }
         await _activePlayer.setVolume(1.0);
         _audioHandler?.updateMediaForSong(song);
         _audioHandler?.bindPlayer(_activePlayer);
@@ -300,6 +327,7 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
   Future<void> crossfadeToSong(
     SongModel song, {
     required Duration duration,
+    Duration initialPosition = Duration.zero,
   }) async {
     if (_isDisposed || song.streamUrl.trim().isEmpty) return;
 
@@ -320,14 +348,20 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
 
     try {
       final bool alreadyPrimed = _standbyBufferedSongId == song.id;
+      final Duration primedPos = _standbyInitialPosition;
       _standbyBufferedSongId = null;
+      _standbyInitialPosition = Duration.zero;
 
       if (!alreadyPrimed) {
         await incomingPlayer.stop();
         await incomingPlayer.setAudioSource(
           _buildAudioSource(song),
+          initialPosition:
+              initialPosition > Duration.zero ? initialPosition : null,
           preload: true,
         );
+      } else if (primedPos != initialPosition) {
+        await incomingPlayer.seek(initialPosition);
       }
 
       if (_isDisposed || _fadeSession != session) {
@@ -335,16 +369,35 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
         return;
       }
 
-      await incomingPlayer.setVolume(0.0);
+      await incomingPlayer.setVolume(0.02);
 
-      // Swap active deck immediately so UI scrubber, lyrics, and lockscreen track
-      // the incoming song seamlessly from 0:00 while outgoing fades out behind it.
+      unawaited(
+        incomingPlayer.play().catchError((Object e) {
+          debugPrint('[Crossfade] Error starting incoming deck: $e');
+        }),
+      );
+
+      // Hold outgoing at 100% until incoming deck begins decoding (max 300ms guard).
+      final warmWatch = Stopwatch()..start();
+      while (!incomingPlayer.playing &&
+          warmWatch.elapsedMilliseconds < 300 &&
+          !_isDisposed &&
+          _fadeSession == session) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      if (_isDisposed || _fadeSession != session) {
+        return;
+      }
+
+      // Swap active deck so UI scrubber, lyrics, and lockscreen track the incoming
+      // song smoothly while the outgoing song fades down simultaneously behind it.
       _activePlayer = incomingPlayer;
       _standbyPlayer = outgoingPlayer;
 
-      _currentPosition = Duration.zero;
+      _currentPosition = initialPosition;
       if (!_positionController.isClosed) {
-        _positionController.add(Duration.zero);
+        _positionController.add(initialPosition);
       }
       _currentDuration = incomingPlayer.duration ?? song.duration;
       if (!_durationController.isClosed) {
@@ -355,12 +408,6 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
       _audioHandler?.bindPlayer(_activePlayer);
       _audioHandler?.notifyLoading(isLoading: false);
       _setState(PlaybackState.playing);
-
-      unawaited(
-        incomingPlayer.play().catchError((Object e) {
-          debugPrint('[Crossfade] Error starting incoming deck: $e');
-        }),
-      );
 
       // Adapt effective overlap window to short incoming or remaining outgoing durations.
       int effectiveMs = duration.inMilliseconds.clamp(1000, 12000);
@@ -379,23 +426,28 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
         }
       }
 
-      const int steps = 25;
-      final int stepMs = (effectiveMs / steps).clamp(20, 150).toInt();
+      final fadeWatch = Stopwatch()..start();
+      final int tickMs = (effectiveMs / 40).clamp(16, 75).toInt();
 
-      for (int i = 0; i <= steps; i++) {
+      while (true) {
         if (_isDisposed || _fadeSession != session) {
           return;
         }
-        final double progress = i / steps;
+        final double progress =
+            (fadeWatch.elapsedMilliseconds / effectiveMs).clamp(0.0, 1.0);
         // Equal-power crossfade curve maintains constant acoustic energy across transition.
-        final double outVol = math.cos(progress * 0.5 * math.pi).clamp(0.0, 1.0);
-        final double inVol = math.sin(progress * 0.5 * math.pi).clamp(0.0, 1.0);
+        final double outVol =
+            math.cos(progress * 0.5 * math.pi).clamp(0.0, 1.0);
+        final double inVol =
+            math.sin(progress * 0.5 * math.pi).clamp(0.0, 1.0);
 
         await Future.wait([
           outgoingPlayer.setVolume(outVol),
           incomingPlayer.setVolume(inVol),
         ]);
-        await Future.delayed(Duration(milliseconds: stepMs));
+
+        if (progress >= 1.0) break;
+        await Future<void>.delayed(Duration(milliseconds: tickMs));
       }
     } catch (e, stack) {
       debugPrint('[Crossfade] Error during dual-deck transition: $e\n$stack');

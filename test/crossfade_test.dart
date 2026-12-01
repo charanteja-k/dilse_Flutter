@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:dilse/core/services/ai_song_sync_engine.dart';
 import 'package:dilse/core/theme/app_theme.dart';
 import 'package:dilse/core/theme/theme_viewmodel.dart';
 import 'package:dilse/data/datasources/local/audio_handler.dart';
@@ -28,8 +29,10 @@ class _RecordingCrossfadeDriver
   Duration _dur = Duration.zero;
 
   final List<String> prewarmedSongIds = [];
+  final List<Duration> prewarmedInitialPositions = [];
   final List<String> playedSongIds = [];
-  final List<({String songId, Duration duration})> crossfadeCalls = [];
+  final List<({String songId, Duration duration, Duration initialPosition})>
+      crossfadeCalls = [];
 
   final Set<String> _preparedIds = {};
   bool _isCrossfading = false;
@@ -57,8 +60,12 @@ class _RecordingCrossfadeDriver
   Future<void> initialize() async {}
 
   @override
-  Future<void> prewarmStandbyTrack(SongModel song) async {
+  Future<void> prewarmStandbyTrack(
+    SongModel song, {
+    Duration initialPosition = Duration.zero,
+  }) async {
     prewarmedSongIds.add(song.id);
+    prewarmedInitialPositions.add(initialPosition);
     _preparedIds.add(song.id);
   }
 
@@ -78,13 +85,18 @@ class _RecordingCrossfadeDriver
   Future<void> crossfadeToSong(
     SongModel song, {
     required Duration duration,
+    Duration initialPosition = Duration.zero,
   }) async {
     _isCrossfading = true;
-    crossfadeCalls.add((songId: song.id, duration: duration));
+    crossfadeCalls.add((
+      songId: song.id,
+      duration: duration,
+      initialPosition: initialPosition,
+    ));
     _preparedIds.remove(song.id);
     _dur = song.duration;
     _durCtrl.add(_dur);
-    _pos = Duration.zero;
+    _pos = initialPosition;
     _posCtrl.add(_pos);
     _state = PlaybackState.playing;
     _stateCtrl.add(_state);
@@ -130,6 +142,10 @@ class _RecordingCrossfadeDriver
 
 class _ResolvingStubAudioRepository implements AudioRepository {
   int resolveCallCount = 0;
+  final Map<String, ({String? plainLyrics, String? syncedLyrics})>
+      lyricsBySongId;
+
+  _ResolvingStubAudioRepository({this.lyricsBySongId = const {}});
 
   @override
   Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async {
@@ -204,6 +220,7 @@ class _ResolvingStubAudioRepository implements AudioRepository {
     Duration? duration,
     String? videoId,
   }) async =>
+      lyricsBySongId[videoId ?? ''] ??
       (plainLyrics: null, syncedLyrics: null);
 }
 
@@ -240,8 +257,79 @@ void main() {
     duration: Duration(seconds: 180),
   );
 
-  group('Crossfade Settings & Sync Pipeline', () {
-    test('persists enabled state and clamped duration across restarts',
+  group('AiSongSyncEngine Unit Tests', () {
+    const engine = AiSongSyncEngine();
+
+    test('returns fixed duration when aiSyncEnabled is false', () {
+      final plan = engine.computePlan(
+        outgoingSong: songOne,
+        incomingSong: songTwo,
+        outgoingDuration: const Duration(seconds: 180),
+        baseCrossfadeSeconds: 5,
+        aiSyncEnabled: false,
+      );
+
+      expect(plan.triggerAtRemaining, equals(const Duration(seconds: 5)));
+      expect(plan.fadeDuration, equals(const Duration(seconds: 5)));
+      expect(plan.incomingStartPosition, equals(Duration.zero));
+    });
+
+    test('aligns transition earlier onto outro exit and cues long dead intros', () {
+      const outgoingLrc = '''
+[00:12.00] Opening verse
+[00:15.00] Pre chorus line
+[00:18.00] Chorus hook line
+[02:48.00] Final vocal line ends here
+''';
+      const incomingLrc = '''
+[00:12.50] First vocal enters after long intro
+[00:15.50] Second vocal line
+[00:18.50] Beat settles in
+''';
+
+      final plan = engine.computePlan(
+        outgoingSong: songOne,
+        incomingSong: songTwo,
+        outgoingDuration: const Duration(seconds: 180),
+        baseCrossfadeSeconds: 4,
+        aiSyncEnabled: true,
+        outgoingSyncedLyrics: outgoingLrc,
+        incomingSyncedLyrics: incomingLrc,
+      );
+
+      // Final vocal at 168s + 3s tail = 171s -> 9s instrumental outro remaining
+      expect(plan.triggerAtRemaining.inSeconds, greaterThanOrEqualTo(7));
+      expect(plan.incomingStartPosition, greaterThan(Duration.zero));
+      expect(plan.syncSummary, contains('Outro exit'));
+      expect(plan.syncSummary, contains('Intro cue'));
+    });
+
+    test('protects vocals when final line lands near EOF and uses fast intro match', () {
+      const outgoingLateVocals = '''
+[02:55.50] Singing close to ending
+''';
+      const incomingFastStart = '''
+[00:01.20] Immediate vocal entrance
+''';
+
+      final plan = engine.computePlan(
+        outgoingSong: songOne,
+        incomingSong: songTwo,
+        outgoingDuration: const Duration(seconds: 180),
+        baseCrossfadeSeconds: 8,
+        aiSyncEnabled: true,
+        outgoingSyncedLyrics: outgoingLateVocals,
+        incomingSyncedLyrics: incomingFastStart,
+      );
+
+      expect(plan.fadeDuration.inMilliseconds, lessThanOrEqualTo(3600));
+      expect(plan.incomingStartPosition, equals(Duration.zero));
+      expect(plan.syncSummary, contains('Vocal-safe'));
+    });
+  });
+
+  group('Crossfade & AI Sync Pipeline', () {
+    test('persists enabled state, AI sync mode, and clamped duration across restarts',
         () async {
       SharedPreferences.setMockInitialValues({});
       final driver = _RecordingCrossfadeDriver();
@@ -255,6 +343,7 @@ void main() {
 
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(vm.crossfadeEnabled, isTrue);
+      expect(vm.smartCrossfadeEnabled, isTrue);
       expect(vm.crossfadeSeconds, equals(4));
 
       vm.setCrossfadeSeconds(20);
@@ -262,6 +351,7 @@ void main() {
       vm.setCrossfadeSeconds(0);
       expect(vm.crossfadeSeconds, equals(1));
       vm.setCrossfadeSeconds(7);
+      vm.setSmartCrossfadeEnabled(false);
       vm.setCrossfadeEnabled(false);
 
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -275,10 +365,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       expect(restored.crossfadeEnabled, isFalse);
+      expect(restored.smartCrossfadeEnabled, isFalse);
       expect(restored.crossfadeSeconds, equals(7));
     });
 
-    test('resolves URL, prewarms standby deck, and triggers equal-power crossfade without gap',
+    test('resolves URL, prewarms standby deck, and triggers exact fixed crossfade when AI sync is off',
         () async {
       SharedPreferences.setMockInitialValues({});
       final driver = _RecordingCrossfadeDriver();
@@ -290,6 +381,7 @@ void main() {
       );
       addTearDown(vm.dispose);
 
+      vm.setSmartCrossfadeEnabled(false);
       await vm.playFromQueue([songOne, songTwoUnresolved], initialIndex: 0);
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
@@ -312,6 +404,50 @@ void main() {
       expect(
         driver.crossfadeCalls.first.duration,
         equals(const Duration(seconds: 4)),
+      );
+      expect(vm.currentSong?.id, equals('song_2'));
+    });
+
+    test('AI Song Sync Mode pre-fetches LRC bounds and aligns intro cue & outro exit',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final driver = _RecordingCrossfadeDriver();
+      final repo = _ResolvingStubAudioRepository(
+        lyricsBySongId: {
+          'song_1': (
+            plainLyrics: null,
+            syncedLyrics: '[02:48.00] Final outgoing line',
+          ),
+          'song_2': (
+            plainLyrics: null,
+            syncedLyrics: '[00:12.00] Incoming vocals enter here',
+          ),
+        },
+      );
+      final vm = AudioPlayerViewModel(
+        audioDriver: driver,
+        queueManager: QueueManager(),
+        audioRepository: repo,
+      );
+      addTearDown(vm.dispose);
+
+      await vm.playFromQueue([songOne, songTwo], initialIndex: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final plan = vm.currentTransitionPlan;
+      expect(plan, isNotNull);
+      expect(plan!.triggerAtRemaining.inSeconds, greaterThanOrEqualTo(7));
+      expect(plan.incomingStartPosition, greaterThan(Duration.zero));
+
+      // Trigger at 8s remaining (exact AI outro exit window, before standard 4s window)
+      driver.emitPosition(const Duration(seconds: 172));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(driver.crossfadeCalls.length, equals(1));
+      expect(driver.crossfadeCalls.first.songId, equals('song_2'));
+      expect(
+        driver.crossfadeCalls.first.initialPosition,
+        equals(plan.incomingStartPosition),
       );
       expect(vm.currentSong?.id, equals('song_2'));
     });
@@ -375,8 +511,11 @@ void main() {
   group('DilSeAudioHandler Dual-Deck Binding', () {
     test('bindPlayer switches bound deck safely and ignores redundant rebind',
         () async {
-      final playerA = ja.AudioPlayer();
-      final playerB = ja.AudioPlayer();
+      final playerA = ja.AudioPlayer(handleInterruptions: false);
+      final playerB = ja.AudioPlayer(
+        handleInterruptions: false,
+        handleAudioSessionActivation: false,
+      );
       final handler = DilSeAudioHandler(player: playerA);
       addTearDown(() async {
         await handler.disposeHandler();
@@ -393,8 +532,8 @@ void main() {
     });
   });
 
-  group('SongOptionsBottomSheet Crossfade Controls', () {
-    testWidgets('toggles Crossfade Tracks and updates Overlap Duration UI cleanly',
+  group('SongOptionsBottomSheet Crossfade & AI Sync Controls', () {
+    testWidgets('renders AI Song Sync Mode, toggles it cleanly, and disables Crossfade',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
       final driver = _RecordingCrossfadeDriver();
@@ -425,15 +564,25 @@ void main() {
         await tester.pump();
 
         expect(find.text('Crossfade Tracks'), findsOneWidget);
+        expect(find.text('AI Song Sync Mode'), findsOneWidget);
         expect(find.text('Overlap Duration'), findsOneWidget);
-        expect(find.text('4s'), findsOneWidget);
+        expect(find.textContaining('4s base'), findsOneWidget);
       }
 
+      // Toggle AI Song Sync Mode OFF -> switches readout to fixed '4s'
+      await tester.ensureVisible(find.text('AI Song Sync Mode'));
+      await tester.tap(find.text('AI Song Sync Mode'));
+      await tester.pump();
+      expect(vm.smartCrossfadeEnabled, isFalse);
+      expect(find.text('4s'), findsOneWidget);
+
+      // Toggle Crossfade Tracks OFF -> collapses AI Sync and Overlap Duration
       await tester.ensureVisible(find.text('Crossfade Tracks'));
       await tester.tap(find.text('Crossfade Tracks'));
       await tester.pump();
 
       expect(vm.crossfadeEnabled, isFalse);
+      expect(find.text('AI Song Sync Mode'), findsNothing);
       expect(find.text('Overlap Duration'), findsNothing);
     });
   });
