@@ -16,6 +16,7 @@ class WaveformScrubber extends StatefulWidget {
   final ValueChanged<Duration> onSeek;
   final bool showTimestamps;
   final double? height;
+  final bool isLiveRadio;
 
   const WaveformScrubber({
     super.key,
@@ -26,6 +27,7 @@ class WaveformScrubber extends StatefulWidget {
     this.style = ScrubberStyle.applePill,
     this.showTimestamps = true,
     this.height,
+    this.isLiveRadio = false,
   });
 
   @override
@@ -117,6 +119,65 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
     final scrubberTrack = LayoutBuilder(
       builder: (context, constraints) {
         final trackWidth = constraints.maxWidth;
+
+        if (widget.isLiveRadio) {
+          return IgnorePointer(
+            child: SizedBox(
+              height: hitHeight,
+              width: trackWidth,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  _ApplePillBar(
+                    width: trackWidth,
+                    progress: activeProgress,
+                    isDragging: false,
+                    thinHeight: context.sizes.playerProgressTrackThin,
+                    activeHeight: context.sizes.playerProgressTrackActive,
+                    activeColor: activeColor,
+                    inactiveColor: inactiveColor,
+                    pillRadius: context.radius.asBorderRadiusFull,
+                  ),
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: context.spacing.sm,
+                      vertical: context.spacing.xxs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.colors.oledBackground,
+                      borderRadius: context.radius.asBorderRadiusFull,
+                      border: Border.all(
+                        color: context.colors.solidMatteBorder,
+                        width: context.sizes.borderThin,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: context.sizes.badgeDotSize,
+                          height: context.sizes.badgeDotSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: context.colors.textPrimary,
+                          ),
+                        ),
+                        SizedBox(width: context.spacing.xs),
+                        Text(
+                          'LIVE',
+                          style: context.typography.eyebrow.copyWith(
+                            color: context.colors.textPrimary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,

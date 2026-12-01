@@ -1122,6 +1122,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       initialIndex: 0,
                       initialPosition:
                           Duration(seconds: latest.seekOffsetSeconds),
+                      isLiveRadio: true,
                     );
                   },
                   child: Container(

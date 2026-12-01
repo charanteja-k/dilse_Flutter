@@ -75,10 +75,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _triggerDoubleTapSeek(int direction) {
+    final playerVm = context.read<AudioPlayerViewModel>();
+    if (playerVm.isLiveRadioMode) return;
     HapticFeedback.lightImpact();
-    context
-        .read<AudioPlayerViewModel>()
-        .seekRelative(Duration(seconds: direction * 10));
+    playerVm.seekRelative(Duration(seconds: direction * 10));
     _doubleTapSeekTimer?.cancel();
     setState(() {
       _doubleTapSeekCounter =
@@ -392,7 +392,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                 .skipToIndex(index);
                                           }
                                         },
-                                        physics: const BouncingScrollPhysics(),
+                                        physics: player.isLiveRadioMode
+                                            ? const NeverScrollableScrollPhysics()
+                                            : const BouncingScrollPhysics(),
                                         itemBuilder: (context, index) {
                                           final track = queue[index];
                                           final isCurrent =
@@ -848,6 +850,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             : shownSong.duration,
                         songId: shownSong.id,
                         style: player.scrubberStyle,
+                        isLiveRadio: player.isLiveRadioMode,
                         onSeek: (newPos) {
                           context.read<AudioPlayerViewModel>().seek(newPos);
                         },
@@ -867,19 +870,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           const Spacer(flex: 2),
                           _BorderlessScaleButton(
                             scaleDown: 0.88,
-                            onTap: () {
-                              HapticFeedback.mediumImpact();
-                              context
-                                  .read<AudioPlayerViewModel>()
-                                  .skipPrevious();
-                            },
+                            onTap: player.isLiveRadioMode
+                                ? () {}
+                                : () {
+                                    HapticFeedback.mediumImpact();
+                                    context
+                                        .read<AudioPlayerViewModel>()
+                                        .skipPrevious();
+                                  },
                             child: SizedBox(
                               width: context.sizes.playerHeroPlaySize,
                               height: context.sizes.playerHeroPlaySize,
                               child: Center(
                                 child: Icon(
                                   Icons.skip_previous_rounded,
-                                  color: context.colors.textPrimary,
+                                  color: player.isLiveRadioMode
+                                      ? context.colors.textSecondary
+                                          .withAlpha(90)
+                                      : context.colors.textPrimary,
                                   size: context.sizes.playerSkipIconSize,
                                 ),
                               ),
@@ -939,17 +947,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           const Spacer(flex: 1),
                           _BorderlessScaleButton(
                             scaleDown: 0.88,
-                            onTap: () {
-                              HapticFeedback.mediumImpact();
-                              context.read<AudioPlayerViewModel>().skipNext();
-                            },
+                            onTap: player.isLiveRadioMode
+                                ? () {}
+                                : () {
+                                    HapticFeedback.mediumImpact();
+                                    context
+                                        .read<AudioPlayerViewModel>()
+                                        .skipNext();
+                                  },
                             child: SizedBox(
                               width: context.sizes.playerHeroPlaySize,
                               height: context.sizes.playerHeroPlaySize,
                               child: Center(
                                 child: Icon(
                                   Icons.skip_next_rounded,
-                                  color: context.colors.textPrimary,
+                                  color: player.isLiveRadioMode
+                                      ? context.colors.textSecondary
+                                          .withAlpha(90)
+                                      : context.colors.textPrimary,
                                   size: context.sizes.playerSkipIconSize,
                                 ),
                               ),

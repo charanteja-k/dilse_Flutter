@@ -407,6 +407,7 @@ class QueueBottomSheet extends StatelessWidget {
                     ),
                     itemCount: queue.length,
                     onReorderItem: (oldIndex, newIndex) {
+                      if (player.isLiveRadioMode) return;
                       HapticFeedback.selectionClick();
                       context.read<AudioPlayerViewModel>().reorderQueue(
                             oldIndex,
@@ -420,7 +421,9 @@ class QueueBottomSheet extends StatelessWidget {
 
                       return Dismissible(
                         key: ValueKey('queue_track_${track.id}_$index'),
-                        direction: DismissDirection.endToStart,
+                        direction: player.isLiveRadioMode
+                            ? DismissDirection.none
+                            : DismissDirection.endToStart,
                         background: Container(
                           alignment: Alignment.centerRight,
                           padding: EdgeInsets.only(right: context.spacing.md),
@@ -544,21 +547,31 @@ class QueueBottomSheet extends StatelessWidget {
                                 color: context.colors.textSecondary,
                               ),
                             ),
-                            trailing: ReorderableDragStartListener(
-                              index: index,
-                              child: Padding(
-                                padding: EdgeInsets.all(context.spacing.xs),
-                                child: Icon(
-                                  Icons.drag_handle_rounded,
-                                  color: context.colors.textSecondary,
-                                  size: context.sizes.iconMd,
-                                ),
-                              ),
-                            ),
-                            onTap: () {
-                              HapticFeedback.lightImpact();
-                              context.read<AudioPlayerViewModel>().skipToIndex(index);
-                            },
+                            trailing: player.isLiveRadioMode
+                                ? Icon(
+                                    Icons.lock_outline_rounded,
+                                    color: context.colors.textSecondary,
+                                    size: context.sizes.iconSm,
+                                  )
+                                : ReorderableDragStartListener(
+                                    index: index,
+                                    child: Padding(
+                                      padding: EdgeInsets.all(context.spacing.xs),
+                                      child: Icon(
+                                        Icons.drag_handle_rounded,
+                                        color: context.colors.textSecondary,
+                                        size: context.sizes.iconMd,
+                                      ),
+                                    ),
+                                  ),
+                            onTap: player.isLiveRadioMode
+                                ? null
+                                : () {
+                                    HapticFeedback.lightImpact();
+                                    context
+                                        .read<AudioPlayerViewModel>()
+                                        .skipToIndex(index);
+                                  },
                           ),
                         ),
                       );

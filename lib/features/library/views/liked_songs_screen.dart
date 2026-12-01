@@ -220,10 +220,8 @@ class LikedSongsScreen extends StatelessWidget {
                     right: context.spacing.md,
                     bottom: context.sizes.miniPlayerHeight + context.spacing.xl,
                   ),
-                  sliver: SliverList.separated(
+                  sliver: SliverList.builder(
                     itemCount: songs.length,
-                    separatorBuilder: (_, _) =>
-                        SizedBox(height: context.spacing.xs),
                     itemBuilder: (context, index) {
                       final song = songs[index];
                       final isActive = song.id == activeId;
@@ -272,22 +270,10 @@ class LikedSongsScreen extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: context.radius.asBorderRadiusMd,
-      child: Container(
+      child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: context.spacing.sm,
-          vertical: context.spacing.xs,
-        ),
-        decoration: BoxDecoration(
-          color: isActive
-              ? context.colors.floatingDockSurface
-              : context.colors.cardDarkSurface,
-          borderRadius: context.radius.asBorderRadiusMd,
-          border: Border.all(
-            color: isActive
-                ? context.colors.textPrimary
-                : context.colors.solidMatteBorder,
-            width: context.sizes.borderThin,
-          ),
+          horizontal: context.spacing.xs,
+          vertical: context.spacing.sm,
         ),
         child: Row(
           children: [
@@ -296,7 +282,7 @@ class LikedSongsScreen extends StatelessWidget {
               child: Container(
                 width: context.sizes.thumbnailMd,
                 height: context.sizes.thumbnailMd,
-                color: context.colors.oledBackground,
+                color: context.colors.cardDarkSurface,
                 child: song.thumbnailUrl.isNotEmpty
                     ? Image.network(
                         song.thumbnailUrl,
@@ -325,7 +311,7 @@ class LikedSongsScreen extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: context.typography.titleMedium.copyWith(
                       color: context.colors.textPrimary,
-                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                      fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
                     ),
                   ),
                   SizedBox(height: context.spacing.xxs),

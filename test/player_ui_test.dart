@@ -431,5 +431,46 @@ void main() {
       expect(vm.currentIndex, 5);
       expect(driver.playSongCalls, ['bg_5']);
     });
+
+    testWidgets(
+        'Live Radio mode overlaps LIVE on plain scrubber and blocks user seeks/skips/queue taps',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final driver = _FakeAudioDriver();
+      final vm = AudioPlayerViewModel(
+        audioDriver: driver,
+        queueManager: QueueManager(),
+        audioRepository: _StubAudioRepository(),
+      );
+      addTearDown(vm.dispose);
+
+      await vm.playFromQueue(
+        [songOne, songTwo],
+        initialIndex: 0,
+        initialPosition: const Duration(seconds: 42),
+        isLiveRadio: true,
+      );
+
+      expect(vm.isLiveRadioMode, isTrue);
+
+      // User seek/skip attempts are blocked in live radio mode
+      await vm.seek(const Duration(seconds: 120));
+      await vm.skipNext();
+      await vm.skipPrevious();
+      await vm.skipToIndex(1);
+      expect(vm.currentIndex, 0);
+      expect(vm.position, const Duration(seconds: 42));
+
+      await tester.pumpWidget(
+        wrapWithProviders(
+          playerVm: vm,
+          theme: AppTheme.darkTheme,
+          child: const PlayerScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('LIVE'), findsOneWidget);
+    });
   });
 }

@@ -205,10 +205,8 @@ class CollectionDetailScreen extends StatelessWidget {
                     right: context.spacing.md,
                     bottom: context.sizes.miniPlayerHeight + context.spacing.xl,
                   ),
-                  sliver: SliverList.separated(
+                  sliver: SliverList.builder(
                     itemCount: songs.length,
-                    separatorBuilder: (_, _) =>
-                        SizedBox(height: context.spacing.xs),
                     itemBuilder: (context, index) {
                       final song = songs[index];
                       final isActive = song.id == activeId;
@@ -220,39 +218,30 @@ class CollectionDetailScreen extends StatelessWidget {
                               .playFromQueue(songs, initialIndex: index);
                         },
                         borderRadius: context.radius.asBorderRadiusMd,
-                        child: Container(
+                        child: Padding(
                           padding: EdgeInsets.symmetric(
-                            horizontal: context.spacing.sm,
-                            vertical: context.spacing.xs,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isActive
-                                ? context.colors.floatingDockSurface
-                                : context.colors.cardDarkSurface,
-                            borderRadius: context.radius.asBorderRadiusMd,
-                            border: Border.all(
-                              color: isActive
-                                  ? context.colors.textPrimary
-                                  : context.colors.solidMatteBorder,
-                              width: context.sizes.borderThin,
-                            ),
+                            horizontal: context.spacing.xs,
+                            vertical: context.spacing.sm,
                           ),
                           child: Row(
                             children: [
                               SizedBox(
                                 width: context.sizes.avatarSm,
-                                child: Text(
-                                  '${index + 1}'.padLeft(2, '0'),
-                                  textAlign: TextAlign.center,
-                                  style: context.typography.captionMuted.copyWith(
-                                    color: isActive
-                                        ? context.colors.textPrimary
-                                        : context.colors.textSecondary,
-                                    fontWeight: isActive
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                  ),
-                                ),
+                                child: isActive
+                                    ? Icon(
+                                        Icons.volume_up_rounded,
+                                        color: context.colors.textPrimary,
+                                        size: context.sizes.iconSm,
+                                      )
+                                    : Text(
+                                        '${index + 1}'.padLeft(2, '0'),
+                                        textAlign: TextAlign.center,
+                                        style: context.typography.captionMuted
+                                            .copyWith(
+                                          color: context.colors.textSecondary,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
                               ),
                               SizedBox(width: context.spacing.xs),
                               ClipRRect(
@@ -260,7 +249,7 @@ class CollectionDetailScreen extends StatelessWidget {
                                 child: Container(
                                   width: context.sizes.thumbnailMd,
                                   height: context.sizes.thumbnailMd,
-                                  color: context.colors.oledBackground,
+                                  color: context.colors.cardDarkSurface,
                                   child: song.thumbnailUrl.isNotEmpty
                                       ? Image.network(
                                           song.thumbnailUrl,
@@ -291,7 +280,7 @@ class CollectionDetailScreen extends StatelessWidget {
                                           .copyWith(
                                         color: context.colors.textPrimary,
                                         fontWeight: isActive
-                                            ? FontWeight.w700
+                                            ? FontWeight.w800
                                             : FontWeight.w600,
                                       ),
                                     ),

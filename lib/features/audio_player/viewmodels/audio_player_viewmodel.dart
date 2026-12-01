@@ -169,6 +169,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
   bool get crossfadeEnabled => _crossfadeEnabled;
   bool get smartCrossfadeEnabled => _smartCrossfadeEnabled;
   int get crossfadeSeconds => _crossfadeSeconds;
+  bool _isLiveRadioMode = false;
+  bool get isLiveRadioMode => _isLiveRadioMode;
   bool get isCrossfading =>
       audioDriver is CrossfadeAudioDriver &&
       (audioDriver as CrossfadeAudioDriver).isCrossfading;
@@ -199,9 +201,18 @@ class AudioPlayerViewModel extends ChangeNotifier {
     if (state == PlaybackState.completed &&
         !_isCrossfadeTransitioning &&
         !isCrossfading) {
-      skipNext();
+      unawaited(_advanceToNextTrack());
     }
     notifyListeners();
+  }
+
+  Future<void> _advanceToNextTrack() async {
+    final nextSong = queueManager.skipToNext();
+    if (nextSong != null) {
+      await _startPlayback(nextSong);
+    } else {
+      await audioDriver.stop();
+    }
   }
 
   void _onPositionChanged(Duration pos) {
@@ -344,6 +355,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   Future<void> playSong(SongModel song) async {
     _checkAndRecordEarlySkip();
+    _isLiveRadioMode = false;
     final requestId = ++_autoQueueRequestId;
     _resetSeedCachesIfNeeded(song);
     queueManager.setQueue([song], initialIndex: 0);
@@ -358,8 +370,13 @@ class AudioPlayerViewModel extends ChangeNotifier {
     List<SongModel> songs, {
     int initialIndex = 0,
     Duration initialPosition = Duration.zero,
+    bool isLiveRadio = false,
   }) async {
     _checkAndRecordEarlySkip();
+    _isLiveRadioMode = isLiveRadio;
+    if (isLiveRadio && queueManager.isShuffled) {
+      queueManager.toggleShuffle();
+    }
     queueManager.setQueue(songs, initialIndex: initialIndex);
     final song = queueManager.currentSong;
     if (song != null) {
@@ -540,10 +557,12 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> seek(Duration targetPosition) async {
+    if (_isLiveRadioMode) return;
     await audioDriver.seek(targetPosition);
   }
 
   Future<void> seekRelative(Duration delta) async {
+    if (_isLiveRadioMode) return;
     if (_duration == Duration.zero) return;
     final current = _position;
     final target = current + delta;
@@ -554,16 +573,13 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> skipNext() async {
+    if (_isLiveRadioMode) return;
     _checkAndRecordEarlySkip();
-    final nextSong = queueManager.skipToNext();
-    if (nextSong != null) {
-      await _startPlayback(nextSong);
-    } else {
-      await audioDriver.stop();
-    }
+    await _advanceToNextTrack();
   }
 
   Future<void> skipPrevious() async {
+    if (_isLiveRadioMode) return;
     _checkAndRecordEarlySkip();
     final prevSong = queueManager.skipToPrevious();
     if (prevSong != null) {
@@ -572,6 +588,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> skipToIndex(int index) async {
+    if (_isLiveRadioMode) return;
     _checkAndRecordEarlySkip();
     final song = queueManager.skipToIndex(index);
     if (song != null) {
@@ -580,21 +597,25 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   void removeQueueTrack(int index) {
+    if (_isLiveRadioMode) return;
     queueManager.removeAt(index);
     notifyListeners();
   }
 
   void reorderQueue(int oldIndex, int newIndex) {
+    if (_isLiveRadioMode) return;
     queueManager.reorder(oldIndex, newIndex);
     notifyListeners();
   }
 
   void toggleShuffle() {
+    if (_isLiveRadioMode) return;
     queueManager.toggleShuffle();
     notifyListeners();
   }
 
   void toggleRepeatMode() {
+    if (_isLiveRadioMode) return;
     queueManager.toggleRepeatMode();
     notifyListeners();
   }
