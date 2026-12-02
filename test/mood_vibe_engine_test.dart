@@ -1115,6 +1115,146 @@ void main() {
         expect(gridChartTile.songs.map((s) => s.id), equals(['ta_1']));
       },
     );
+
+    test(
+      'Zero-permission OS locale seeding covers all regional defaults and explicit selection takes priority',
+      () async {
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('te', 'IN')),
+          equals(['telugu', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('ta', 'IN')),
+          equals(['tamil', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('pa', 'IN')),
+          equals(['punjabi', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('kn', 'IN')),
+          equals(['kannada', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('ml', 'IN')),
+          equals(['malayalam', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('bn', 'IN')),
+          equals(['bengali', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('mr', 'IN')),
+          equals(['marathi', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('gu', 'IN')),
+          equals(['gujarati', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('en', 'IN')),
+          equals(['hindi', 'english']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('en', 'US')),
+          equals(['english', 'hindi']),
+        );
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('fr', 'FR')),
+          equals(['hindi', 'english']),
+        );
+
+        // Fresh user with no saved prefs inherits locale seed
+        SharedPreferences.setMockInitialValues({});
+        final repo = _ConfigurableAudioRepository();
+        final catalog = _ConfigurableCatalogRepository();
+        final freshVm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+          localeProvider: () => const Locale('te', 'IN'),
+        );
+        addTearDown(freshVm.dispose);
+        expect(freshVm.preferredLanguages, equals(['telugu', 'hindi']));
+        await freshVm.loadHomeFeed();
+        expect(freshVm.preferredLanguages, equals(['telugu', 'hindi']));
+
+        // Saved explicit preference overrides OS locale
+        await freshVm.setPreferredLanguages(['punjabi', 'english']);
+        await freshVm.loadHomeFeed();
+        expect(freshVm.preferredLanguages, equals(['punjabi', 'english']));
+      },
+    );
+
+    test(
+      'TasteMatrixScorer boosts liked/top artists, penalizes early skips, and enforces artist fatigue on Top Charts',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          HomeViewModel.preferredLanguagesPrefKey: ['telugu'],
+        });
+        final repo = _ConfigurableAudioRepository();
+        final catalog = _ConfigurableCatalogRepository();
+        catalog.onFetchTopChartSongs = (lang, _) async => [
+          _song(id: 'skip_track', title: 'Early Skipped', artist: 'Skip Star'),
+          _song(id: 'same_a1', title: 'Same Artist 1', artist: 'Solo Star'),
+          _song(id: 'same_a2', title: 'Same Artist 2', artist: 'Solo Star'),
+          _song(id: 'same_a3', title: 'Same Artist 3', artist: 'Solo Star'),
+          _song(id: 'other_a', title: 'Fresh Voice', artist: 'Other Singer'),
+          _song(id: 'liked_track', title: 'Hearted Gem', artist: 'Sid Sriram'),
+        ];
+
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+          storageDatasource: _StubStorageDatasource(
+            liked: [
+              _song(
+                id: 'liked_track',
+                title: 'Hearted Gem',
+                artist: 'Sid Sriram',
+              ),
+            ],
+          ),
+          telemetryDatasource: _StubTelemetryDatasource([
+            SongPlayStatsModel(
+              songId: 'skip_track',
+              title: 'Early Skipped',
+              artist: 'Skip Star',
+              language: 'telugu',
+              playCount: 1,
+              completedCount: 0,
+              earlySkipCount: 3,
+              lastPlayedAtMs: 1000,
+            ),
+            SongPlayStatsModel(
+              songId: 'solo_hist',
+              title: 'Old Hit',
+              artist: 'Solo Star',
+              language: 'telugu',
+              playCount: 4,
+              completedCount: 3,
+              earlySkipCount: 0,
+              lastPlayedAtMs: 2000,
+            ),
+          ]),
+        );
+        addTearDown(vm.dispose);
+
+        await vm.loadHomeFeed();
+
+        final ids = vm.topChartsIndia.map((s) => s.id).toList();
+        expect(ids.first, isNot(equals('skip_track')));
+        expect(ids.indexOf('liked_track'), lessThan(ids.indexOf('skip_track')));
+        // Skipped track sinks to last
+        expect(ids.last, equals('skip_track'));
+
+        // Max 2 tracks by 'Solo Star' in any 4-track sliding window
+        for (var i = 0; i <= vm.topChartsIndia.length - 4; i++) {
+          final window = vm.topChartsIndia.sublist(i, i + 4);
+          final soloCount = window.where((s) => s.artist == 'Solo Star').length;
+          expect(soloCount, lessThanOrEqualTo(2));
+        }
+      },
+    );
   });
 }
 

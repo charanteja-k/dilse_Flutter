@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show Locale, PlatformDispatcher;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/services/queue_calibrator.dart';
@@ -27,6 +28,7 @@ class HomeViewModel extends ChangeNotifier {
   final HomeCatalogRepository? homeCatalogRepository;
   final StorageDatasource? storageDatasource;
   final PlayTelemetryDatasource? telemetryDatasource;
+  final Locale Function()? localeProvider;
 
   int _selectedMoodIndex = 0;
   bool _isLoading = false;
@@ -50,7 +52,7 @@ class HomeViewModel extends ChangeNotifier {
   List<SongModel> _vibeRadioTracks = [];
   DilSeRadioState? _dilSeRadio;
 
-  List<String> _preferredLanguages = const ['hindi', 'english'];
+  late List<String> _preferredLanguages;
   List<SongPlayStatsModel> _cachedStats = const [];
   List<SongModel> _cachedLikedSongs = const [];
   final Map<String, List<SongModel>> _vibeCache = {};
@@ -60,10 +62,13 @@ class HomeViewModel extends ChangeNotifier {
     this.homeCatalogRepository,
     this.storageDatasource,
     this.telemetryDatasource,
+    this.localeProvider,
   }) : _circadianContext = CircadianContext.fromHour(
          DateTime.now().hour,
          primaryLanguage: 'Mix',
-       );
+       ) {
+    _preferredLanguages = seedLanguagesFromLocale(_resolveDeviceLocale());
+  }
 
   int get selectedMoodIndex => _selectedMoodIndex;
   bool get isLoading => _isLoading;
@@ -709,8 +714,12 @@ class HomeViewModel extends ChangeNotifier {
         artistB.contains(artistA);
     if (!sameArtist) return false;
 
-    final digitsA = RegExp(r'\d+').allMatches(keyA).map((m) => m.group(0)!).join(',');
-    final digitsB = RegExp(r'\d+').allMatches(keyB).map((m) => m.group(0)!).join(',');
+    final digitsA = RegExp(
+      r'\d+',
+    ).allMatches(keyA).map((m) => m.group(0)!).join(',');
+    final digitsB = RegExp(
+      r'\d+',
+    ).allMatches(keyB).map((m) => m.group(0)!).join(',');
     if (digitsA != digitsB) return false;
 
     return _levenshteinSimilarity(keyA, keyB) >= 0.85;
@@ -776,6 +785,44 @@ class HomeViewModel extends ChangeNotifier {
     return sequenced;
   }
 
+  Locale _resolveDeviceLocale() {
+    try {
+      return localeProvider?.call() ?? PlatformDispatcher.instance.locale;
+    } catch (_) {
+      return const Locale('hi', 'IN');
+    }
+  }
+
+  /// Zero-permission OS locale seeding for fresh users without saved language preferences.
+  static List<String> seedLanguagesFromLocale(Locale locale) {
+    final code = locale.languageCode.trim().toLowerCase();
+    final country = (locale.countryCode ?? '').trim().toUpperCase();
+    switch (code) {
+      case 'te':
+        return const ['telugu', 'hindi'];
+      case 'ta':
+        return const ['tamil', 'hindi'];
+      case 'pa':
+        return const ['punjabi', 'hindi'];
+      case 'kn':
+        return const ['kannada', 'hindi'];
+      case 'ml':
+        return const ['malayalam', 'hindi'];
+      case 'bn':
+        return const ['bengali', 'hindi'];
+      case 'mr':
+        return const ['marathi', 'hindi'];
+      case 'gu':
+        return const ['gujarati', 'hindi'];
+      case 'en':
+        return country == 'IN'
+            ? const ['hindi', 'english']
+            : const ['english', 'hindi'];
+      default:
+        return const ['hindi', 'english'];
+    }
+  }
+
   Future<List<String>> _resolvePreferredLanguages({
     required List<SongPlayStatsModel> stats,
     required List<SongModel> likedSongs,
@@ -826,7 +873,7 @@ class HomeViewModel extends ChangeNotifier {
     }
 
     if (scores.isEmpty) {
-      return const ['hindi', 'english'];
+      return seedLanguagesFromLocale(_resolveDeviceLocale());
     }
 
     final ranked = scores.entries.toList()
@@ -839,26 +886,25 @@ class HomeViewModel extends ChangeNotifier {
     required List<SongPlayStatsModel> stats,
     required List<SongModel> likedSongs,
   }) async {
+    final scorer = TasteMatrixScorer(stats: stats, likedSongs: likedSongs);
+
     if (homeCatalogRepository == null) {
       final primary = languages.isNotEmpty ? languages.first : 'hindi';
       final query = primary == 'hindi'
           ? 'India Superhits Top 50'
           : '$primary Top Hits';
-      return audioRepository
+      final raw = await audioRepository
           .searchSongs(query, limit: 18)
           .catchError((_) => const <SongModel>[]);
+      return scorer.rankAndSequenceSingle(raw, limit: 18);
     }
 
-    if (languages.isEmpty) {
-      return homeCatalogRepository!
-          .fetchTopChartSongs(language: 'hindi', limit: 18)
+    if (languages.length <= 1) {
+      final targetLang = languages.isEmpty ? 'hindi' : languages.first;
+      final raw = await homeCatalogRepository!
+          .fetchTopChartSongs(language: targetLang, limit: 18)
           .catchError((_) => const <SongModel>[]);
-    }
-
-    if (languages.length == 1) {
-      return homeCatalogRepository!
-          .fetchTopChartSongs(language: languages.first, limit: 18)
-          .catchError((_) => const <SongModel>[]);
+      return scorer.rankAndSequenceSingle(raw, limit: 18);
     }
 
     final primaryLang = languages[0];
@@ -906,24 +952,16 @@ class HomeViewModel extends ChangeNotifier {
     addBatch(primaryRaw, isPrimary: true);
     addBatch(secondaryRaw, isPrimary: false);
 
-    // Taste Matrix scoring across telemetry and liked tracks
-    final likedIds = likedSongs.map((s) => s.id).toSet();
-    final statsById = {for (final st in stats) st.songId: st};
-
     final scored = deduped.asMap().entries.map((entry) {
       final song = entry.value;
       final isPrimary = isPrimaryMap[song.id] ?? false;
       final posWeight = math.max(0.0, (24 - entry.key) / 24.0) * 1.5;
-      var score = posWeight + (isPrimary ? 4.0 : 2.0);
-      if (likedIds.contains(song.id)) score += 2.0;
-      final stat = statsById[song.id];
-      if (stat != null) {
-        score += stat.affinityScore * 0.4;
-        if (stat.earlySkipCount > stat.completedCount) {
-          score -= 5.0;
-        }
-      }
-      return (song: song, isPrimary: isPrimary, score: score);
+      final base = posWeight + (isPrimary ? 4.0 : 2.0);
+      return (
+        song: song,
+        isPrimary: isPrimary,
+        score: scorer.scoreCandidate(song, baseScore: base),
+      );
     }).toList()..sort((a, b) => b.score.compareTo(a.score));
 
     final primaryRanked = scored
@@ -935,7 +973,7 @@ class HomeViewModel extends ChangeNotifier {
         .map((e) => e.song)
         .toList();
 
-    // Interleave ~65% primary (2) : ~35% secondary (1), backfilling up to 18
+    // Interleave ~65% primary (2) : ~35% secondary (1), capped at 18
     const totalCap = 18;
     final blended = <SongModel>[];
     var pIdx = 0;
@@ -951,7 +989,7 @@ class HomeViewModel extends ChangeNotifier {
       }
     }
 
-    return blended;
+    return sequenceWithArtistFatigue(blended, maxPerWindow: 2, windowSize: 4);
   }
 
   Future<void> _refreshTopCharts({required int epoch}) async {
@@ -1210,62 +1248,33 @@ class HomeViewModel extends ChangeNotifier {
         }
       }
 
-      // Score candidates with Taste Matrix signals
-      final likedIds = likedSongs.map((s) => s.id).toSet();
-      final likedTitles = likedSongs
-          .map((s) => canonicalDedupKey(s.title))
-          .toSet();
-      final statsById = {for (final st in stats) st.songId: st};
-      final artistAffinity = <String, double>{};
-      for (final s in likedSongs) {
-        final a = _primaryArtistKey(s.artist);
-        if (a.isNotEmpty) artistAffinity[a] = (artistAffinity[a] ?? 0.0) + 1.5;
-      }
-      for (final st in stats) {
-        final a = _primaryArtistKey(st.artist);
-        if (a.isNotEmpty) {
-          artistAffinity[a] =
-              (artistAffinity[a] ?? 0.0) + math.max(0.0, st.affinityScore);
-        }
-      }
-
+      // Score candidates with on-device TasteMatrixScorer
+      final scorer = TasteMatrixScorer(stats: stats, likedSongs: likedSongs);
       final scored = deduped.asMap().entries.map((entry) {
         final song = entry.value;
         final posWeight = math.max(0.0, (30 - entry.key) / 30.0) * 1.5;
         final lang = QueueCalibrator.inferSongLanguage(song);
-        var score = posWeight;
+        var baseScore = posWeight;
 
         if (lang == primaryLang) {
-          score += 6.0;
+          baseScore += 6.0;
         } else if (secondaryLang != null && lang == secondaryLang) {
-          score += 3.5;
+          baseScore += 3.5;
         } else if (langs.contains(lang)) {
-          score += 2.0;
+          baseScore += 2.0;
         } else if (lang != 'unknown') {
-          score -= 4.0;
+          baseScore -= 4.0;
         }
 
-        if (editorialSongIds.contains(song.id)) score += 2.5;
-        if (collabSongIds.contains(song.id)) score += 2.0;
-        if (song.source == 'jiosaavn') score += 1.5;
+        if (editorialSongIds.contains(song.id)) baseScore += 2.5;
+        if (collabSongIds.contains(song.id)) baseScore += 2.0;
+        if (song.source == 'jiosaavn') baseScore += 1.5;
 
-        if (likedIds.contains(song.id) ||
-            likedTitles.contains(canonicalDedupKey(song.title))) {
-          score += 2.5;
-        }
-
-        final primaryArtist = _primaryArtistKey(song.artist);
-        score += math.min(4.0, (artistAffinity[primaryArtist] ?? 0.0) * 0.4);
-
-        final stat = statsById[song.id];
-        if (stat != null) {
-          score += stat.affinityScore * 0.5;
-          if (stat.earlySkipCount > stat.completedCount) {
-            score -= 6.0;
-          }
-        }
-
-        return (song: song, lang: lang, score: score);
+        return (
+          song: song,
+          lang: lang,
+          score: scorer.scoreCandidate(song, baseScore: baseScore),
+        );
       }).toList()..sort((a, b) => b.score.compareTo(a.score));
 
       // Balance 60% primary / 40% secondary when secondary languages exist
@@ -1400,5 +1409,97 @@ class HomeViewModel extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     super.dispose();
+  }
+}
+
+/// On-device personalizer scoring candidates from liked songs, top artist affinity,
+/// and early-skip (<20s) penalties while preserving canonical artist fatigue bounds.
+class TasteMatrixScorer {
+  final Set<String> _likedIds;
+  final Set<String> _likedTitleKeys;
+  final Map<String, SongPlayStatsModel> _statsById;
+  final Map<String, double> _artistAffinity;
+
+  TasteMatrixScorer({
+    List<SongPlayStatsModel> stats = const [],
+    List<SongModel> likedSongs = const [],
+  }) : _likedIds = likedSongs.map((s) => s.id).toSet(),
+       _likedTitleKeys = likedSongs
+           .map((s) => HomeViewModel.canonicalDedupKey(s.title))
+           .toSet(),
+       _statsById = {for (final st in stats) st.songId: st},
+       _artistAffinity = _buildArtistAffinity(stats, likedSongs);
+
+  static Map<String, double> _buildArtistAffinity(
+    List<SongPlayStatsModel> stats,
+    List<SongModel> likedSongs,
+  ) {
+    final map = <String, double>{};
+    for (final s in likedSongs) {
+      final a = HomeViewModel._primaryArtistKey(s.artist);
+      if (a.isNotEmpty) map[a] = (map[a] ?? 0.0) + 1.5;
+    }
+    for (final st in stats) {
+      final a = HomeViewModel._primaryArtistKey(st.artist);
+      if (a.isNotEmpty) {
+        map[a] = (map[a] ?? 0.0) + math.max(0.0, st.affinityScore);
+      }
+    }
+    return map;
+  }
+
+  /// Scores [song] using liked status, top-artist affinity, and <20s skip penalty.
+  double scoreCandidate(SongModel song, {double baseScore = 0.0}) {
+    var score = baseScore;
+    if (_likedIds.contains(song.id) ||
+        _likedTitleKeys.contains(HomeViewModel.canonicalDedupKey(song.title))) {
+      score += 2.5;
+    }
+
+    final primaryArtist = HomeViewModel._primaryArtistKey(song.artist);
+    score += math.min(4.0, (_artistAffinity[primaryArtist] ?? 0.0) * 0.4);
+
+    final stat = _statsById[song.id];
+    if (stat != null) {
+      score += stat.affinityScore * 0.5;
+      if (stat.earlySkipCount > 0) {
+        score -= stat.earlySkipCount > stat.completedCount
+            ? 6.0
+            : (stat.earlySkipCount * 1.5);
+      }
+    }
+    return score;
+  }
+
+  /// Deduplicates, scores with Taste Matrix signals, and applies Artist Fatigue Rule.
+  List<SongModel> rankAndSequenceSingle(
+    List<SongModel> candidates, {
+    int limit = 18,
+  }) {
+    if (candidates.isEmpty) return const [];
+    final deduped = <SongModel>[];
+    for (final raw in candidates) {
+      final song = raw.copyWith(
+        thumbnailUrl: HomeViewModel.upgradeThumbnailUrl(raw.thumbnailUrl),
+      );
+      final alreadyExists = deduped.any(
+        (existing) => HomeViewModel.areDuplicateSongs(song, existing),
+      );
+      if (!alreadyExists) deduped.add(song);
+    }
+
+    final scored = deduped.asMap().entries.map((entry) {
+      final posWeight = math.max(0.0, (24 - entry.key) / 24.0) * 1.5;
+      return (
+        song: entry.value,
+        score: scoreCandidate(entry.value, baseScore: posWeight),
+      );
+    }).toList()..sort((a, b) => b.score.compareTo(a.score));
+
+    return HomeViewModel.sequenceWithArtistFatigue(
+      scored.map((e) => e.song).toList(),
+      maxPerWindow: 2,
+      windowSize: 4,
+    ).take(limit).toList();
   }
 }
