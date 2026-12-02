@@ -158,6 +158,54 @@ class ApiEndpoints {
     );
   }
 
+  /// JioSaavn native trending songs via Cloudflare Edge Worker.
+  static Uri jioTrendingUri({
+    String language = 'hindi',
+    int limit = 30,
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse(
+      '$cleanBase/jio/trending?lang=${Uri.encodeComponent(language)}&limit=$limit',
+    );
+  }
+
+  /// JioSaavn top chart playlists via Cloudflare Edge Worker.
+  static Uri jioChartsUri({
+    String language = 'hindi',
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse(
+      '$cleanBase/jio/charts?lang=${Uri.encodeComponent(language)}',
+    );
+  }
+
+  /// JioSaavn playlist details endpoint for expanding chart playlists into tracks.
+  static Uri jioPlaylistDetailsUri({required String listId}) {
+    return Uri.parse(
+      'https://www.jiosaavn.com/api.php?__call=playlist.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&listid=${Uri.encodeComponent(listId)}',
+    );
+  }
+
+  /// Shared 24-hour Live-Synced DilSe Radio broadcast endpoint on Cloudflare Edge.
+  static Uri dilseRadioUri({
+    int offset = 0,
+    int limit = 50,
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse(
+      '$cleanBase/dilse/radio?offset=$offset&limit=$limit',
+    );
+  }
+
   /// GitHub REST API endpoint for the latest published release.
   static Uri githubLatestReleaseUri({
     required String owner,

@@ -32,8 +32,7 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Signing with the regular debug key so in-app OTA updates patch seamlessly over v1.0.17+.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

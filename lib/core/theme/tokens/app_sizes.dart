@@ -29,6 +29,10 @@ class AppSizes extends ThemeExtension<AppSizes> {
   final double playerScrubberHeight;
   final double queueItemHeight;
   final double floatingCdSize;
+  final double playerSeekBadgeIconSize;
+  final double playerProgressTrackThin;
+  final double playerProgressTrackActive;
+  final double playerControlPillSize;
 
   const AppSizes({
     required this.miniPlayerHeight,
@@ -57,6 +61,10 @@ class AppSizes extends ThemeExtension<AppSizes> {
     required this.playerScrubberHeight,
     required this.queueItemHeight,
     required this.floatingCdSize,
+    required this.playerSeekBadgeIconSize,
+    required this.playerProgressTrackThin,
+    required this.playerProgressTrackActive,
+    required this.playerControlPillSize,
   });
 
   static const standard = AppSizes(
@@ -86,6 +94,10 @@ class AppSizes extends ThemeExtension<AppSizes> {
     playerScrubberHeight: 44.0,
     queueItemHeight: 64.0,
     floatingCdSize: 56.0,
+    playerSeekBadgeIconSize: 40.0,
+    playerProgressTrackThin: 4.0,
+    playerProgressTrackActive: 8.0,
+    playerControlPillSize: 36.0,
   );
 
   @override
@@ -116,6 +128,10 @@ class AppSizes extends ThemeExtension<AppSizes> {
     double? playerScrubberHeight,
     double? queueItemHeight,
     double? floatingCdSize,
+    double? playerSeekBadgeIconSize,
+    double? playerProgressTrackThin,
+    double? playerProgressTrackActive,
+    double? playerControlPillSize,
   }) {
     return AppSizes(
       miniPlayerHeight: miniPlayerHeight ?? this.miniPlayerHeight,
@@ -146,6 +162,10 @@ class AppSizes extends ThemeExtension<AppSizes> {
       playerScrubberHeight: playerScrubberHeight ?? this.playerScrubberHeight,
       queueItemHeight: queueItemHeight ?? this.queueItemHeight,
       floatingCdSize: floatingCdSize ?? this.floatingCdSize,
+      playerSeekBadgeIconSize: playerSeekBadgeIconSize ?? this.playerSeekBadgeIconSize,
+      playerProgressTrackThin: playerProgressTrackThin ?? this.playerProgressTrackThin,
+      playerProgressTrackActive: playerProgressTrackActive ?? this.playerProgressTrackActive,
+      playerControlPillSize: playerControlPillSize ?? this.playerControlPillSize,
     );
   }
 
@@ -219,6 +239,10 @@ class AppSizes extends ThemeExtension<AppSizes> {
       )!,
       queueItemHeight: lerpDouble(queueItemHeight, other.queueItemHeight, t)!,
       floatingCdSize: lerpDouble(floatingCdSize, other.floatingCdSize, t)!,
+      playerSeekBadgeIconSize: lerpDouble(playerSeekBadgeIconSize, other.playerSeekBadgeIconSize, t)!,
+      playerProgressTrackThin: lerpDouble(playerProgressTrackThin, other.playerProgressTrackThin, t)!,
+      playerProgressTrackActive: lerpDouble(playerProgressTrackActive, other.playerProgressTrackActive, t)!,
+      playerControlPillSize: lerpDouble(playerControlPillSize, other.playerControlPillSize, t)!,
     );
   }
 }

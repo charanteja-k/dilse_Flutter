@@ -1,13 +1,25 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
+import '../../../data/models/artist_model.dart';
 import '../../../data/models/playlist_model.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/repositories/home_catalog_repository.dart';
 
-enum LibrarySection { playlists, liked, albums, artists, history }
+enum LibrarySection {
+  all,
+  playlists,
+  liked,
+  albums,
+  artists,
+  history,
+}
 
 extension LibrarySectionExt on LibrarySection {
   String get label {
     switch (this) {
+      case LibrarySection.all:
+        return 'All';
       case LibrarySection.playlists:
         return 'Playlists';
       case LibrarySection.liked:
@@ -28,21 +40,62 @@ extension LibrarySectionExt on LibrarySection {
 /// - Invariant 3: Strict MVVM (zero BuildContext, zero UI widgets).
 class LibraryViewModel extends ChangeNotifier {
   final StorageDatasource storageDatasource;
+  final HomeCatalogRepository? homeCatalogRepository;
+  late final StreamSubscription<List<SongModel>> _likedSub;
 
-  LibraryViewModel({required this.storageDatasource}) {
+  LibraryViewModel({
+    required this.storageDatasource,
+    this.homeCatalogRepository,
+  }) {
+    _likedSub = storageDatasource.likedSongsStream.listen((songs) {
+      _likedSongs = List.from(songs);
+      notifyListeners();
+      unawaited(_resolveArtistProfiles());
+    });
     loadLibrary();
   }
 
-  LibrarySection _currentSection = LibrarySection.playlists;
+  LibrarySection _currentSection = LibrarySection.all;
   List<PlaylistModel> _playlists = [];
   List<SongModel> _likedSongs = [];
   List<SongModel> _history = [];
+  final Map<String, ArtistModel> _artistProfiles = {};
+  final Set<String> _resolvedArtistAttempts = {};
+  bool _isResolvingArtists = false;
+  bool _isDisposed = false;
   bool _isLoading = false;
+  String _searchFilter = '';
 
   LibrarySection get currentSection => _currentSection;
-  List<PlaylistModel> get playlists => List.unmodifiable(_playlists);
-  List<SongModel> get likedSongs => List.unmodifiable(_likedSongs);
-  List<SongModel> get history => List.unmodifiable(_history);
+  String get searchFilter => _searchFilter;
+
+  void setSearchFilter(String query) {
+    _searchFilter = query.trim();
+    notifyListeners();
+  }
+
+  List<PlaylistModel> get playlists {
+    if (_searchFilter.isEmpty) return List.unmodifiable(_playlists);
+    return _playlists
+        .where((p) => p.title.toLowerCase().contains(_searchFilter.toLowerCase()))
+        .toList();
+  }
+
+  List<SongModel> get likedSongs {
+    if (_searchFilter.isEmpty) return List.unmodifiable(_likedSongs);
+    final q = _searchFilter.toLowerCase();
+    return _likedSongs
+        .where((s) => s.title.toLowerCase().contains(q) || s.artist.toLowerCase().contains(q))
+        .toList();
+  }
+
+  List<SongModel> get history {
+    if (_searchFilter.isEmpty) return List.unmodifiable(_history);
+    final q = _searchFilter.toLowerCase();
+    return _history
+        .where((s) => s.title.toLowerCase().contains(q) || s.artist.toLowerCase().contains(q))
+        .toList();
+  }
   bool get isLoading => _isLoading;
 
   bool isLiked(String songId) => _likedSongs.any((s) => s.id == songId);
@@ -52,10 +105,14 @@ class LibraryViewModel extends ChangeNotifier {
     for (final p in _playlists) {
       all.addAll(p.songs);
     }
-    return all
+    final albums = all
         .map((s) => s.album.trim())
-        .where((a) => a.isNotEmpty)
+        .where((a) => a.isNotEmpty && !a.toLowerCase().contains('dilse'))
         .toSet()
+        .toList();
+    if (_searchFilter.isEmpty) return albums;
+    return albums
+        .where((a) => a.toLowerCase().contains(_searchFilter.toLowerCase()))
         .toList();
   }
 
@@ -64,11 +121,92 @@ class LibraryViewModel extends ChangeNotifier {
     for (final p in _playlists) {
       all.addAll(p.songs);
     }
-    return all
-        .map((s) => s.artist.trim())
-        .where((a) => a.isNotEmpty)
-        .toSet()
+    final seen = <String>{};
+    final artists = <String>[];
+    for (final s in all) {
+      for (final part in s.artist.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false))) {
+        final name = part.trim();
+        if (name.length < 2 || name.toLowerCase().contains('unknown')) continue;
+        if (seen.add(name.toLowerCase())) {
+          artists.add(name);
+        }
+      }
+    }
+    if (_searchFilter.isEmpty) return artists;
+    return artists
+        .where((a) => a.toLowerCase().contains(_searchFilter.toLowerCase()))
         .toList();
+  }
+
+  ArtistModel? artistProfileFor(String artistName) =>
+      _artistProfiles[artistName.trim().toLowerCase()];
+
+  /// Returns all unique songs in the user's vault belonging to [albumName].
+  List<SongModel> songsForVaultAlbum(String albumName) {
+    final target = albumName.trim().toLowerCase();
+    final all = [..._likedSongs, ..._history];
+    for (final p in _playlists) {
+      all.addAll(p.songs);
+    }
+    final seenIds = <String>{};
+    final matches = <SongModel>[];
+    for (final s in all) {
+      if (s.album.trim().toLowerCase() == target && seenIds.add(s.id)) {
+        matches.add(s);
+      }
+    }
+    return matches;
+  }
+
+  Future<void> _resolveArtistProfiles() async {
+    if (homeCatalogRepository == null || _isResolvingArtists || _isDisposed) {
+      return;
+    }
+    final pending = derivedArtists
+        .where((name) => !_resolvedArtistAttempts.contains(name.toLowerCase()))
+        .take(24)
+        .toList();
+    if (pending.isEmpty) return;
+
+    _isResolvingArtists = true;
+    for (final name in pending) {
+      _resolvedArtistAttempts.add(name.toLowerCase());
+    }
+    try {
+      final profiles = await homeCatalogRepository!.fetchArtistProfiles(
+        pending,
+        limit: pending.length,
+      );
+      if (_isDisposed) return;
+      bool changed = false;
+      for (final profile in profiles) {
+        final key = profile.name.trim().toLowerCase();
+        if (key.isNotEmpty && profile.thumbnailUrl.isNotEmpty) {
+          _artistProfiles[key] = profile;
+          changed = true;
+        }
+      }
+      // Also match back to queried pending names if JioSaavn normalized spacing/casing
+      for (final queried in pending) {
+        final qKey = queried.trim().toLowerCase();
+        if (_artistProfiles.containsKey(qKey)) continue;
+        for (final profile in profiles) {
+          final pKey = profile.name.trim().toLowerCase();
+          if ((pKey.contains(qKey) || qKey.contains(pKey)) &&
+              profile.thumbnailUrl.isNotEmpty) {
+            _artistProfiles[qKey] = profile;
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed && !_isDisposed) {
+        notifyListeners();
+      }
+    } catch (_) {
+    } finally {
+      _isResolvingArtists = false;
+    }
   }
 
   void selectSection(LibrarySection section) {
@@ -96,18 +234,12 @@ class LibraryViewModel extends ChangeNotifier {
     } finally {
       _isLoading = false;
       notifyListeners();
+      unawaited(_resolveArtistProfiles());
     }
   }
 
   Future<void> toggleLike(SongModel song) async {
-    final exists = _likedSongs.any((s) => s.id == song.id);
-    if (exists) {
-      _likedSongs.removeWhere((s) => s.id == song.id);
-    } else {
-      _likedSongs.insert(0, song);
-    }
-    notifyListeners();
-    await storageDatasource.saveLikedSongs(_likedSongs);
+    await storageDatasource.toggleLike(song);
   }
 
   Future<void> addToHistory(SongModel song) async {
@@ -172,4 +304,12 @@ class LibraryViewModel extends ChangeNotifier {
       await storageDatasource.savePlaylists(_playlists);
     }
   }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    _likedSub.cancel();
+    super.dispose();
+  }
 }
+

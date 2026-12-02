@@ -2,27 +2,32 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/extensions/context_extensions.dart';
+import '../viewmodels/audio_player_viewmodel.dart';
 
-/// Waveform audio scrubber with deterministic acoustic peaks, drag gestures, and tabular time indicators.
-/// Follows AGENTS.md Invariant 2 (tokenized context delivery) and Invariant 3 (pure presentation).
+/// Dual-mode monochrome track scrubber supporting:
+/// - [ScrubberStyle.applePill]: Minimalist expanding capsule track (Apple Music / iOS style)
+/// - [ScrubberStyle.waveform]: Deterministic 48-bar acoustic peaks
+/// Strictly adheres to AGENTS.md Invariants 2, 3, and 4 (tokenized Dark & Light monochrome parity).
 class WaveformScrubber extends StatefulWidget {
   final Duration position;
   final Duration duration;
   final String songId;
-  final Color accentColor;
+  final ScrubberStyle style;
   final ValueChanged<Duration> onSeek;
   final bool showTimestamps;
-  final double height;
+  final double? height;
+  final bool isLiveRadio;
 
   const WaveformScrubber({
     super.key,
     required this.position,
     required this.duration,
     required this.songId,
-    required this.accentColor,
     required this.onSeek,
+    this.style = ScrubberStyle.applePill,
     this.showTimestamps = true,
-    this.height = 44.0,
+    this.height,
+    this.isLiveRadio = false,
   });
 
   @override
@@ -65,9 +70,7 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
     final nonNegative = duration.isNegative ? Duration.zero : duration;
     final hours = nonNegative.inHours;
     final minutes = nonNegative.inMinutes.remainder(60);
-    final seconds = (nonNegative.inSeconds.remainder(
-      60,
-    )).toString().padLeft(2, '0');
+    final seconds = (nonNegative.inSeconds.remainder(60)).toString().padLeft(2, '0');
     if (hours > 0) {
       return '$hours:${minutes.toString().padLeft(2, '0')}:$seconds';
     }
@@ -99,12 +102,8 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
     final totalMs = widget.duration.inMilliseconds;
     final bool hasValidDuration = totalMs > 0;
     final currentMs = widget.position.inMilliseconds;
-    final liveProgress = hasValidDuration
-        ? (currentMs / totalMs).clamp(0.0, 1.0)
-        : 0.0;
-    final activeProgress = hasValidDuration
-        ? (_dragProgress ?? liveProgress)
-        : 0.0;
+    final liveProgress = hasValidDuration ? (currentMs / totalMs).clamp(0.0, 1.0) : 0.0;
+    final activeProgress = hasValidDuration ? (_dragProgress ?? liveProgress) : 0.0;
 
     final displayPosition = _dragProgress != null && hasValidDuration
         ? Duration(milliseconds: (_dragProgress! * totalMs).round())
@@ -113,9 +112,72 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
         ? widget.duration - displayPosition
         : Duration.zero;
 
-    final waveformTrack = LayoutBuilder(
+    final activeColor = context.colors.textPrimary;
+    final inactiveColor = context.colors.textSecondary.withAlpha(72);
+    final hitHeight = widget.height ?? context.sizes.playerScrubberHeight;
+
+    final scrubberTrack = LayoutBuilder(
       builder: (context, constraints) {
         final trackWidth = constraints.maxWidth;
+
+        if (widget.isLiveRadio) {
+          return IgnorePointer(
+            child: SizedBox(
+              height: hitHeight,
+              width: trackWidth,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  _ApplePillBar(
+                    width: trackWidth,
+                    progress: activeProgress,
+                    isDragging: false,
+                    thinHeight: context.sizes.playerProgressTrackThin,
+                    activeHeight: context.sizes.playerProgressTrackActive,
+                    activeColor: activeColor,
+                    inactiveColor: inactiveColor,
+                    pillRadius: context.radius.asBorderRadiusFull,
+                  ),
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: context.spacing.sm,
+                      vertical: context.spacing.xxs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.colors.oledBackground,
+                      borderRadius: context.radius.asBorderRadiusFull,
+                      border: Border.all(
+                        color: context.colors.solidMatteBorder,
+                        width: context.sizes.borderThin,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: context.sizes.badgeDotSize,
+                          height: context.sizes.badgeDotSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: context.colors.textPrimary,
+                          ),
+                        ),
+                        SizedBox(width: context.spacing.xs),
+                        Text(
+                          'LIVE',
+                          style: context.typography.eyebrow.copyWith(
+                            color: context.colors.textPrimary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -127,9 +189,7 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
                 }
               : null,
           onHorizontalDragUpdate: hasValidDuration
-              ? (details) {
-                  _handleSeek(details.localPosition.dx, trackWidth);
-                }
+              ? (details) => _handleSeek(details.localPosition.dx, trackWidth)
               : null,
           onHorizontalDragEnd: hasValidDuration ? (_) => _commitSeek() : null,
           onHorizontalDragCancel: () {
@@ -144,70 +204,133 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
                   _commitSeek();
                 }
               : null,
-          child: Container(
-            height: widget.height,
-            alignment: Alignment.center,
-            child: CustomPaint(
-              size: Size(trackWidth, widget.height * 0.9),
-              painter: _WaveformPainter(
-                waveform: _waveformHeights,
-                progress: activeProgress,
-                isDragging: _isDragging,
-                accentColor: widget.accentColor,
-              ),
-            ),
+          child: SizedBox(
+            height: hitHeight,
+            width: trackWidth,
+            child: widget.style == ScrubberStyle.applePill
+                ? Center(
+                    child: _ApplePillBar(
+                      width: trackWidth,
+                      progress: activeProgress,
+                      isDragging: _isDragging,
+                      thinHeight: context.sizes.playerProgressTrackThin,
+                      activeHeight: context.sizes.playerProgressTrackActive,
+                      activeColor: activeColor,
+                      inactiveColor: inactiveColor,
+                      pillRadius: context.radius.asBorderRadiusFull,
+                    ),
+                  )
+                : Center(
+                    child: CustomPaint(
+                      size: Size(trackWidth, hitHeight * 0.88),
+                      painter: _WaveformPainter(
+                        waveform: _waveformHeights,
+                        progress: activeProgress,
+                        isDragging: _isDragging,
+                        playedColor: activeColor,
+                        unplayedColor: inactiveColor,
+                      ),
+                    ),
+                  ),
           ),
         );
       },
     );
 
     if (!widget.showTimestamps) {
-      return waveformTrack;
+      return scrubberTrack;
     }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        waveformTrack,
+        scrubberTrack,
         SizedBox(height: context.spacing.xxs),
-
-        // Timestamps with Tabular Figures
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: context.spacing.xxs),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                _formatDuration(displayPosition),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              _formatDuration(displayPosition),
+              style: context.typography.captionMuted.copyWith(
+                color: _isDragging ? context.colors.textPrimary : context.colors.textSecondary,
+                fontWeight: _isDragging ? FontWeight.w700 : FontWeight.w500,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  _showRemainingCountdown = !_showRemainingCountdown;
+                });
+              },
+              child: Text(
+                hasValidDuration
+                    ? (_showRemainingCountdown
+                        ? '-${_formatDuration(remaining)}'
+                        : _formatDuration(widget.duration))
+                    : '--:--',
                 style: context.typography.captionMuted.copyWith(
-                  color: context.colors.textSecondary,
+                  color: _isDragging ? context.colors.textPrimary : context.colors.textSecondary,
+                  fontWeight: _isDragging ? FontWeight.w700 : FontWeight.w500,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() {
-                    _showRemainingCountdown = !_showRemainingCountdown;
-                  });
-                },
-                child: Text(
-                  hasValidDuration
-                      ? (_showRemainingCountdown
-                            ? '-${_formatDuration(remaining)}'
-                            : _formatDuration(widget.duration))
-                      : '--:--',
-                  style: context.typography.captionMuted.copyWith(
-                    color: context.colors.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ],
+    );
+  }
+}
+
+class _ApplePillBar extends StatelessWidget {
+  final double width;
+  final double progress;
+  final bool isDragging;
+  final double thinHeight;
+  final double activeHeight;
+  final Color activeColor;
+  final Color inactiveColor;
+  final BorderRadius pillRadius;
+
+  const _ApplePillBar({
+    required this.width,
+    required this.progress,
+    required this.isDragging,
+    required this.thinHeight,
+    required this.activeHeight,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.pillRadius,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final barHeight = isDragging ? activeHeight : thinHeight;
+    final filledWidth = (width * progress).clamp(0.0, width);
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
+      width: width,
+      height: barHeight,
+      decoration: BoxDecoration(
+        color: inactiveColor,
+        borderRadius: pillRadius,
+      ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          width: filledWidth,
+          height: barHeight,
+          decoration: BoxDecoration(
+            color: activeColor,
+            borderRadius: pillRadius,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -216,13 +339,15 @@ class _WaveformPainter extends CustomPainter {
   final List<double> waveform;
   final double progress;
   final bool isDragging;
-  final Color accentColor;
+  final Color playedColor;
+  final Color unplayedColor;
 
   _WaveformPainter({
     required this.waveform,
     required this.progress,
     required this.isDragging,
-    required this.accentColor,
+    required this.playedColor,
+    required this.unplayedColor,
   });
 
   @override
@@ -233,19 +358,15 @@ class _WaveformPainter extends CustomPainter {
     const barSpacing = 2.4;
     final totalSpacing = (barCount - 1) * barSpacing;
     final barWidth = (size.width - totalSpacing) / barCount;
-    final maxHeight = size.height * 0.85;
+    final maxHeight = size.height * 0.84;
 
     final playedPaint = Paint()
-      ..color = Colors.white
+      ..color = playedColor
       ..style = PaintingStyle.fill;
 
     final unplayedPaint = Paint()
-      ..color = Colors.white.withAlpha(55)
+      ..color = unplayedColor
       ..style = PaintingStyle.fill;
-
-    final glowPaint = Paint()
-      ..color = (isDragging ? accentColor : Colors.white).withAlpha(90)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
 
     for (int i = 0; i < barCount; i++) {
       final barX = i * (barWidth + barSpacing);
@@ -258,43 +379,24 @@ class _WaveformPainter extends CustomPainter {
       );
 
       final barProgress = (i + 0.5) / barCount;
-
-      if (barProgress <= progress) {
-        if (isDragging) {
-          canvas.drawRRect(rect, glowPaint);
-        }
-        canvas.drawRRect(rect, playedPaint);
-      } else {
-        canvas.drawRRect(rect, unplayedPaint);
-      }
+      canvas.drawRRect(rect, barProgress <= progress ? playedPaint : unplayedPaint);
     }
 
-    // Playhead Indicator
-    final headX = (progress * size.width).clamp(0.0, size.width);
-    final indicatorPaint = Paint()
-      ..color = isDragging ? accentColor : Colors.white
-      ..style = PaintingStyle.fill;
-
-    final headGlow = Paint()
-      ..color = (isDragging ? accentColor : Colors.white).withAlpha(150)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-
-    canvas.drawCircle(
-      Offset(headX, size.height / 2),
-      isDragging ? 6.0 : 4.0,
-      headGlow,
-    );
-    canvas.drawCircle(
-      Offset(headX, size.height / 2),
-      isDragging ? 5.0 : 3.5,
-      indicatorPaint,
-    );
+    if (isDragging) {
+      final headX = (progress * size.width).clamp(0.0, size.width);
+      canvas.drawCircle(
+        Offset(headX, size.height / 2),
+        5.0,
+        Paint()..color = playedColor,
+      );
+    }
   }
 
   @override
   bool shouldRepaint(covariant _WaveformPainter oldDelegate) {
     return oldDelegate.progress != progress ||
         oldDelegate.isDragging != isDragging ||
-        oldDelegate.accentColor != accentColor;
+        oldDelegate.playedColor != playedColor ||
+        oldDelegate.unplayedColor != unplayedColor;
   }
 }

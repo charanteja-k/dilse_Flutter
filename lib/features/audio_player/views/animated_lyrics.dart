@@ -141,8 +141,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
     if (index < 0 || !_scrollController.hasClients) return;
     final key = _lineKeys[index];
     if (key == null || key.currentContext == null) {
-      final targetOffset =
-          (index * (context.sizes.playerHeroPlaySize * 0.8)) -
+      final targetOffset = (index * (context.sizes.playerHeroPlaySize * 0.8)) -
           context.sizes.miniPlayerHeight * 1.5;
       final clamped = targetOffset.clamp(
         0.0,
@@ -191,15 +190,10 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
     final timeTagRegex = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
     final parsedSynced = <LyricLine>[];
 
-    final bool hasNativeIndic = LyricsTransliterationService.hasIndicScript(
-      widget.rawLyrics,
-    );
-    final bool isRomanizedTelugu =
-        LyricsTransliterationService.isRomanizedTelugu(widget.rawLyrics);
+    final bool hasNativeIndic = LyricsTransliterationService.hasIndicScript(widget.rawLyrics);
+    final bool isRomanizedTelugu = LyricsTransliterationService.isRomanizedTelugu(widget.rawLyrics);
 
-    if (hasNativeIndic ||
-        isRomanizedTelugu ||
-        widget.pronunciationLyrics != null) {
+    if (hasNativeIndic || isRomanizedTelugu || widget.pronunciationLyrics != null) {
       _hasTransliteration = true;
     }
 
@@ -220,9 +214,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
           originalText = LyricsTransliterationService.toTeluguScript(text);
         } else if (hasNativeIndic) {
           originalText = text;
-          pronunciationText = LyricsTransliterationService.transliterateText(
-            text,
-          );
+          pronunciationText = LyricsTransliterationService.transliterateText(text);
         } else {
           originalText = text;
           pronunciationText = text;
@@ -248,9 +240,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
             seconds: seconds,
             milliseconds: milliseconds,
           );
-          parsedSynced.add(
-            LyricLine(duration, originalText, pronunciationText),
-          );
+          parsedSynced.add(LyricLine(duration, originalText, pronunciationText));
         }
       }
     }
@@ -262,9 +252,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
     } else {
       // Unsynced Plain Text fallback
       _isSynced = false;
-      final cleanRegex = RegExp(
-        r'\[\s*(?:\d+\s*:\s*)?\d+\s*:\s*\d+(?:[.:]\d+)?\s*\]',
-      );
+      final cleanRegex = RegExp(r'\[\s*(?:\d+\s*:\s*)?\d+\s*:\s*\d+(?:[.:]\d+)?\s*\]');
       final cleaned = <LyricLine>[];
       bool prevWasEmpty = false;
 
@@ -286,17 +274,13 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
             originalText = LyricsTransliterationService.toTeluguScript(line);
           } else if (hasNativeIndic) {
             originalText = line;
-            pronunciationText = LyricsTransliterationService.transliterateText(
-              line,
-            );
+            pronunciationText = LyricsTransliterationService.transliterateText(line);
           } else {
             originalText = line;
             pronunciationText = line;
           }
 
-          cleaned.add(
-            LyricLine(Duration.zero, originalText, pronunciationText),
-          );
+          cleaned.add(LyricLine(Duration.zero, originalText, pronunciationText));
           prevWasEmpty = false;
         }
       }
@@ -386,17 +370,8 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
           vertical: context.spacing.xs,
         ),
         decoration: BoxDecoration(
-          color: isSelected ? widget.vibrantColor : Colors.transparent,
+          color: isSelected ? context.colors.textPrimary : Colors.transparent,
           borderRadius: context.radius.asBorderRadiusFull,
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: widget.vibrantColor.withValues(alpha: 0.45),
-                    blurRadius: context.spacing.sm,
-                    offset: Offset(0, context.spacing.xxs),
-                  ),
-                ]
-              : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -405,9 +380,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
               icon,
               size: context.sizes.iconSm * 0.85,
               color: isSelected
-                  ? (widget.vibrantColor.computeLuminance() > 0.5
-                        ? context.colors.oledBackground
-                        : context.colors.textPrimary)
+                  ? context.colors.oledBackground
                   : context.colors.textSecondary,
             ),
             SizedBox(width: context.spacing.xs),
@@ -417,9 +390,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
                 fontSize: 12,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 color: isSelected
-                    ? (widget.vibrantColor.computeLuminance() > 0.5
-                          ? context.colors.oledBackground
-                          : context.colors.textPrimary)
+                    ? context.colors.oledBackground
                     : context.colors.textSecondary,
               ),
             ),
@@ -430,8 +401,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
   }
 
   Widget _buildLineContent(LyricLine item, bool isCurrent) {
-    final hasRomanized =
-        item.romanizedText.isNotEmpty && item.romanizedText != item.text;
+    final hasRomanized = item.romanizedText.isNotEmpty && item.romanizedText != item.text;
 
     if (_displayMode == LyricsDisplayMode.dual && hasRomanized) {
       return Column(
@@ -443,18 +413,10 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
             style: context.typography.headlineMedium.copyWith(
               color: isCurrent
                   ? context.colors.textPrimary
-                  : context.colors.textPrimary.withValues(alpha: 0.38),
+                  : context.colors.textSecondary.withValues(alpha: 0.52),
               fontSize: isCurrent ? 21.0 : 19.0,
               fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
               height: 1.35,
-              shadows: isCurrent
-                  ? [
-                      Shadow(
-                        color: widget.vibrantColor.withValues(alpha: 0.45),
-                        blurRadius: context.spacing.md,
-                      ),
-                    ]
-                  : null,
             ),
           ),
           SizedBox(height: context.spacing.xs),
@@ -463,8 +425,8 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
             textAlign: TextAlign.center,
             style: context.typography.bodyLarge.copyWith(
               color: isCurrent
-                  ? context.colors.textPrimary.withValues(alpha: 0.90)
-                  : context.colors.textSecondary.withValues(alpha: 0.35),
+                  ? context.colors.textPrimary.withValues(alpha: 0.88)
+                  : context.colors.textSecondary.withValues(alpha: 0.42),
               fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
               fontStyle: FontStyle.italic,
               letterSpacing: 0.2,
@@ -474,8 +436,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
       );
     }
 
-    final displayText =
-        (_displayMode == LyricsDisplayMode.pronunciation && hasRomanized)
+    final displayText = (_displayMode == LyricsDisplayMode.pronunciation && hasRomanized)
         ? item.romanizedText
         : item.text;
 
@@ -485,18 +446,10 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
       style: context.typography.headlineMedium.copyWith(
         color: isCurrent
             ? context.colors.textPrimary
-            : context.colors.textPrimary.withValues(alpha: 0.38),
+            : context.colors.textSecondary.withValues(alpha: 0.52),
         fontSize: isCurrent ? 22.0 : 20.0,
         fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
         height: 1.4,
-        shadows: isCurrent
-            ? [
-                Shadow(
-                  color: widget.vibrantColor.withValues(alpha: 0.45),
-                  blurRadius: context.spacing.md,
-                ),
-              ]
-            : null,
       ),
     );
   }
@@ -573,9 +526,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
                   },
                   child: Padding(
                     padding: context.spacing.insetsVertical(
-                      _displayMode == LyricsDisplayMode.dual
-                          ? context.spacing.md
-                          : context.spacing.sm,
+                      _displayMode == LyricsDisplayMode.dual ? context.spacing.md : context.spacing.sm,
                     ),
                     child: AnimatedOpacity(
                       duration: const Duration(milliseconds: 250),

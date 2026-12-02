@@ -9,20 +9,14 @@ import '../../../data/models/song_model.dart';
 import '../viewmodels/audio_player_viewmodel.dart';
 import 'album_color_deriver.dart';
 import 'animated_lyrics.dart';
-import 'equalizer_bottom_sheet.dart';
 import 'queue_bottom_sheet.dart';
 import 'song_options_bottom_sheet.dart';
 import 'vinyl_record_player.dart';
 import 'waveform_scrubber.dart';
 
-/// Full-screen flagship music player with dynamic ambient aura backgrounds,
-/// parallel swipeable carousel, synchronized animated lyrics, acoustic waveform scrubber,
-/// double-tap quick seeking, and modal queue management.
-///
-/// Strictly conforms to:
-/// - Invariant 1: Zero singletons, context-driven Provider injection.
-/// - Invariant 2: Context-exposed design tokens only (zero magic numbers).
-/// - Invariant 3: Pure presentation layer with zero business logic.
+/// Full-screen Apple-minimalist monochrome music player with pixel-extracted
+/// adaptive artwork backdrop, synchronized lyrics, dual-mode scrubber, and
+/// balanced footer controls.
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key});
 
@@ -34,11 +28,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late final PageController _pageController;
   int _activePageIndex = 0;
   bool _isUserDraggingPage = false;
+  bool _isProgrammaticSync = false;
+  int? _pendingSyncIndex;
   bool _showLyrics = false;
 
   int? _doubleTapSeekDirection;
   Timer? _doubleTapSeekTimer;
   int _doubleTapSeekCounter = 0;
+
+  String? _lastExtractedThumbUrl;
+  AlbumPalette? _extractedPalette;
 
   @override
   void initState() {
@@ -50,7 +49,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _activePageIndex = initialPage;
     _pageController = PageController(
       initialPage: initialPage,
-      viewportFraction: 0.82,
+      viewportFraction: 0.90,
     );
     _pageController.addListener(_onPageScrolled);
   }
@@ -66,8 +65,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _onPageScrolled() {
     if (_pageController.hasClients &&
         _pageController.position.hasContentDimensions) {
-      final page = (_pageController.page ?? _activePageIndex.toDouble())
-          .round();
+      final page = (_pageController.page ?? _activePageIndex.toDouble()).round();
       if (page != _activePageIndex && page >= 0) {
         setState(() {
           _activePageIndex = page;
@@ -77,14 +75,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _triggerDoubleTapSeek(int direction) {
+    final playerVm = context.read<AudioPlayerViewModel>();
+    if (playerVm.isLiveRadioMode) return;
     HapticFeedback.lightImpact();
-    context.read<AudioPlayerViewModel>().seekRelative(
-      Duration(seconds: direction * 10),
-    );
+    playerVm.seekRelative(Duration(seconds: direction * 10));
     _doubleTapSeekTimer?.cancel();
     setState(() {
+      _doubleTapSeekCounter =
+          _doubleTapSeekDirection == direction ? _doubleTapSeekCounter + 1 : 1;
       _doubleTapSeekDirection = direction;
-      _doubleTapSeekCounter++;
     });
     _doubleTapSeekTimer = Timer(const Duration(milliseconds: 650), () {
       if (mounted) {
@@ -97,21 +96,81 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _syncCarouselWithPlayer(int currentIndex) {
-    if (_pageController.hasClients &&
-        _pageController.position.hasContentDimensions &&
-        !_isUserDraggingPage) {
-      final currentPage = _pageController.page?.round() ?? _activePageIndex;
-      if (currentPage != currentIndex) {
-        if (_showLyrics) {
-          _pageController.jumpToPage(currentIndex);
+    if (_isUserDraggingPage || _pendingSyncIndex == currentIndex) return;
+    final currentPage = (_pageController.hasClients &&
+            _pageController.position.hasContentDimensions)
+        ? (_pageController.page?.round() ?? _activePageIndex)
+        : _activePageIndex;
+    if (currentPage == currentIndex) return;
+
+    _pendingSyncIndex = currentIndex;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final target = _pendingSyncIndex;
+      _pendingSyncIndex = null;
+      if (!mounted ||
+          target == null ||
+          !_pageController.hasClients ||
+          !_pageController.position.hasContentDimensions ||
+          _isUserDraggingPage) {
+        return;
+      }
+      final latestPage = _pageController.page?.round() ?? _activePageIndex;
+      if (latestPage == target) return;
+
+      _isProgrammaticSync = true;
+      try {
+        // Jump directly when multiple tracks advanced in the background so intermediate
+        // tracks do not flash or fire onPageChanged skips; slide smoothly for 1-track steps.
+        if (_showLyrics || (latestPage - target).abs() > 1) {
+          _pageController.jumpToPage(target);
         } else {
-          _pageController.animateToPage(
-            currentIndex,
+          await _pageController.animateToPage(
+            target,
             duration: const Duration(milliseconds: 380),
             curve: Curves.easeOutCubic,
           );
         }
+      } finally {
+        _isProgrammaticSync = false;
       }
+    });
+  }
+
+  void _ensureArtworkPaletteExtracted(SongModel song) {
+    if (_lastExtractedThumbUrl == song.thumbnailUrl) return;
+    _lastExtractedThumbUrl = song.thumbnailUrl;
+    _extractedPalette = AlbumColorDeriver.getCachedOrFallback(song);
+    if (song.thumbnailUrl.isEmpty) return;
+
+    AlbumColorDeriver.extractFromArtwork(song).then((palette) {
+      if (!mounted || _lastExtractedThumbUrl != song.thumbnailUrl) return;
+      if (_extractedPalette != palette) {
+        setState(() {
+          _extractedPalette = palette;
+        });
+      }
+    });
+  }
+
+  String _queueModeLabel(QueueMode mode) {
+    switch (mode) {
+      case QueueMode.mix6040:
+        return '60 / 40';
+      case QueueMode.aiQueue:
+        return 'AI Queue';
+      case QueueMode.singleLanguage:
+        return 'Single Language';
+    }
+  }
+
+  IconData _queueModeIcon(QueueMode mode) {
+    switch (mode) {
+      case QueueMode.mix6040:
+        return Icons.tune_rounded;
+      case QueueMode.aiQueue:
+        return Icons.auto_awesome_rounded;
+      case QueueMode.singleLanguage:
+        return Icons.translate_rounded;
     }
   }
 
@@ -157,10 +216,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final shownSong = queue[activeIndex];
     final isLiked = player.isLiked(shownSong.id);
 
-    final palette = AlbumColorDeriver.getPalette(shownSong);
-    final dominantColor = palette.dominant;
-    final vibrantColor = palette.vibrant;
-    final darkVibrantColor = palette.darkVibrant;
+    _ensureArtworkPaletteExtracted(shownSong);
+    final palette =
+        _extractedPalette ?? AlbumColorDeriver.getCachedOrFallback(shownSong);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final backdrop = palette.resolveAdaptiveBackdrop(
+      brightness: Theme.of(context).brightness,
+      baseBackground: context.colors.oledBackground,
+      baseSurface: context.colors.cardDarkSurface,
+    );
 
     return Scaffold(
       backgroundColor: context.colors.oledBackground,
@@ -176,135 +240,122 @@ class _PlayerScreenState extends State<PlayerScreen> {
         },
         child: Stack(
           children: [
-            // 1. Dynamic Ambient Background Gradient
+            // 1. Apple-Style Song Color Backdrop
             Positioned.fill(
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 400),
+                duration: const Duration(milliseconds: 500),
                 curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Color.alphaBlend(
-                        vibrantColor.withAlpha(80),
-                        context.colors.cardDarkSurface,
-                      ),
-                      Color.alphaBlend(
-                        dominantColor.withAlpha(50),
-                        context.colors.floatingDockSurface,
-                      ),
-                      Color.alphaBlend(
-                        darkVibrantColor.withAlpha(60),
-                        context.colors.oledBackground,
-                      ),
+                      backdrop.top,
+                      backdrop.middle,
+                      backdrop.bottom,
                     ],
-                    stops: const [0.0, 0.52, 1.0],
+                    stops: const [0.0, 0.48, 1.0],
                   ),
                 ),
               ),
             ),
 
-            // Soft Central Ambient Aura directly behind the album artwork
-            Positioned(
-              top: 80,
-              left: 0,
-              right: 0,
-              height: 480,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 400),
-                curve: Curves.easeOutCubic,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      vibrantColor.withAlpha(70),
-                      dominantColor.withAlpha(30),
-                      Colors.transparent,
-                    ],
-                    stops: const [0.0, 0.55, 1.0],
-                  ),
-                ),
-              ),
-            ),
-
-            // 2. Main Player Foreground View
+            // 2. Main Player Foreground Content
             SafeArea(
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
                 child: Column(
                   children: [
-                    // Top Header Bar
+                    // Minimalist Top Header: Collapse Chevron + Queue Mode Pill + More
                     Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: context.spacing.sm,
-                      ),
+                      padding: EdgeInsets.symmetric(horizontal: context.spacing.sm),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           IconButton(
                             icon: Icon(
                               Icons.keyboard_arrow_down_rounded,
-                              color: context.colors.textPrimary.withAlpha(200),
-                              size: context.sizes.iconLg + 4,
+                              color: context.colors.textPrimary,
+                              size: context.sizes.iconLg,
                             ),
+                            tooltip: 'Minimize Player',
                             onPressed: () {
                               HapticFeedback.lightImpact();
                               Navigator.of(context).maybePop();
                             },
                           ),
-                          GestureDetector(
-                            onTap: () => QueueBottomSheet.show(context),
+                          _BorderlessScaleButton(
+                            scaleDown: 0.94,
+                            onTap: () {
+                              HapticFeedback.lightImpact();
+                              QueueBottomSheet.show(context);
+                            },
                             child: Container(
                               padding: EdgeInsets.symmetric(
-                                horizontal: context.spacing.md,
+                                horizontal: context.spacing.sm,
                                 vertical: context.spacing.xs,
                               ),
-                              color: Colors.transparent,
-                              child: Container(
-                                width: context.sizes.heroCardWidth * 0.15,
-                                height: context.spacing.xxs,
-                                decoration: BoxDecoration(
-                                  color: context.colors.textSecondary.withAlpha(
-                                    80,
-                                  ),
-                                  borderRadius:
-                                      context.radius.asBorderRadiusFull,
+                              decoration: BoxDecoration(
+                                color: context.colors.floatingDockSurface
+                                    .withAlpha(isDark ? 190 : 210),
+                                borderRadius: context.radius.asBorderRadiusFull,
+                                border: Border.all(
+                                  color: context.colors.solidMatteBorder,
+                                  width: context.sizes.borderThin,
                                 ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _queueModeIcon(player.queueMode),
+                                    color: context.colors.textPrimary,
+                                    size: context.sizes.iconSm,
+                                  ),
+                                  SizedBox(width: context.spacing.xs),
+                                  Text(
+                                    '${_queueModeLabel(player.queueMode)} • ${queue.length}',
+                                    style: context.typography.captionMuted.copyWith(
+                                      color: context.colors.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                           IconButton(
                             icon: Icon(
-                              Icons.tune_rounded,
+                              Icons.more_horiz_rounded,
                               color: context.colors.textPrimary,
                               size: context.sizes.iconMd,
                             ),
-                            tooltip: 'Audio Equalizer',
-                            onPressed: () => EqualizerBottomSheet.show(context),
+                            tooltip: 'Track Options',
+                            onPressed: () =>
+                                SongOptionsBottomSheet.show(context, shownSong),
                           ),
                         ],
                       ),
                     ),
 
-                    SizedBox(height: context.spacing.xxs),
+                    SizedBox(height: context.spacing.sm),
 
-                    // Central Centerpiece: Synced Album Carousel & Lyrics Stack
+                    // Central Centerpiece: Album Artwork Carousel & Synced Lyrics Overlay
                     Expanded(
                       flex: 10,
                       child: Align(
-                        alignment: Alignment.topCenter,
+                        alignment: Alignment.center,
                         child: LayoutBuilder(
                           builder: (context, constraints) {
                             final carouselSize = math.min(
-                              constraints.maxWidth * 0.82,
-                              constraints.maxHeight * 0.96,
+                              constraints.maxWidth * 0.84,
+                              constraints.maxHeight * 0.94,
                             );
 
                             return Stack(
                               alignment: Alignment.center,
                               children: [
-                                // Layer 1: Swipe Album Carousel
+                                // Layer 1: Swipeable Artwork Carousel
                                 IgnorePointer(
                                   ignoring: _showLyrics,
                                   child: AnimatedOpacity(
@@ -312,9 +363,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                     opacity: _showLyrics ? 0.0 : 1.0,
                                     child: NotificationListener<ScrollNotification>(
                                       onNotification: (notification) {
-                                        if (notification
-                                            is ScrollStartNotification) {
-                                          _isUserDraggingPage = true;
+                                        if (notification is ScrollStartNotification) {
+                                          if (notification.dragDetails != null) {
+                                            _isProgrammaticSync = false;
+                                            _isUserDraggingPage = true;
+                                          }
                                         } else if (notification
                                             is ScrollEndNotification) {
                                           _isUserDraggingPage = false;
@@ -331,6 +384,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                             });
                                           }
                                           if (_isUserDraggingPage &&
+                                              !_isProgrammaticSync &&
                                               index != player.currentIndex) {
                                             HapticFeedback.selectionClick();
                                             context
@@ -338,7 +392,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                 .skipToIndex(index);
                                           }
                                         },
-                                        physics: const BouncingScrollPhysics(),
+                                        physics: player.isLiveRadioMode
+                                            ? const NeverScrollableScrollPhysics()
+                                            : const BouncingScrollPhysics(),
                                         itemBuilder: (context, index) {
                                           final track = queue[index];
                                           final isCurrent =
@@ -347,28 +403,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                           return AnimatedBuilder(
                                             animation: _pageController,
                                             builder: (context, child) {
-                                              double page = player.currentIndex
-                                                  .toDouble();
+                                              double page =
+                                                  player.currentIndex.toDouble();
                                               if (_pageController.hasClients &&
-                                                  _pageController
-                                                      .position
+                                                  _pageController.position
                                                       .hasContentDimensions) {
-                                                page =
-                                                    _pageController.page ??
+                                                page = _pageController.page ??
                                                     player.currentIndex
                                                         .toDouble();
                                               }
                                               final diff = (page - index).abs();
-                                              final scale =
-                                                  (1.0 - (diff * 0.16)).clamp(
-                                                    0.84,
-                                                    1.0,
-                                                  );
+                                              final scale = (1.0 - (diff * 0.14))
+                                                  .clamp(0.86, 1.0);
                                               final opacity =
-                                                  (1.0 - (diff * 0.45)).clamp(
-                                                    0.40,
-                                                    1.0,
-                                                  );
+                                                  (1.0 - (diff * 0.45))
+                                                      .clamp(0.45, 1.0);
 
                                               return Transform.scale(
                                                 scale: scale,
@@ -380,8 +429,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                             },
                                             child: Center(
                                               child: GestureDetector(
-                                                behavior:
-                                                    HitTestBehavior.opaque,
+                                                behavior: HitTestBehavior.opaque,
                                                 onDoubleTapDown: isCurrent
                                                     ? (details) {
                                                         if (details
@@ -389,250 +437,246 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                 .dx <
                                                             carouselSize / 2) {
                                                           _triggerDoubleTapSeek(
-                                                            -1,
-                                                          );
+                                                              -1);
                                                         } else {
                                                           _triggerDoubleTapSeek(
-                                                            1,
-                                                          );
+                                                              1);
                                                         }
                                                       }
                                                     : null,
-                                                child: Stack(
-                                                  alignment: Alignment.center,
-                                                  children: [
-                                                    player.artworkStyle ==
-                                                            ArtworkStyle.vinyl
-                                                        ? VinylRecordPlayer(
-                                                            key: ValueKey(
-                                                              'vinyl_${track.id}',
-                                                            ),
-                                                            imageUrl: track
-                                                                .thumbnailUrl,
-                                                            isPlaying:
-                                                                isCurrent &&
-                                                                player
-                                                                    .isPlaying,
-                                                            dominantColor:
-                                                                isCurrent
-                                                                ? dominantColor
-                                                                : context
-                                                                      .colors
-                                                                      .floatingDockSurface,
-                                                            vibrantColor:
-                                                                isCurrent
-                                                                ? vibrantColor
-                                                                : context
-                                                                      .colors
-                                                                      .brandRuby,
-                                                            size:
-                                                                carouselSize *
-                                                                0.94,
-                                                          )
-                                                        : Container(
-                                                            width: carouselSize,
-                                                            height:
-                                                                carouselSize,
-                                                            decoration: BoxDecoration(
-                                                              borderRadius:
-                                                                  BorderRadius.circular(
-                                                                    context
-                                                                        .sizes
-                                                                        .playerArtworkRadius,
-                                                                  ),
-                                                              boxShadow: [
-                                                                BoxShadow(
-                                                                  color:
-                                                                      (isCurrent
-                                                                              ? dominantColor
-                                                                              : context.colors.oledBackground)
-                                                                          .withAlpha(
-                                                                            150,
-                                                                          ),
-                                                                  blurRadius:
-                                                                      36,
-                                                                  spreadRadius:
-                                                                      6,
-                                                                  offset:
-                                                                      const Offset(
-                                                                        0,
-                                                                        16,
-                                                                      ),
-                                                                ),
-                                                                BoxShadow(
-                                                                  color:
-                                                                      (isCurrent
-                                                                              ? vibrantColor
-                                                                              : context.colors.oledBackground)
-                                                                          .withAlpha(
-                                                                            90,
-                                                                          ),
-                                                                  blurRadius:
-                                                                      48,
-                                                                  spreadRadius:
-                                                                      8,
-                                                                  offset:
-                                                                      const Offset(
-                                                                        0,
-                                                                        8,
-                                                                      ),
-                                                                ),
-                                                              ],
-                                                            ),
-                                                            child: ClipRRect(
-                                                              borderRadius:
-                                                                  BorderRadius.circular(
-                                                                    context
-                                                                        .sizes
-                                                                        .playerArtworkRadius,
-                                                                  ),
-                                                              child:
-                                                                  track
-                                                                      .thumbnailUrl
-                                                                      .isNotEmpty
-                                                                  ? Image.network(
-                                                                      track
-                                                                          .thumbnailUrl,
-                                                                      fit: BoxFit
-                                                                          .cover,
-                                                                      errorBuilder:
-                                                                          (
-                                                                            context,
-                                                                            error,
-                                                                            stackTrace,
-                                                                          ) => Container(
-                                                                            color:
-                                                                                context.colors.cardDarkSurface,
-                                                                            child: Icon(
-                                                                              Icons.music_note,
-                                                                              color: context.colors.textSecondary,
-                                                                              size:
-                                                                                  context.sizes.iconLg *
-                                                                                  2,
-                                                                            ),
-                                                                          ),
-                                                                    )
-                                                                  : Container(
-                                                                      color: context
-                                                                          .colors
-                                                                          .cardDarkSurface,
-                                                                      child: Icon(
-                                                                        Icons
-                                                                            .music_note,
-                                                                        color: context
-                                                                            .colors
-                                                                            .textSecondary,
-                                                                        size:
-                                                                            context.sizes.iconLg *
-                                                                            2,
-                                                                      ),
-                                                                    ),
-                                                            ),
-                                                          ),
-
-                                                    // Double-Tap Quick Seek Visual Badge
-                                                    if (isCurrent &&
-                                                        _doubleTapSeekDirection !=
-                                                            null)
-                                                      Positioned.fill(
-                                                        child: IgnorePointer(
-                                                          child: AnimatedOpacity(
-                                                            duration:
-                                                                const Duration(
-                                                                  milliseconds:
-                                                                      150,
-                                                                ),
-                                                            opacity: 1.0,
-                                                            child: Container(
-                                                              decoration: BoxDecoration(
+                                                child: AnimatedScale(
+                                                  scale: (isCurrent &&
+                                                          !player.isPlaying)
+                                                      ? 0.94
+                                                      : 1.0,
+                                                  duration: const Duration(
+                                                      milliseconds: 350),
+                                                  curve: Curves.easeOutCubic,
+                                                  child: Stack(
+                                                    alignment: Alignment.center,
+                                                    children: [
+                                                      player.artworkStyle ==
+                                                              ArtworkStyle.vinyl
+                                                          ? VinylRecordPlayer(
+                                                              key: ValueKey(
+                                                                  'vinyl_${track.id}'),
+                                                              imageUrl: track
+                                                                  .thumbnailUrl,
+                                                              isPlaying:
+                                                                  isCurrent &&
+                                                                      player
+                                                                          .isPlaying,
+                                                              dominantColor: context
+                                                                  .colors
+                                                                  .cardDarkSurface,
+                                                              vibrantColor: context
+                                                                  .colors
+                                                                  .textPrimary,
+                                                              size:
+                                                                  carouselSize *
+                                                                      0.94,
+                                                            )
+                                                          : Container(
+                                                              width:
+                                                                  carouselSize,
+                                                              height:
+                                                                  carouselSize,
+                                                              decoration:
+                                                                  BoxDecoration(
                                                                 borderRadius:
-                                                                    BorderRadius.circular(
-                                                                      context
-                                                                          .sizes
-                                                                          .playerArtworkRadius,
-                                                                    ),
-                                                                color: context
-                                                                    .colors
-                                                                    .oledBackground
-                                                                    .withAlpha(
-                                                                      90,
-                                                                    ),
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                  context.sizes
+                                                                      .playerArtworkRadius,
+                                                                ),
+                                                                border:
+                                                                    Border.all(
+                                                                  color: context
+                                                                      .colors
+                                                                      .solidMatteBorder,
+                                                                  width: context
+                                                                      .sizes
+                                                                      .borderThin,
+                                                                ),
+                                                                boxShadow: [
+                                                                  BoxShadow(
+                                                                    color: context
+                                                                        .colors
+                                                                        .oledBackground
+                                                                        .withAlpha(
+                                                                            isDark
+                                                                                ? 110
+                                                                                : 32),
+                                                                    blurRadius:
+                                                                        context
+                                                                            .spacing
+                                                                            .xl,
+                                                                    offset: Offset(
+                                                                        0,
+                                                                        context
+                                                                            .spacing
+                                                                            .md),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                              child: ClipRRect(
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                  context.sizes
+                                                                      .playerArtworkRadius,
+                                                                ),
+                                                                child: track
+                                                                        .thumbnailUrl
+                                                                        .isNotEmpty
+                                                                    ? Image
+                                                                        .network(
+                                                                        track
+                                                                            .thumbnailUrl,
+                                                                        fit: BoxFit
+                                                                            .cover,
+                                                                        errorBuilder:
+                                                                            (context, error, stackTrace) =>
+                                                                                _buildArtworkFallback(context),
+                                                                      )
+                                                                    : _buildArtworkFallback(
+                                                                        context),
+                                                              ),
+                                                            ),
+
+                                                      // Option 1: Floating Monochrome Capsule Seek Pill
+                                                      if (isCurrent &&
+                                                          _doubleTapSeekDirection !=
+                                                              null)
+                                                        Positioned.fill(
+                                                          child: IgnorePointer(
+                                                            child: Padding(
+                                                              padding: EdgeInsets
+                                                                  .symmetric(
+                                                                horizontal:
+                                                                    context
+                                                                        .spacing
+                                                                        .lg,
                                                               ),
                                                               child: Align(
                                                                 alignment:
                                                                     _doubleTapSeekDirection ==
-                                                                        -1
-                                                                    ? Alignment
-                                                                          .centerLeft
-                                                                    : Alignment
-                                                                          .centerRight,
-                                                                child: Container(
-                                                                  width:
-                                                                      carouselSize *
-                                                                      0.48,
-                                                                  height:
-                                                                      carouselSize,
-                                                                  decoration: BoxDecoration(
-                                                                    borderRadius: BorderRadius.horizontal(
-                                                                      left:
-                                                                          _doubleTapSeekDirection ==
-                                                                              -1
-                                                                          ? Radius.circular(
-                                                                              context.sizes.playerArtworkRadius,
-                                                                            )
-                                                                          : Radius.zero,
-                                                                      right:
-                                                                          _doubleTapSeekDirection ==
-                                                                              1
-                                                                          ? Radius.circular(
-                                                                              context.sizes.playerArtworkRadius,
-                                                                            )
-                                                                          : Radius.zero,
-                                                                    ),
-                                                                    color: Colors
-                                                                        .white
-                                                                        .withAlpha(
-                                                                          46,
-                                                                        ),
+                                                                            -1
+                                                                        ? Alignment
+                                                                            .centerLeft
+                                                                        : Alignment
+                                                                            .centerRight,
+                                                                child:
+                                                                    TweenAnimationBuilder<
+                                                                        double>(
+                                                                  key: ValueKey(
+                                                                    '${_doubleTapSeekDirection}_$_doubleTapSeekCounter',
                                                                   ),
-                                                                  child: Column(
-                                                                    mainAxisAlignment:
-                                                                        MainAxisAlignment
-                                                                            .center,
-                                                                    children: [
-                                                                      Icon(
-                                                                        _doubleTapSeekDirection ==
-                                                                                -1
-                                                                            ? Icons.replay_10_rounded
-                                                                            : Icons.forward_10_rounded,
-                                                                        color: Colors
-                                                                            .white,
-                                                                        size:
-                                                                            42,
+                                                                  tween: Tween(
+                                                                    begin: 0.86,
+                                                                    end: 1.0,
+                                                                  ),
+                                                                  duration:
+                                                                      const Duration(
+                                                                    milliseconds:
+                                                                        180,
+                                                                  ),
+                                                                  curve: Curves
+                                                                      .easeOutBack,
+                                                                  builder: (context,
+                                                                          scale,
+                                                                          child) =>
+                                                                      Transform
+                                                                          .scale(
+                                                                    scale:
+                                                                        scale,
+                                                                    child:
+                                                                        child,
+                                                                  ),
+                                                                  child:
+                                                                      Container(
+                                                                    padding: EdgeInsets
+                                                                        .symmetric(
+                                                                      horizontal:
+                                                                          context
+                                                                              .spacing
+                                                                              .md,
+                                                                      vertical:
+                                                                          context
+                                                                              .spacing
+                                                                              .sm,
+                                                                    ),
+                                                                    decoration:
+                                                                        BoxDecoration(
+                                                                      color: context
+                                                                          .colors
+                                                                          .cardDarkSurface
+                                                                          .withAlpha(
+                                                                              235),
+                                                                      borderRadius:
+                                                                          context
+                                                                              .radius
+                                                                              .asBorderRadiusFull,
+                                                                      border:
+                                                                          Border
+                                                                              .all(
+                                                                        color: context
+                                                                            .colors
+                                                                            .solidMatteBorder,
+                                                                        width: context
+                                                                            .sizes
+                                                                            .borderThin,
                                                                       ),
-                                                                      SizedBox(
-                                                                        height: context
-                                                                            .spacing
-                                                                            .xxs,
-                                                                      ),
-                                                                      Text(
-                                                                        '${_doubleTapSeekDirection == -1 ? '-' : '+'}${(_doubleTapSeekCounter.clamp(1, 99)) * 10} sec',
-                                                                        style: context.typography.titleMedium.copyWith(
-                                                                          color:
-                                                                              Colors.white,
-                                                                          fontWeight:
-                                                                              FontWeight.bold,
-                                                                        ),
-                                                                      ),
-                                                                    ],
+                                                                    ),
+                                                                    child: Row(
+                                                                      mainAxisSize:
+                                                                          MainAxisSize
+                                                                              .min,
+                                                                      children: [
+                                                                        if (_doubleTapSeekDirection ==
+                                                                            -1) ...[
+                                                                          Icon(
+                                                                            Icons.replay_10_rounded,
+                                                                            color: context.colors.textPrimary,
+                                                                            size: context.sizes.iconMd,
+                                                                          ),
+                                                                          SizedBox(
+                                                                            width: context.spacing.xs,
+                                                                          ),
+                                                                          Text(
+                                                                            '-${_doubleTapSeekCounter * 10}s',
+                                                                            style: context.typography.titleMedium.copyWith(
+                                                                              color: context.colors.textPrimary,
+                                                                              fontWeight: FontWeight.w700,
+                                                                            ),
+                                                                          ),
+                                                                        ] else ...[
+                                                                          Text(
+                                                                            '+${_doubleTapSeekCounter * 10}s',
+                                                                            style: context.typography.titleMedium.copyWith(
+                                                                              color: context.colors.textPrimary,
+                                                                              fontWeight: FontWeight.w700,
+                                                                            ),
+                                                                          ),
+                                                                          SizedBox(
+                                                                            width: context.spacing.xs,
+                                                                          ),
+                                                                          Icon(
+                                                                            Icons.forward_10_rounded,
+                                                                            color: context.colors.textPrimary,
+                                                                            size: context.sizes.iconMd,
+                                                                          ),
+                                                                        ],
+                                                                      ],
+                                                                    ),
                                                                   ),
                                                                 ),
                                                               ),
                                                             ),
                                                           ),
                                                         ),
-                                                      ),
-                                                  ],
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -658,38 +702,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                       ),
                                       decoration: BoxDecoration(
                                         color: context.colors.oledBackground
-                                            .withAlpha(56),
-                                        borderRadius: BorderRadius.circular(
-                                          context.radius.artwork,
-                                        ),
+                                            .withAlpha(72),
+                                        borderRadius:
+                                            context.radius.asBorderRadiusArtwork,
                                       ),
                                       child: player.isLoadingLyrics
                                           ? Center(
                                               child: CircularProgressIndicator(
-                                                color: vibrantColor,
+                                                color:
+                                                    context.colors.textPrimary,
                                                 strokeWidth:
                                                     context.spacing.xxs,
                                               ),
                                             )
                                           : AnimatedLyrics(
                                               key: ValueKey(
-                                                'lyrics_${shownSong.id}',
-                                              ),
+                                                  'lyrics_${shownSong.id}'),
                                               rawLyrics:
                                                   player.currentLyricsSynced ??
-                                                  player.currentLyricsPlain ??
-                                                  '',
+                                                      player
+                                                          .currentLyricsPlain ??
+                                                      '',
                                               songTitle: shownSong.title,
                                               songArtist: shownSong.artist,
                                               positionStream:
                                                   player.positionStream,
                                               initialPosition: player.position,
-                                              vibrantColor: vibrantColor,
+                                              vibrantColor:
+                                                  context.colors.textPrimary,
                                               onSeek: (target) {
                                                 context
                                                     .read<
-                                                      AudioPlayerViewModel
-                                                    >()
+                                                        AudioPlayerViewModel>()
                                                     .seek(target);
                                               },
                                             ),
@@ -703,15 +747,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
                     ),
 
-                    SizedBox(height: context.spacing.sm),
+                    SizedBox(height: context.spacing.md),
 
-                    // Track Metadata & Action Icons
+                    // Clean Apple Metadata Row: Title + Artist Left, Like + Circular Matte More Right
                     Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: context.spacing.md,
-                      ),
+                      padding:
+                          EdgeInsets.symmetric(horizontal: context.spacing.lg),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Expanded(
                             child: Column(
@@ -724,109 +766,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   style: context.typography.playerTitle,
                                 ),
                                 SizedBox(height: context.spacing.xxs),
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        shownSong.artist,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style:
-                                            context.typography.playerSubtitle,
-                                      ),
-                                    ),
-                                    SizedBox(width: context.spacing.xs),
-                                    Container(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: context.spacing.xs,
-                                        vertical: context.spacing.xxs * 0.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withAlpha(30),
-                                        borderRadius:
-                                            context.radius.asBorderRadiusXs,
-                                        border: Border.all(
-                                          color: Colors.white.withAlpha(40),
-                                          width: context.sizes.borderThin,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        shownSong.bitrate.isNotEmpty
-                                            ? '${shownSong.bitrate.toUpperCase()} AAC'
-                                            : '320 KBPS AAC',
-                                        style: context.typography.captionMuted
-                                            .copyWith(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: 0.4,
-                                              color: context.colors.textPrimary,
-                                            ),
-                                      ),
-                                    ),
-                                  ],
+                                Text(
+                                  shownSong.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.typography.playerSubtitle,
                                 ),
                               ],
                             ),
                           ),
-
-                          // Shuffle Toggle Button
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              Icons.shuffle_rounded,
-                              color: player.isShuffled
-                                  ? context.colors.successEmerald
-                                  : context.colors.textSecondary,
-                              size: context.sizes.iconMd,
-                            ),
-                            tooltip: 'Shuffle',
-                            onPressed: () {
-                              HapticFeedback.selectionClick();
-                              context
-                                  .read<AudioPlayerViewModel>()
-                                  .toggleShuffle();
-                            },
-                          ),
-
-                          // Repeat Mode Toggle Button
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              player.repeatMode == RepeatMode.one
-                                  ? Icons.repeat_one_rounded
-                                  : Icons.repeat_rounded,
-                              color: player.repeatMode != RepeatMode.off
-                                  ? context.colors.successEmerald
-                                  : context.colors.textSecondary,
-                              size: context.sizes.iconMd,
-                            ),
-                            tooltip: 'Repeat',
-                            onPressed: () {
-                              HapticFeedback.selectionClick();
-                              context
-                                  .read<AudioPlayerViewModel>()
-                                  .toggleRepeatMode();
-                            },
-                          ),
-
-                          // Like / Favorite Button
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              isLiked
-                                  ? Icons.favorite_rounded
-                                  : Icons.favorite_border_rounded,
-                              color: isLiked
-                                  ? context.colors.brandRuby
-                                  : context.colors.textSecondary,
-                              size: context.sizes.iconLg - 4,
-                            ),
-                            tooltip: isLiked ? 'Unlike' : 'Like',
-                            onPressed: () {
+                          SizedBox(width: context.spacing.sm),
+                          _BorderlessScaleButton(
+                            onTap: () {
                               HapticFeedback.lightImpact();
-                              context.read<AudioPlayerViewModel>().toggleLike(
-                                shownSong,
-                              );
+                              context
+                                  .read<AudioPlayerViewModel>()
+                                  .toggleLike(shownSong);
                               DilSeNotification.heart(
                                 context,
                                 isLiked
@@ -835,6 +790,48 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 subtitle: shownSong.title,
                               );
                             },
+                            child: SizedBox(
+                              width: context.sizes.playerControlPillSize,
+                              height: context.sizes.playerControlPillSize,
+                              child: Center(
+                                child: Icon(
+                                  isLiked
+                                      ? Icons.favorite_rounded
+                                      : Icons.favorite_border_rounded,
+                                  color: isLiked
+                                      ? context.colors.textPrimary
+                                      : context.colors.textSecondary,
+                                  size: context.sizes.iconMd,
+                                ),
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: context.spacing.xs),
+                          _BorderlessScaleButton(
+                            onTap: () {
+                              HapticFeedback.lightImpact();
+                              SongOptionsBottomSheet.show(context, shownSong);
+                            },
+                            child: Container(
+                              width: context.sizes.playerControlPillSize,
+                              height: context.sizes.playerControlPillSize,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: context.colors.cardDarkSurface
+                                    .withAlpha(200),
+                                border: Border.all(
+                                  color: context.colors.solidMatteBorder,
+                                  width: context.sizes.borderThin,
+                                ),
+                              ),
+                              child: Center(
+                                child: Icon(
+                                  Icons.more_horiz_rounded,
+                                  color: context.colors.textPrimary,
+                                  size: context.sizes.iconSm,
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -842,18 +839,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
                     SizedBox(height: context.spacing.sm),
 
-                    // Acoustic Waveform Scrubber
+                    // Dual-Mode Scrubber (Apple Expanding Pill or Monochrome Waveform)
                     Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: context.spacing.md,
-                      ),
+                      padding:
+                          EdgeInsets.symmetric(horizontal: context.spacing.lg),
                       child: WaveformScrubber(
                         position: player.position,
                         duration: player.duration > Duration.zero
                             ? player.duration
                             : shownSong.duration,
                         songId: shownSong.id,
-                        accentColor: vibrantColor,
+                        style: player.scrubberStyle,
+                        isLiveRadio: player.isLiveRadioMode,
                         onSeek: (newPos) {
                           context.read<AudioPlayerViewModel>().seek(newPos);
                         },
@@ -862,43 +859,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
                     SizedBox(height: context.spacing.sm),
 
-                    // Primary Playback Controls: Prev, Hero Play/Pause, Next
+                    // Primary Transport Controls: Tactile Monochrome Prev / Play-Pause / Next
                     Padding(
                       padding: EdgeInsets.symmetric(
-                        horizontal: context.spacing.md,
+                        horizontal: context.spacing.lg,
                         vertical: context.spacing.xs,
                       ),
                       child: Row(
                         children: [
                           const Spacer(flex: 2),
-
-                          // Previous
                           _BorderlessScaleButton(
                             scaleDown: 0.88,
-                            onTap: () {
-                              HapticFeedback.mediumImpact();
-                              context
-                                  .read<AudioPlayerViewModel>()
-                                  .skipPrevious();
-                            },
+                            onTap: player.isLiveRadioMode
+                                ? () {}
+                                : () {
+                                    HapticFeedback.mediumImpact();
+                                    context
+                                        .read<AudioPlayerViewModel>()
+                                        .skipPrevious();
+                                  },
                             child: SizedBox(
-                              width: context.sizes.playerSkipIconSize + 16,
-                              height: context.sizes.playerSkipIconSize + 16,
+                              width: context.sizes.playerHeroPlaySize,
+                              height: context.sizes.playerHeroPlaySize,
                               child: Center(
                                 child: Icon(
                                   Icons.skip_previous_rounded,
-                                  color: context.colors.textPrimary,
+                                  color: player.isLiveRadioMode
+                                      ? context.colors.textSecondary
+                                          .withAlpha(90)
+                                      : context.colors.textPrimary,
                                   size: context.sizes.playerSkipIconSize,
                                 ),
                               ),
                             ),
                           ),
-
                           const Spacer(flex: 1),
-
-                          // Hero Play/Pause
                           _BorderlessScaleButton(
-                            scaleDown: 0.92,
+                            scaleDown: 0.90,
                             onTap: () {
                               HapticFeedback.mediumImpact();
                               context
@@ -916,66 +913,63 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                         child: CircularProgressIndicator(
                                           valueColor:
                                               AlwaysStoppedAnimation<Color>(
-                                                context.colors.textPrimary,
-                                              ),
+                                            context.colors.textPrimary,
+                                          ),
                                           strokeWidth: context.spacing.xxs,
                                         ),
                                       ),
                                     )
                                   : Center(
                                       child: AnimatedSwitcher(
-                                        duration: const Duration(
-                                          milliseconds: 220,
-                                        ),
+                                        duration:
+                                            const Duration(milliseconds: 200),
                                         transitionBuilder: (child, animation) =>
                                             ScaleTransition(
-                                              scale: animation,
-                                              child: FadeTransition(
-                                                opacity: animation,
-                                                child: child,
-                                              ),
-                                            ),
+                                          scale: animation,
+                                          child: FadeTransition(
+                                            opacity: animation,
+                                            child: child,
+                                          ),
+                                        ),
                                         child: Icon(
                                           player.isPlaying
-                                              ? Icons
-                                                    .pause_circle_filled_rounded
-                                              : Icons
-                                                    .play_circle_filled_rounded,
+                                              ? Icons.pause_rounded
+                                              : Icons.play_arrow_rounded,
                                           key: ValueKey<bool>(player.isPlaying),
                                           color: context.colors.textPrimary,
-                                          size:
-                                              context
-                                                  .sizes
-                                                  .playerHeroPlayIconSize +
-                                              16,
+                                          size: context
+                                              .sizes.playerHeroPlayIconSize,
                                         ),
                                       ),
                                     ),
                             ),
                           ),
-
                           const Spacer(flex: 1),
-
-                          // Next
                           _BorderlessScaleButton(
                             scaleDown: 0.88,
-                            onTap: () {
-                              HapticFeedback.mediumImpact();
-                              context.read<AudioPlayerViewModel>().skipNext();
-                            },
+                            onTap: player.isLiveRadioMode
+                                ? () {}
+                                : () {
+                                    HapticFeedback.mediumImpact();
+                                    context
+                                        .read<AudioPlayerViewModel>()
+                                        .skipNext();
+                                  },
                             child: SizedBox(
-                              width: context.sizes.playerSkipIconSize + 16,
-                              height: context.sizes.playerSkipIconSize + 16,
+                              width: context.sizes.playerHeroPlaySize,
+                              height: context.sizes.playerHeroPlaySize,
                               child: Center(
                                 child: Icon(
                                   Icons.skip_next_rounded,
-                                  color: context.colors.textPrimary,
+                                  color: player.isLiveRadioMode
+                                      ? context.colors.textSecondary
+                                          .withAlpha(90)
+                                      : context.colors.textPrimary,
                                   size: context.sizes.playerSkipIconSize,
                                 ),
                               ),
                             ),
                           ),
-
                           const Spacer(flex: 2),
                         ],
                       ),
@@ -983,171 +977,73 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
                     SizedBox(height: context.spacing.xs),
 
-                    // Secondary Bottom Actions: Lyrics, Queue, More
+                    // Balanced 4-Icon Monochrome Footer Dock: Lyrics · Shuffle · Repeat · Queue
                     Padding(
                       padding: EdgeInsets.symmetric(
-                        horizontal: context.spacing.md,
+                        horizontal: context.spacing.lg,
                         vertical: context.spacing.xxs,
                       ),
                       child: Row(
                         children: [
-                          // 1. Lyrics Toggle
                           Expanded(
-                            child: Center(
-                              child: _BorderlessScaleButton(
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  setState(() {
-                                    _showLyrics = !_showLyrics;
-                                  });
-                                  if (_showLyrics) {
-                                    context
-                                        .read<AudioPlayerViewModel>()
-                                        .fetchLyricsForCurrentSong();
-                                  }
-                                },
-                                child: Container(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: context.spacing.sm,
-                                    vertical: context.spacing.xs,
-                                  ),
-                                  decoration: _showLyrics
-                                      ? BoxDecoration(
-                                          color: vibrantColor.withAlpha(50),
-                                          borderRadius:
-                                              context.radius.asBorderRadiusLg,
-                                        )
-                                      : null,
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        _showLyrics
-                                            ? Icons.lyrics_rounded
-                                            : Icons.lyrics_outlined,
-                                        color: _showLyrics
-                                            ? vibrantColor
-                                            : context.colors.textSecondary,
-                                        size: context.sizes.iconMd,
-                                      ),
-                                      SizedBox(height: context.spacing.xxs),
-                                      Text(
-                                        'Lyrics',
-                                        style: context.typography.captionMuted
-                                            .copyWith(
-                                              color: _showLyrics
-                                                  ? vibrantColor
-                                                  : context
-                                                        .colors
-                                                        .textSecondary,
-                                              fontWeight: _showLyrics
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                            child: _FooterDockButton(
+                              icon: _showLyrics
+                                  ? Icons.lyrics_rounded
+                                  : Icons.lyrics_outlined,
+                              label: 'Lyrics',
+                              isActive: _showLyrics,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  _showLyrics = !_showLyrics;
+                                });
+                                if (_showLyrics) {
+                                  context
+                                      .read<AudioPlayerViewModel>()
+                                      .fetchLyricsForCurrentSong();
+                                }
+                              },
                             ),
                           ),
-
-                          // 2. Queue Modal
                           Expanded(
-                            child: Center(
-                              child: _BorderlessScaleButton(
-                                onTap: () => QueueBottomSheet.show(context),
-                                child: Container(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: context.spacing.sm,
-                                    vertical: context.spacing.xs,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Stack(
-                                        clipBehavior: Clip.none,
-                                        alignment: Alignment.center,
-                                        children: [
-                                          Icon(
-                                            Icons.queue_music_rounded,
-                                            color: context.colors.textSecondary,
-                                            size: context.sizes.iconMd,
-                                          ),
-                                          if (queue.length > 1)
-                                            Positioned(
-                                              top: -4,
-                                              right: -10,
-                                              child: Container(
-                                                padding: EdgeInsets.symmetric(
-                                                  horizontal:
-                                                      context.spacing.xxs,
-                                                  vertical: 1.5,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: vibrantColor,
-                                                  borderRadius: context
-                                                      .radius
-                                                      .asBorderRadiusSm,
-                                                ),
-                                                child: Text(
-                                                  '${queue.length}',
-                                                  style: context
-                                                      .typography
-                                                      .captionMuted
-                                                      .copyWith(
-                                                        color: Colors.white,
-                                                        fontSize: 9.0,
-                                                        fontWeight:
-                                                            FontWeight.bold,
-                                                      ),
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                      SizedBox(height: context.spacing.xxs),
-                                      Text(
-                                        'Queue',
-                                        style: context.typography.captionMuted,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                            child: _FooterDockButton(
+                              icon: Icons.shuffle_rounded,
+                              label: 'Shuffle',
+                              isActive: player.isShuffled,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                context
+                                    .read<AudioPlayerViewModel>()
+                                    .toggleShuffle();
+                              },
                             ),
                           ),
-
-                          // 3. More Track Options
                           Expanded(
-                            child: Center(
-                              child: _BorderlessScaleButton(
-                                onTap: () => SongOptionsBottomSheet.show(
-                                  context,
-                                  shownSong,
-                                ),
-                                child: Container(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: context.spacing.sm,
-                                    vertical: context.spacing.xs,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.more_horiz_rounded,
-                                        color: context.colors.textSecondary,
-                                        size: context.sizes.iconMd,
-                                      ),
-                                      SizedBox(height: context.spacing.xxs),
-                                      Text(
-                                        'More',
-                                        style: context.typography.captionMuted,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                            child: _FooterDockButton(
+                              icon: player.repeatMode == RepeatMode.one
+                                  ? Icons.repeat_one_rounded
+                                  : Icons.repeat_rounded,
+                              label: player.repeatMode == RepeatMode.one
+                                  ? 'Repeat 1'
+                                  : 'Repeat',
+                              isActive: player.repeatMode != RepeatMode.off,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                context
+                                    .read<AudioPlayerViewModel>()
+                                    .toggleRepeatMode();
+                              },
+                            ),
+                          ),
+                          Expanded(
+                            child: _FooterDockButton(
+                              icon: Icons.queue_music_rounded,
+                              label: 'Queue',
+                              isActive: false,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                QueueBottomSheet.show(context);
+                              },
                             ),
                           ),
                         ],
@@ -1158,6 +1054,82 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildArtworkFallback(BuildContext context) {
+    return Container(
+      color: context.colors.cardDarkSurface,
+      child: Center(
+        child: Icon(
+          Icons.music_note_rounded,
+          color: context.colors.textSecondary,
+          size: context.sizes.playerHeroPlayIconSize,
+        ),
+      ),
+    );
+  }
+}
+
+class _FooterDockButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  const _FooterDockButton({
+    required this.icon,
+    required this.label,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final activeColor =
+        isActive ? context.colors.textPrimary : context.colors.textSecondary;
+
+    return Center(
+      child: _BorderlessScaleButton(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: EdgeInsets.symmetric(
+            horizontal: context.spacing.sm,
+            vertical: context.spacing.xs,
+          ),
+          decoration: isActive
+              ? BoxDecoration(
+                  color: context.colors.textPrimary.withAlpha(24),
+                  borderRadius: context.radius.asBorderRadiusLg,
+                  border: Border.all(
+                    color: context.colors.solidMatteBorder,
+                    width: context.sizes.borderThin,
+                  ),
+                )
+              : null,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                color: activeColor,
+                size: context.sizes.iconMd,
+              ),
+              SizedBox(height: context.spacing.xxs),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.typography.captionMuted.copyWith(
+                  color: activeColor,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

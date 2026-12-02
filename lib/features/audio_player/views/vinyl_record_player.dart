@@ -67,23 +67,23 @@ class _VinylRecordPlayerState extends State<VinylRecordPlayer>
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // 1. Dynamic Ambient Aura Glow Behind the Vinyl
+          // 1. Subtle Monochrome Halo Behind the Vinyl (no neon glows)
           AnimatedContainer(
-            duration: const Duration(milliseconds: 700),
-            width: discSize * 0.95,
-            height: discSize * 0.95,
+            duration: const Duration(milliseconds: 500),
+            width: discSize * 0.96,
+            height: discSize * 0.96,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               boxShadow: [
                 BoxShadow(
-                  color: widget.vibrantColor.withAlpha(115),
-                  blurRadius: 40,
-                  spreadRadius: 8,
+                  color: context.colors.textPrimary.withAlpha(widget.isPlaying ? 26 : 12),
+                  blurRadius: 32,
+                  spreadRadius: 2,
                 ),
                 BoxShadow(
-                  color: widget.dominantColor.withAlpha(140),
-                  blurRadius: 65,
-                  spreadRadius: 18,
+                  color: context.colors.oledBackground.withAlpha(90),
+                  blurRadius: 36,
+                  offset: const Offset(0, 12),
                 ),
               ],
             ),
@@ -97,25 +97,11 @@ class _VinylRecordPlayerState extends State<VinylRecordPlayer>
               height: discSize,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                gradient: const RadialGradient(
-                  colors: [
-                    Color(0xFF16161A),
-                    Color(0xFF0D0D10),
-                    Color(0xFF1A1A1A),
-                    Color(0xFF09090C),
-                    Color(0xFF141418),
-                    Color(0xFF050507),
-                  ],
-                  stops: [0.0, 0.35, 0.5, 0.72, 0.9, 1.0],
+                color: const Color(0xFF101014),
+                border: Border.all(
+                  color: context.colors.solidMatteBorder,
+                  width: context.sizes.borderThin,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: context.colors.oledBackground.withAlpha(200),
-                    blurRadius: 28,
-                    spreadRadius: 4,
-                    offset: const Offset(0, 14),
-                  ),
-                ],
               ),
               child: Stack(
                 alignment: Alignment.center,
@@ -171,18 +157,15 @@ class _VinylRecordPlayerState extends State<VinylRecordPlayer>
                           ),
                           // Center Spindle Hole
                           Container(
-                            width: 18,
-                            height: 18,
+                            width: context.sizes.iconSm,
+                            height: context.sizes.iconSm,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: const Color(0xFF0E0E12),
+                              color: context.colors.oledBackground,
                               border: Border.all(
-                                color: const Color(0xFFC0C0C0),
-                                width: 2.2,
+                                color: context.colors.solidMatteBorder,
+                                width: context.sizes.borderThin * 2,
                               ),
-                              boxShadow: const [
-                                BoxShadow(color: Colors.black54, blurRadius: 4),
-                              ],
                             ),
                           ),
                         ],
@@ -207,7 +190,7 @@ class _VinylGroovesPainter extends CustomPainter {
     final radius = size.width / 2;
 
     final groovePaint = Paint()
-      ..color = Colors.white.withAlpha(12)
+      ..color = const Color(0xFFFFFFFF).withAlpha(14)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.9;
 
@@ -220,15 +203,15 @@ class _VinylGroovesPainter extends CustomPainter {
       canvas.drawCircle(center, startRadius + (i * step), groovePaint);
     }
 
-    // Realistic optical light sheen (dual reflection wedges typical on rotating lacquer)
+    // Subtle lacquer highlight arc (matte monochrome)
     final sheenPaint = Paint()
       ..shader = SweepGradient(
         colors: [
           Colors.transparent,
-          Colors.white.withAlpha(18),
+          const Color(0xFFFFFFFF).withAlpha(16),
           Colors.transparent,
           Colors.transparent,
-          Colors.white.withAlpha(18),
+          const Color(0xFFFFFFFF).withAlpha(16),
           Colors.transparent,
         ],
         stops: const [0.0, 0.22, 0.45, 0.5, 0.72, 0.95],

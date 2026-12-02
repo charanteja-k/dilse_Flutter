@@ -1,18 +1,27 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../../../data/datasources/local/play_telemetry_datasource.dart';
+import '../../../data/datasources/local/storage_datasource.dart';
+import '../../../data/models/album_model.dart';
+import '../../../data/models/artist_model.dart';
 import '../../../data/models/circadian_context.dart';
+import '../../../data/models/dilse_radio_state.dart';
 import '../../../data/models/mood_category.dart';
 import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/repositories/audio_repository.dart';
+import '../../../data/repositories/home_catalog_repository.dart';
 
-/// ViewModel managing the complete DilSe Home Feed presentation state.
-/// Follows strict MVVM Protocol & AGENTS.md:
-/// - Invariant 1: Injected via Provider, strictly zero static singletons.
-/// - Invariant 3: Coordinates data sources and emits state, zero widget references.
+/// ViewModel managing the Apple-minimalist telemetry-driven DilSe Home Feed
+/// and the shared 24-hour Live-Synced DilSe Radio station.
+/// Follows AGENTS.md Invariant 1 (Provider only) and Invariant 3 (Strict MVVM).
 class HomeViewModel extends ChangeNotifier {
   final AudioRepository audioRepository;
+  final HomeCatalogRepository? homeCatalogRepository;
+  final StorageDatasource? storageDatasource;
+  final PlayTelemetryDatasource? telemetryDatasource;
 
-  String _selectedLanguage = 'Telugu';
   int _selectedMoodIndex = 0;
   bool _isLoading = false;
   bool _isLoadingVibe = false;
@@ -27,22 +36,26 @@ class HomeViewModel extends ChangeNotifier {
   SongModel? _quickResumeSong;
 
   List<QuickAccessItem> _quickAccessItems = [];
-  List<SongModel> _circadianMix = [];
+  List<SongModel> _heroQueue = [];
+  String _heroSubtitle = 'Curated from your listening taste';
   List<SongModel> _topChartsIndia = [];
-  List<SongModel> _blockbusterAlbums = [];
-  List<SongModel> _madeForYou = [];
+  List<AlbumModel> _mightLikeAlbums = [];
+  List<ArtistModel> _frequentArtists = [];
   List<SongModel> _vibeRadioTracks = [];
+  DilSeRadioState? _dilSeRadio;
 
   final Map<int, List<SongModel>> _vibeCache = {};
 
-  HomeViewModel({required this.audioRepository})
-    : _circadianContext = CircadianContext.fromHour(
-        DateTime.now().hour,
-        primaryLanguage: 'Telugu',
-      );
+  HomeViewModel({
+    required this.audioRepository,
+    this.homeCatalogRepository,
+    this.storageDatasource,
+    this.telemetryDatasource,
+  }) : _circadianContext = CircadianContext.fromHour(
+          DateTime.now().hour,
+          primaryLanguage: 'Mix',
+        );
 
-  // Getters
-  String get selectedLanguage => _selectedLanguage;
   int get selectedMoodIndex => _selectedMoodIndex;
   bool get isLoading => _isLoading;
   bool get isLoadingVibe => _isLoadingVibe;
@@ -54,64 +67,50 @@ class HomeViewModel extends ChangeNotifier {
 
   List<QuickAccessItem> get quickAccessItems =>
       List.unmodifiable(_quickAccessItems);
-  List<SongModel> get circadianMix => List.unmodifiable(_circadianMix);
+  List<SongModel> get heroQueue => List.unmodifiable(_heroQueue);
+  SongModel? get heroPickSong => _heroQueue.isNotEmpty ? _heroQueue.first : null;
+  String get heroSubtitle => _heroSubtitle;
   List<SongModel> get topChartsIndia => List.unmodifiable(_topChartsIndia);
-  List<SongModel> get blockbusterAlbums =>
-      List.unmodifiable(_blockbusterAlbums);
-  List<SongModel> get madeForYou => List.unmodifiable(_madeForYou);
+  List<AlbumModel> get mightLikeAlbums => List.unmodifiable(_mightLikeAlbums);
+  List<ArtistModel> get frequentArtists => List.unmodifiable(_frequentArtists);
   List<SongModel> get vibeRadioTracks => List.unmodifiable(_vibeRadioTracks);
-
-  final List<String> availableLanguages = const [
-    'Telugu',
-    'Hindi',
-    'Tamil',
-    'English',
-    'Punjabi',
-  ];
+  DilSeRadioState? get dilSeRadio => _dilSeRadio;
 
   final List<MoodCategory> moodCategories = const [
     MoodCategory(
-      label: 'All Hits',
-      queryTemplate: '{lang} Top Hits',
-      description: 'All trending and personalized hits curated for you',
+      label: 'All',
+      queryTemplate: 'India Top Hits',
+      description: 'Complete personalized mix across your taste',
     ),
     MoodCategory(
-      label: 'Energetic',
-      queryTemplate: '{lang} Fast Hits',
-      description: 'High-tempo power anthems to fuel your energy',
+      label: 'Chill',
+      queryTemplate: 'Acoustic Chill Melodies',
+      description: 'Mellow acoustic melodies to unwind',
     ),
     MoodCategory(
-      label: 'Chill & Relax',
-      queryTemplate: '{lang} Melodies',
-      description: 'Mellow acoustic melodies to unwind and relax',
-    ),
-    MoodCategory(
-      label: 'Focus & Code',
+      label: 'Focus',
       queryTemplate: 'Lofi Instrumental Chill Beats',
-      description: 'Smooth non-distracting instrumental beats for flow state',
+      description: 'Smooth instrumental beats for deep focus',
     ),
     MoodCategory(
       label: 'Workout',
-      queryTemplate: '{lang} Mass Hits',
-      description: 'Adrenaline-pumping tracks to power your training session',
+      queryTemplate: 'High Energy Workout Mass Hits',
+      description: 'High-tempo tracks to power your session',
     ),
     MoodCategory(
-      label: 'Sleep',
-      queryTemplate: '{lang} Slow Melodies',
-      description: 'Peaceful, dreamy soundscapes for deep and restful sleep',
+      label: 'Night',
+      queryTemplate: 'Late Night Slow Melodies',
+      description: 'Peaceful soundscapes for late hours',
     ),
     MoodCategory(
-      label: 'Party Hits',
-      queryTemplate: '{lang} Party Hits',
-      description: 'Dancefloor crowd-pleasers and club anthems',
+      label: 'Party',
+      queryTemplate: 'Dance Party Hits',
+      description: 'Upbeat crowd-pleasers and club anthems',
     ),
   ];
 
   List<String> get availableMoods =>
       moodCategories.map((m) => m.label).toList(growable: false);
-
-  MoodCategory get activeMoodCategory =>
-      moodCategories[_selectedMoodIndex.clamp(0, moodCategories.length - 1)];
 
   void _safeNotify() {
     if (!_isDisposed) {
@@ -119,17 +118,38 @@ class HomeViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> loadHomeFeed({String? language}) async {
-    if (language != null) {
-      _selectedLanguage = language;
-      _vibeCache.clear();
+  /// Extracts ranked top artist names from play telemetry and liked songs.
+  List<String> _rankTopArtists(
+    List<SongPlayStatsModel> stats,
+    List<SongModel> likedSongs,
+  ) {
+    final scores = <String, double>{};
+
+    void addCredits(String rawArtist, double weight) {
+      for (final part in rawArtist.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false))) {
+        final name = part.trim();
+        if (name.length < 2 || name.toLowerCase() == 'unknown artist') continue;
+        scores[name] = (scores[name] ?? 0.0) + weight;
+      }
     }
 
-    final currentEpoch = ++_loadEpoch;
+    for (final s in stats) {
+      addCredits(s.artist, s.affinityScore > 0 ? s.affinityScore : 1.0);
+    }
+    for (final song in likedSongs) {
+      addCredits(song.artist, 1.5);
+    }
 
+    final ranked = scores.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return ranked.map((e) => e.key).take(8).toList();
+  }
+
+  Future<void> loadHomeFeed() async {
+    final currentEpoch = ++_loadEpoch;
     _circadianContext = CircadianContext.fromHour(
       DateTime.now().hour,
-      primaryLanguage: _selectedLanguage,
+      primaryLanguage: 'Mix',
     );
 
     _isLoading = true;
@@ -137,95 +157,164 @@ class HomeViewModel extends ChangeNotifier {
     _safeNotify();
 
     try {
-      // Concurrently fetch all home feed sections matching legacy music_app pipeline
-      final results = await Future.wait([
-        // Daily Mix 1 seed
-        audioRepository.searchSongs('$_selectedLanguage Mix', limit: 12),
-        // Daily Mix 2 seed
-        audioRepository.searchSongs(
-          '$_selectedLanguage Acoustic Chill',
-          limit: 12,
-        ),
-        // Nostalgic mix seed (Slot 4)
-        audioRepository.searchSongs(
-          '$_selectedLanguage Retro Classics 90s 2000s',
-          limit: 12,
-        ),
-        // Circadian time-of-day contextual shelf
-        audioRepository.searchSongs(_circadianContext.query, limit: 14),
-        // Top Charts India
-        audioRepository.searchSongs(
-          'Top Charts India $_selectedLanguage',
-          limit: 14,
-        ),
-        // Blockbuster Soundtracks & Albums
-        audioRepository.searchSongs(
-          '$_selectedLanguage Latest Movie Soundtracks',
-          limit: 14,
-        ),
-        // Made For You (Algorithmic radar)
-        audioRepository.getRecommendations(
-          query: _selectedLanguage.toLowerCase(),
-          limit: 14,
-        ),
-        // Trending Now seed (Slot 6)
-        audioRepository.searchSongs(
-          '$_selectedLanguage Trending Hits',
-          limit: 12,
-        ),
+      // 1. Read local user signals concurrently
+      final localResults = await Future.wait([
+        telemetryDatasource?.getAllStats() ??
+            Future.value(const <SongPlayStatsModel>[]),
+        storageDatasource?.getLikedSongs() ??
+            Future.value(const <SongModel>[]),
+        storageDatasource?.getListeningHistory() ??
+            Future.value(const <SongModel>[]),
       ]);
 
       if (_isDisposed || currentEpoch != _loadEpoch) return;
 
-      final mix1Songs = results[0];
-      final mix2Songs = results[1];
-      final nostalgicSongs = results[2];
-      _circadianMix = results[3];
-      _topChartsIndia = results[4];
-      _blockbusterAlbums = results[5];
-      _madeForYou = results[6];
-      final trendingSongs = results[7];
+      final allStats = localResults[0] as List<SongPlayStatsModel>;
+      final likedSongs = localResults[1] as List<SongModel>;
+      final history = localResults[2] as List<SongModel>;
 
-      // Synthesize the 2x3 Quick Access Grid items
-      //Note: Liked Songs & Personalized Playlist history parsing will connect in local storage phase.
+      if (_quickResumeSong == null && history.isNotEmpty) {
+        _quickResumeSong = history.first;
+      }
+
+      final topArtists = _rankTopArtists(allStats, likedSongs);
+
+      // Pick highest-affinity / most recent seed for Hero Pick ("Because You Played ...")
+      SongModel? heroSeed;
+      if (allStats.isNotEmpty) {
+        final sortedStats = List<SongPlayStatsModel>.from(allStats)
+          ..sort((a, b) => b.affinityScore.compareTo(a.affinityScore));
+        final topStat = sortedStats.first;
+        heroSeed = SongModel(
+          id: topStat.songId,
+          title: topStat.title,
+          artist: topStat.artist,
+          album: topStat.album,
+          thumbnailUrl: topStat.thumbnailUrl,
+          streamUrl: '',
+          duration: Duration.zero,
+        );
+      } else if (history.isNotEmpty) {
+        heroSeed = history.first;
+      } else if (likedSongs.isNotEmpty) {
+        heroSeed = likedSongs.first;
+      }
+
+      final dailyMixFuture = allStats.isNotEmpty
+          ? audioRepository.fetchProportionalWeightedKnownPool(
+              topPlayedStats: allStats,
+              targetCount: 25,
+            )
+          : audioRepository.getRecommendations(query: 'telugu', limit: 20);
+
+      final heroFuture = heroSeed != null
+          ? audioRepository.generateAlgorithmicQueue(
+              seedSong: heroSeed,
+              limit: 20,
+            )
+          : audioRepository.getRecommendations(query: 'hindi', limit: 15);
+
+      final chartsFuture = homeCatalogRepository != null
+          ? homeCatalogRepository!.fetchTopChartSongs(limit: 18)
+          : audioRepository.searchSongs('India Superhits Top 50', limit: 18);
+
+      final nostalgicFuture = homeCatalogRepository != null
+          ? homeCatalogRepository!.generateNostalgicMix(
+              allStats: allStats,
+              likedSongs: likedSongs,
+              targetCount: 50,
+            )
+          : audioRepository
+              .searchSongs('Retro Classics 90s 2000s', limit: 50)
+              .then((songs) => (songs: songs, updatedStats: const <SongPlayStatsModel>[]));
+
+      final albumsFuture = homeCatalogRepository != null
+          ? homeCatalogRepository!.fetchAlbumsForTopArtists(topArtists, limit: 8)
+          : Future.value(const <AlbumModel>[]);
+
+      final artistsFuture = homeCatalogRepository != null
+          ? homeCatalogRepository!.fetchArtistProfiles(topArtists, limit: 8)
+          : Future.value(const <ArtistModel>[]);
+
+      final radioFuture = homeCatalogRepository != null
+          ? homeCatalogRepository!.fetchDilSeRadio(limit: 50)
+          : Future.value(null);
+
+      // 2. Fetch all sections concurrently
+      final remote = await Future.wait([
+        dailyMixFuture.catchError((_) => const <SongModel>[]),
+        heroFuture.catchError((_) => const <SongModel>[]),
+        chartsFuture.catchError((_) => const <SongModel>[]),
+        nostalgicFuture.catchError(
+          (_) => (songs: const <SongModel>[], updatedStats: const <SongPlayStatsModel>[]),
+        ),
+        albumsFuture.catchError((_) => const <AlbumModel>[]),
+        artistsFuture.catchError((_) => const <ArtistModel>[]),
+        radioFuture.catchError((_) => null),
+      ]);
+
+      if (_isDisposed || currentEpoch != _loadEpoch) return;
+
+      final dailyMixSongs = remote[0] as List<SongModel>;
+      final heroSongs = remote[1] as List<SongModel>;
+      _topChartsIndia = remote[2] as List<SongModel>;
+      final nostalgicRes = remote[3]
+          as ({List<SongModel> songs, List<SongPlayStatsModel> updatedStats});
+      _mightLikeAlbums = remote[4] as List<AlbumModel>;
+      _frequentArtists = remote[5] as List<ArtistModel>;
+      _dilSeRadio = remote[6] as DilSeRadioState?;
+
+      // Update Nostalgic cooldown timestamps in background so tomorrow rotates new deep cuts
+      if (telemetryDatasource != null && nostalgicRes.updatedStats.isNotEmpty) {
+        for (final st in nostalgicRes.updatedStats) {
+          unawaited(telemetryDatasource!.upsertStat(st).catchError((_) {}));
+        }
+      }
+
+      _heroQueue = heroSongs.isNotEmpty
+          ? heroSongs
+          : (_topChartsIndia.isNotEmpty ? _topChartsIndia : dailyMixSongs);
+      _heroSubtitle = heroSeed != null
+          ? 'Because you played ${heroSeed.title}'
+          : _circadianContext.subtitle;
+
+      final effectiveDailyMix =
+          dailyMixSongs.isNotEmpty ? dailyMixSongs : _topChartsIndia;
+
+      // 3. Build 2x2 Monochrome Grid (Daily Mix, Liked Songs, Nostalgic 50, Top Charts)
       _quickAccessItems = [
         QuickAccessItem(
           id: 'daily_mix_1',
-          title: 'Daily Mix 1',
-          subtitle: '$_selectedLanguage Mix',
+          title: 'Daily Mix',
+          subtitle: 'Personal rotation',
           iconKey: 'daily_mix_1',
-          imageUrl: mix1Songs.isNotEmpty ? mix1Songs.first.thumbnailUrl : null,
-          songs: mix1Songs,
+          imageUrl: effectiveDailyMix.isNotEmpty
+              ? effectiveDailyMix.first.thumbnailUrl
+              : null,
+          songs: effectiveDailyMix,
         ),
         QuickAccessItem(
           id: 'liked_songs',
           title: 'Liked Songs',
-          subtitle: 'Favorites & Hearted',
+          subtitle: '${likedSongs.length} favorites',
           iconKey: 'liked_songs',
-          imageUrl: null,
-          songs: const [],
-        ),
-        QuickAccessItem(
-          id: 'daily_mix_2',
-          title: 'Daily Mix 2',
-          subtitle: 'Acoustic & Chill',
-          iconKey: 'daily_mix_2',
-          imageUrl: mix2Songs.isNotEmpty ? mix2Songs.first.thumbnailUrl : null,
-          songs: mix2Songs,
+          imageUrl:
+              likedSongs.isNotEmpty ? likedSongs.first.thumbnailUrl : null,
+          songs: likedSongs,
         ),
         QuickAccessItem(
           id: 'nostalgic',
           title: 'Nostalgic',
-          subtitle: 'Forgotten favorites & deep cuts',
+          subtitle: '${nostalgicRes.songs.length} deep cuts',
           iconKey: 'nostalgic',
-          imageUrl: nostalgicSongs.isNotEmpty
-              ? nostalgicSongs.first.thumbnailUrl
+          imageUrl: nostalgicRes.songs.isNotEmpty
+              ? nostalgicRes.songs.first.thumbnailUrl
               : null,
-          songs: nostalgicSongs,
+          songs: nostalgicRes.songs,
         ),
         QuickAccessItem(
           id: 'top_charts_india',
-          title: 'Top Charts India',
+          title: 'Top Charts',
           subtitle: 'Updated Daily',
           iconKey: 'top_charts',
           imageUrl: _topChartsIndia.isNotEmpty
@@ -233,19 +322,8 @@ class HomeViewModel extends ChangeNotifier {
               : null,
           songs: _topChartsIndia,
         ),
-        QuickAccessItem(
-          id: 'trending_now',
-          title: 'Trending Now',
-          subtitle: 'Global & Regional Hits',
-          iconKey: 'trending',
-          imageUrl: trendingSongs.isNotEmpty
-              ? trendingSongs.first.thumbnailUrl
-              : null,
-          songs: trendingSongs,
-        ),
       ];
 
-      // Placeholder resume target until local playback history persistence is connected
       if (_quickResumeSong == null && _topChartsIndia.isNotEmpty) {
         _quickResumeSong = _topChartsIndia.first;
       }
@@ -260,10 +338,15 @@ class HomeViewModel extends ChangeNotifier {
     }
   }
 
-  void selectLanguage(String language) {
-    if (_selectedLanguage == language) return;
-    _selectedLanguage = language;
-    loadHomeFeed(language: language);
+  /// Refreshes the shared 24h Live-Synced DilSe Radio snapshot so Tune In seeks accurately.
+  Future<DilSeRadioState?> refreshLiveRadio() async {
+    if (homeCatalogRepository == null) return _dilSeRadio;
+    final fresh = await homeCatalogRepository!.fetchDilSeRadio(limit: 50);
+    if (!_isDisposed && fresh != null) {
+      _dilSeRadio = fresh;
+      _safeNotify();
+    }
+    return _dilSeRadio;
   }
 
   Future<void> selectMood(int index) async {
@@ -294,12 +377,11 @@ class HomeViewModel extends ChangeNotifier {
 
     try {
       final rawSongs = await audioRepository.searchSongs(
-        mood.resolveQuery(_selectedLanguage),
+        mood.resolveQuery(''),
         limit: 25,
       );
       if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
 
-      // Filter out ultra-short clips (<45s) or hour-long DJ mixes (>10m)
       final filtered = rawSongs.where((song) {
         final secs = song.duration.inSeconds;
         if (secs <= 0) return true;

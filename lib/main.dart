@@ -7,15 +7,21 @@ import 'package:provider/provider.dart';
 import 'core/theme/app_theme.dart';
 import 'data/datasources/local/audio_handler.dart';
 import 'data/datasources/local/audio_stream_buffer_manager.dart';
+import 'data/datasources/local/play_telemetry_datasource.dart';
 import 'data/datasources/local/queue_manager.dart';
 import 'data/datasources/local/soloud_audio_driver.dart';
 import 'data/datasources/remote/cloudflare_edge_datasource.dart';
 import 'data/datasources/remote/github_update_datasource.dart';
 import 'data/repositories/audio_repository.dart';
 import 'data/repositories/audio_repository_impl.dart';
+import 'data/repositories/home_catalog_repository.dart';
+import 'data/repositories/home_catalog_repository_impl.dart';
+import 'data/repositories/telemetry_repository.dart';
+import 'data/repositories/telemetry_repository_impl.dart';
 import 'data/repositories/update_repository.dart';
 import 'data/repositories/update_repository_impl.dart';
 import 'data/datasources/local/storage_datasource.dart';
+import 'core/theme/theme_viewmodel.dart';
 import 'features/app_update/viewmodels/update_viewmodel.dart';
 import 'features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'features/downloads/viewmodels/downloads_viewmodel.dart';
@@ -32,7 +38,9 @@ void main() async {
   PaintingBinding.instance.imageCache.maximumSize = 100;
 
   // Initialize Firebase
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
 
   // Initialize AudioService for lockscreen media controls and background notification
   DilSeAudioHandler? audioHandler;
@@ -86,6 +94,16 @@ class DilseApp extends StatelessWidget {
               previous ?? AudioRepositoryImpl(remoteDatasource: datasource),
         ),
 
+        // Home Catalog Repository (Charts, Nostalgic 50, Albums, Artists, 24h Live Radio)
+        ProxyProvider2<http.Client, CloudflareEdgeDatasource, HomeCatalogRepository>(
+          update: (context, client, datasource, previous) =>
+              previous ??
+              HomeCatalogRepositoryImpl(
+                client: client,
+                cloudflareDatasource: datasource,
+              ),
+        ),
+
         // Audio Stream Buffer Manager
         ProxyProvider<http.Client, AudioStreamBufferManager>(
           update: (context, client, previous) =>
@@ -99,56 +117,86 @@ class DilseApp extends StatelessWidget {
           dispose: (context, driver) => driver.dispose(),
         ),
 
+        // Storage Datasource (Library, Downloads, and Player Liked State)
+        Provider<StorageDatasource>(
+          create: (_) => StorageDatasourceImpl(),
+        ),
+
+        // Play Telemetry Datasource & Repository (Swap Local -> Firestore cleanly here)
+        Provider<PlayTelemetryDatasource>(
+          create: (_) => LocalPlayTelemetryDatasourceImpl(),
+        ),
+        ProxyProvider<PlayTelemetryDatasource, TelemetryRepository>(
+          update: (context, ds, previous) =>
+              previous ?? TelemetryRepositoryImpl(datasource: ds),
+        ),
+
         // Queue Manager
-        Provider<QueueManager>(create: (_) => QueueManager()),
+        Provider<QueueManager>(
+          create: (_) => QueueManager(),
+        ),
 
         // ViewModels
-        ChangeNotifierProxyProvider3<
-          SoLoudAudioDriver,
-          QueueManager,
-          AudioRepository,
-          AudioPlayerViewModel
-        >(
+        ChangeNotifierProxyProvider5<SoLoudAudioDriver, QueueManager, AudioRepository, StorageDatasource, TelemetryRepository, AudioPlayerViewModel>(
           create: (context) => AudioPlayerViewModel(
             audioDriver: context.read<SoLoudAudioDriver>(),
             queueManager: context.read<QueueManager>(),
             audioRepository: context.read<AudioRepository>(),
+            storageDatasource: context.read<StorageDatasource>(),
+            telemetryRepository: context.read<TelemetryRepository>(),
             audioHandler: audioHandler,
           ),
-          update: (_, driver, queue, repo, previous) =>
+          update: (_, driver, queue, repo, storage, telemetry, previous) =>
               previous ??
               AudioPlayerViewModel(
                 audioDriver: driver,
                 queueManager: queue,
                 audioRepository: repo,
+                storageDatasource: storage,
+                telemetryRepository: telemetry,
                 audioHandler: audioHandler,
               ),
         ),
 
-        ChangeNotifierProxyProvider<AudioRepository, HomeViewModel>(
-          create: (context) =>
-              HomeViewModel(audioRepository: context.read<AudioRepository>()),
-          update: (_, repo, previous) =>
-              previous ?? HomeViewModel(audioRepository: repo),
+        ChangeNotifierProxyProvider4<AudioRepository, HomeCatalogRepository,
+            StorageDatasource, PlayTelemetryDatasource, HomeViewModel>(
+          create: (context) => HomeViewModel(
+            audioRepository: context.read<AudioRepository>(),
+            homeCatalogRepository: context.read<HomeCatalogRepository>(),
+            storageDatasource: context.read<StorageDatasource>(),
+            telemetryDatasource: context.read<PlayTelemetryDatasource>(),
+          ),
+          update: (_, audioRepo, homeRepo, storage, telemetry, previous) =>
+              previous ??
+              HomeViewModel(
+                audioRepository: audioRepo,
+                homeCatalogRepository: homeRepo,
+                storageDatasource: storage,
+                telemetryDatasource: telemetry,
+              ),
         ),
 
         ChangeNotifierProxyProvider<AudioRepository, SearchViewModel>(
-          create: (context) =>
-              SearchViewModel(audioRepository: context.read<AudioRepository>()),
+          create: (context) => SearchViewModel(
+            audioRepository: context.read<AudioRepository>(),
+          ),
           update: (_, repo, previous) =>
               previous ?? SearchViewModel(audioRepository: repo),
         ),
 
-        // Storage Datasource (Library & Downloads)
-        Provider<StorageDatasource>(create: (_) => StorageDatasourceImpl()),
-
         // Library & Downloads ViewModels
-        ChangeNotifierProxyProvider<StorageDatasource, LibraryViewModel>(
+        ChangeNotifierProxyProvider2<StorageDatasource, HomeCatalogRepository,
+            LibraryViewModel>(
           create: (context) => LibraryViewModel(
             storageDatasource: context.read<StorageDatasource>(),
+            homeCatalogRepository: context.read<HomeCatalogRepository>(),
           ),
-          update: (_, storage, previous) =>
-              previous ?? LibraryViewModel(storageDatasource: storage),
+          update: (_, storage, homeCatalog, previous) =>
+              previous ??
+              LibraryViewModel(
+                storageDatasource: storage,
+                homeCatalogRepository: homeCatalog,
+              ),
         ),
 
         ChangeNotifierProxyProvider<StorageDatasource, DownloadsViewModel>(
@@ -177,14 +225,23 @@ class DilseApp extends StatelessWidget {
           update: (_, repo, previous) =>
               previous ?? UpdateViewModel(updateRepository: repo),
         ),
+
+        // Application Theme ViewModel (OLED Dark <-> Clean Light mode)
+        ChangeNotifierProvider<ThemeViewModel>(
+          create: (_) => ThemeViewModel()..loadThemePreference(),
+        ),
       ],
-      child: MaterialApp(
-        title: 'DilSe',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
-        themeMode: ThemeMode.dark,
-        home: const HomeScreen(),
+      child: Consumer<ThemeViewModel>(
+        builder: (context, themeVm, _) {
+          return MaterialApp(
+            title: 'DilSe',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme,
+            darkTheme: AppTheme.darkTheme,
+            themeMode: themeVm.themeMode,
+            home: const HomeScreen(),
+          );
+        },
       ),
     );
   }

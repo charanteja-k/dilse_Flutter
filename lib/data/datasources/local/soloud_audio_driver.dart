@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 import '../../models/song_model.dart';
@@ -29,15 +30,35 @@ abstract class SoLoudAudioDriver {
   Duration get currentDuration;
 }
 
-/// High-performance audio driver powered by just_audio & Android ExoPlayer.
-/// Natively supports 320kbps AAC MP4 container streams from JioSaavn without decoding stalls.
-class JustAudioDriverImpl implements SoLoudAudioDriver {
-  final ja.AudioPlayer _player;
-  final DilSeAudioHandler? _audioHandler;
-  late final StreamSubscription _playerStateSub;
-  late final StreamSubscription _positionSub;
-  late final StreamSubscription _durationSub;
+/// Optional dual-deck gapless & equal-power crossfade contract implemented by [JustAudioDriverImpl].
+abstract class CrossfadeAudioDriver {
+  bool get isCrossfading;
+  bool isStandbyPrepared(String songId);
+  Future<void> prewarmStandbyTrack(
+    SongModel song, {
+    Duration initialPosition = Duration.zero,
+  });
+  Future<void> crossfadeToSong(
+    SongModel song, {
+    required Duration duration,
+    Duration initialPosition = Duration.zero,
+  });
+}
 
+/// High-performance dual-deck audio driver powered by `just_audio` & Android ExoPlayer.
+///
+/// Streams 320kbps AAC/MP4 containers directly via ExoPlayer/HTML5 buffers (zero full-file
+/// in-memory downloads), primes the upcoming track on a standby deck ahead of time, and
+/// performs constant-power (`cos`/`sin`) crossfade merges without playback gaps.
+class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
+  final ja.AudioPlayer _playerA;
+  final ja.AudioPlayer _playerB;
+  final DilSeAudioHandler? _audioHandler;
+
+  late ja.AudioPlayer _activePlayer;
+  late ja.AudioPlayer _standbyPlayer;
+
+  final List<StreamSubscription<dynamic>> _subscriptions = [];
   final _stateController = StreamController<PlaybackState>.broadcast();
   final _positionController = StreamController<Duration>.broadcast();
   final _durationController = StreamController<Duration>.broadcast();
@@ -46,39 +67,73 @@ class JustAudioDriverImpl implements SoLoudAudioDriver {
   Duration _currentPosition = Duration.zero;
   Duration _currentDuration = Duration.zero;
 
-  JustAudioDriverImpl({ja.AudioPlayer? player, DilSeAudioHandler? audioHandler})
-    : _player = player ?? audioHandler?.player ?? ja.AudioPlayer(),
-      _audioHandler = audioHandler {
-    _playerStateSub = _player.playerStateStream.listen((state) {
-      if (state.processingState == ja.ProcessingState.loading ||
-          state.processingState == ja.ProcessingState.buffering) {
-        _setState(PlaybackState.buffering);
-      } else if (state.processingState == ja.ProcessingState.completed) {
-        _setState(PlaybackState.completed);
-      } else if (state.playing) {
-        _setState(PlaybackState.playing);
-      } else if (state.processingState == ja.ProcessingState.ready) {
-        _setState(PlaybackState.paused);
-      } else if (state.processingState == ja.ProcessingState.idle) {
-        _setState(PlaybackState.idle);
-      }
-    });
+  String? _standbyBufferedSongId;
+  String? _standbyPrebufferingSongId;
+  Duration _standbyInitialPosition = Duration.zero;
+  bool _isCrossfading = false;
+  bool _isDisposed = false;
+  int _fadeSession = 0;
+  int _standbySession = 0;
 
-    _positionSub = _player.positionStream.listen((pos) {
-      _currentPosition = pos;
-      if (!_positionController.isClosed) {
-        _positionController.add(pos);
-      }
-    });
+  JustAudioDriverImpl({
+    ja.AudioPlayer? player,
+    ja.AudioPlayer? standbyPlayer,
+    DilSeAudioHandler? audioHandler,
+  })  : _playerA = player ??
+            audioHandler?.player ??
+            ja.AudioPlayer(handleInterruptions: false),
+        _playerB = standbyPlayer ??
+            ja.AudioPlayer(
+              handleInterruptions: false,
+              handleAudioSessionActivation: false,
+            ),
+        _audioHandler = audioHandler {
+    _activePlayer = _playerA;
+    _standbyPlayer = _playerB;
+    _attachPlayerListeners(_playerA);
+    _attachPlayerListeners(_playerB);
+  }
 
-    _durationSub = _player.durationStream.listen((dur) {
-      if (dur != null) {
-        _currentDuration = dur;
-        if (!_durationController.isClosed) {
-          _durationController.add(dur);
+  void _attachPlayerListeners(ja.AudioPlayer player) {
+    _subscriptions.add(
+      player.playerStateStream.listen((state) {
+        if (!identical(player, _activePlayer)) return;
+        if (state.processingState == ja.ProcessingState.loading ||
+            state.processingState == ja.ProcessingState.buffering) {
+          _setState(PlaybackState.buffering);
+        } else if (state.processingState == ja.ProcessingState.completed) {
+          _setState(PlaybackState.completed);
+        } else if (state.playing) {
+          _setState(PlaybackState.playing);
+        } else if (state.processingState == ja.ProcessingState.ready) {
+          _setState(PlaybackState.paused);
+        } else if (state.processingState == ja.ProcessingState.idle) {
+          _setState(PlaybackState.idle);
         }
-      }
-    });
+      }),
+    );
+
+    _subscriptions.add(
+      player.positionStream.listen((pos) {
+        if (!identical(player, _activePlayer)) return;
+        _currentPosition = pos;
+        if (!_positionController.isClosed) {
+          _positionController.add(pos);
+        }
+      }),
+    );
+
+    _subscriptions.add(
+      player.durationStream.listen((dur) {
+        if (!identical(player, _activePlayer)) return;
+        if (dur != null) {
+          _currentDuration = dur;
+          if (!_durationController.isClosed) {
+            _durationController.add(dur);
+          }
+        }
+      }),
+    );
   }
 
   @override
@@ -93,6 +148,11 @@ class JustAudioDriverImpl implements SoLoudAudioDriver {
   Duration get currentPosition => _currentPosition;
   @override
   Duration get currentDuration => _currentDuration;
+  @override
+  bool get isCrossfading => _isCrossfading;
+
+  @override
+  bool isStandbyPrepared(String songId) => _standbyBufferedSongId == songId;
 
   void _setState(PlaybackState state) {
     _currentState = state;
@@ -101,29 +161,161 @@ class JustAudioDriverImpl implements SoLoudAudioDriver {
     }
   }
 
+  ja.AudioSource _buildAudioSource(SongModel song) {
+    final raw = song.streamUrl.trim();
+    if (!kIsWeb && raw.startsWith('/')) {
+      return ja.AudioSource.uri(Uri.file(raw));
+    }
+    return ja.AudioSource.uri(Uri.parse(raw));
+  }
+
+  void _cancelActiveFade({bool clearStandby = true}) {
+    _fadeSession++;
+    _isCrossfading = false;
+    if (clearStandby) {
+      _standbySession++;
+      _standbyBufferedSongId = null;
+      _standbyPrebufferingSongId = null;
+      unawaited(() async {
+        try {
+          await _standbyPlayer.stop();
+          await _standbyPlayer.setVolume(1.0);
+        } catch (_) {}
+      }());
+    }
+    unawaited(() async {
+      try {
+        await _activePlayer.setVolume(1.0);
+      } catch (_) {}
+    }());
+  }
+
   @override
   Future<void> initialize() async {}
 
   @override
+  Future<void> prewarmStandbyTrack(
+    SongModel song, {
+    Duration initialPosition = Duration.zero,
+  }) async {
+    if (_isDisposed || song.streamUrl.trim().isEmpty) return;
+    if ((_standbyBufferedSongId == song.id &&
+            _standbyInitialPosition == initialPosition) ||
+        _standbyPrebufferingSongId == song.id ||
+        _isCrossfading) {
+      return;
+    }
+
+    final session = ++_standbySession;
+    _standbyPrebufferingSongId = song.id;
+
+    try {
+      await _standbyPlayer.stop();
+      await _standbyPlayer.setVolume(1.0);
+      await _standbyPlayer.setAudioSource(
+        _buildAudioSource(song),
+        initialPosition:
+            initialPosition > Duration.zero ? initialPosition : null,
+        preload: true,
+      );
+      if (!_isDisposed && session == _standbySession) {
+        _standbyBufferedSongId = song.id;
+        _standbyInitialPosition = initialPosition;
+        debugPrint('[Gapless] Standby deck primed for "${song.title}"');
+      }
+    } catch (e) {
+      debugPrint('[Gapless] Standby pre-buffer skipped for "${song.title}": $e');
+      if (session == _standbySession) {
+        _standbyBufferedSongId = null;
+        _standbyInitialPosition = Duration.zero;
+      }
+    } finally {
+      if (_standbyPrebufferingSongId == song.id) {
+        _standbyPrebufferingSongId = null;
+      }
+    }
+  }
+
+  @override
   Future<void> playSong(SongModel song) async {
     try {
+      final bool usePreparedStandby = _standbyBufferedSongId == song.id;
+      if (usePreparedStandby) {
+        _fadeSession++;
+        _isCrossfading = false;
+        _standbySession++;
+        final wasPreSeeked = _standbyInitialPosition > Duration.zero;
+        _standbyBufferedSongId = null;
+        _standbyPrebufferingSongId = null;
+        _standbyInitialPosition = Duration.zero;
+
+        final outgoing = _activePlayer;
+        final incoming = _standbyPlayer;
+        _activePlayer = incoming;
+        _standbyPlayer = outgoing;
+
+        try {
+          await outgoing.stop();
+          await outgoing.setVolume(1.0);
+        } catch (_) {}
+
+        if (wasPreSeeked) {
+          await _activePlayer.seek(Duration.zero);
+        }
+        await _activePlayer.setVolume(1.0);
+        _audioHandler?.updateMediaForSong(song);
+        _audioHandler?.bindPlayer(_activePlayer);
+        _audioHandler?.notifyLoading(isLoading: false);
+
+        _currentPosition = Duration.zero;
+        if (!_positionController.isClosed) {
+          _positionController.add(Duration.zero);
+        }
+        _currentDuration = _activePlayer.duration ?? song.duration;
+        if (!_durationController.isClosed) {
+          _durationController.add(_currentDuration);
+        }
+        _setState(PlaybackState.playing);
+
+        unawaited(
+          _activePlayer.play().catchError((Object e) {
+            debugPrint('[Gapless] Error starting standby deck: $e');
+          }),
+        );
+        debugPrint('[Gapless] 0ms standby handoff started for "${song.title}"');
+        return;
+      }
+
+      _cancelActiveFade();
       _setState(PlaybackState.buffering);
       debugPrint('[AudioDriver] Playing song: ${song.title} - ${song.artist}');
-      debugPrint('[AudioDriver] Stream URL: ${song.streamUrl}');
 
-      // Immediately set the media item and notify loading
-      // so Android foreground service displays notification with track title and artwork
       _audioHandler?.updateMediaForSong(song);
+      _audioHandler?.bindPlayer(_activePlayer);
       _audioHandler?.notifyLoading(isLoading: true);
 
-      await _player.setUrl(song.streamUrl);
-      _currentDuration = _player.duration ?? song.duration;
+      await _activePlayer.setVolume(1.0);
+      await _activePlayer.setAudioSource(
+        _buildAudioSource(song),
+        preload: true,
+      );
+
+      _currentPosition = Duration.zero;
+      if (!_positionController.isClosed) {
+        _positionController.add(Duration.zero);
+      }
+      _currentDuration = _activePlayer.duration ?? song.duration;
       if (!_durationController.isClosed) {
         _durationController.add(_currentDuration);
       }
 
-      await _player.play();
+      unawaited(
+        _activePlayer.play().catchError((Object e) {
+          debugPrint('[AudioDriver] Playback stream start error: $e');
+        }),
+      );
       _audioHandler?.notifyLoading(isLoading: false);
+      _setState(PlaybackState.playing);
       debugPrint('[AudioDriver] Playback started successfully!');
     } catch (e, stack) {
       debugPrint('[AudioDriver] Error playing song: $e\n$stack');
@@ -132,31 +324,196 @@ class JustAudioDriverImpl implements SoLoudAudioDriver {
   }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> crossfadeToSong(
+    SongModel song, {
+    required Duration duration,
+    Duration initialPosition = Duration.zero,
+  }) async {
+    if (_isDisposed || song.streamUrl.trim().isEmpty) return;
+
+    final outgoingPlayer = _activePlayer;
+    final incomingPlayer = _standbyPlayer;
+
+    // If outgoing player is not actively playing or has reached EOF, take over directly.
+    if (!outgoingPlayer.playing ||
+        outgoingPlayer.processingState == ja.ProcessingState.completed) {
+      await playSong(song);
+      return;
+    }
+
+    final session = ++_fadeSession;
+    _standbySession++;
+    _standbyPrebufferingSongId = null;
+    _isCrossfading = true;
+
+    try {
+      final bool alreadyPrimed = _standbyBufferedSongId == song.id;
+      final Duration primedPos = _standbyInitialPosition;
+      _standbyBufferedSongId = null;
+      _standbyInitialPosition = Duration.zero;
+
+      if (!alreadyPrimed) {
+        await incomingPlayer.stop();
+        await incomingPlayer.setAudioSource(
+          _buildAudioSource(song),
+          initialPosition:
+              initialPosition > Duration.zero ? initialPosition : null,
+          preload: true,
+        );
+      } else if (primedPos != initialPosition) {
+        await incomingPlayer.seek(initialPosition);
+      }
+
+      if (_isDisposed || _fadeSession != session) {
+        _isCrossfading = false;
+        return;
+      }
+
+      await incomingPlayer.setVolume(0.02);
+
+      unawaited(
+        incomingPlayer.play().catchError((Object e) {
+          debugPrint('[Crossfade] Error starting incoming deck: $e');
+        }),
+      );
+
+      // Hold outgoing at 100% until incoming deck begins decoding (max 300ms guard).
+      final warmWatch = Stopwatch()..start();
+      while (!incomingPlayer.playing &&
+          warmWatch.elapsedMilliseconds < 300 &&
+          !_isDisposed &&
+          _fadeSession == session) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      if (_isDisposed || _fadeSession != session) {
+        return;
+      }
+
+      // Swap active deck so UI scrubber, lyrics, and lockscreen track the incoming
+      // song smoothly while the outgoing song fades down simultaneously behind it.
+      _activePlayer = incomingPlayer;
+      _standbyPlayer = outgoingPlayer;
+
+      _currentPosition = initialPosition;
+      if (!_positionController.isClosed) {
+        _positionController.add(initialPosition);
+      }
+      _currentDuration = incomingPlayer.duration ?? song.duration;
+      if (!_durationController.isClosed) {
+        _durationController.add(_currentDuration);
+      }
+
+      _audioHandler?.updateMediaForSong(song);
+      _audioHandler?.bindPlayer(_activePlayer);
+      _audioHandler?.notifyLoading(isLoading: false);
+      _setState(PlaybackState.playing);
+
+      // Adapt effective overlap window to short incoming or remaining outgoing durations.
+      int effectiveMs = duration.inMilliseconds.clamp(1000, 12000);
+      final inDur = incomingPlayer.duration;
+      if (inDur != null &&
+          inDur.inMilliseconds > 0 &&
+          inDur.inMilliseconds <= effectiveMs * 2) {
+        effectiveMs = (inDur.inMilliseconds ~/ 2).clamp(1000, effectiveMs);
+      }
+      final outDur = outgoingPlayer.duration;
+      final outPos = outgoingPlayer.position;
+      if (outDur != null && outDur > outPos) {
+        final remainingMs = (outDur - outPos).inMilliseconds;
+        if (remainingMs > 500 && remainingMs < effectiveMs) {
+          effectiveMs = remainingMs.clamp(500, effectiveMs);
+        }
+      }
+
+      final fadeWatch = Stopwatch()..start();
+      final int tickMs = (effectiveMs / 40).clamp(16, 75).toInt();
+
+      while (true) {
+        if (_isDisposed || _fadeSession != session) {
+          return;
+        }
+        final double progress =
+            (fadeWatch.elapsedMilliseconds / effectiveMs).clamp(0.0, 1.0);
+        // Equal-power crossfade curve maintains constant acoustic energy across transition.
+        final double outVol =
+            math.cos(progress * 0.5 * math.pi).clamp(0.0, 1.0);
+        final double inVol =
+            math.sin(progress * 0.5 * math.pi).clamp(0.0, 1.0);
+
+        await Future.wait([
+          outgoingPlayer.setVolume(outVol),
+          incomingPlayer.setVolume(inVol),
+        ]);
+
+        if (progress >= 1.0) break;
+        await Future<void>.delayed(Duration(milliseconds: tickMs));
+      }
+    } catch (e, stack) {
+      debugPrint('[Crossfade] Error during dual-deck transition: $e\n$stack');
+      if (!_isDisposed && _fadeSession == session) {
+        _isCrossfading = false;
+        await playSong(song);
+      }
+    } finally {
+      if (_fadeSession == session) {
+        _isCrossfading = false;
+        try {
+          await outgoingPlayer.stop();
+          await outgoingPlayer.setVolume(1.0);
+        } catch (_) {}
+        try {
+          await incomingPlayer.setVolume(1.0);
+        } catch (_) {}
+        _audioHandler?.bindPlayer(_activePlayer);
+        debugPrint('[Crossfade] Equal-power transition completed for "${song.title}".');
+      }
+    }
+  }
 
   @override
-  Future<void> resume() => _player.play();
+  Future<void> pause() async {
+    if (_isCrossfading) {
+      _cancelActiveFade();
+    }
+    await _activePlayer.pause();
+  }
+
+  @override
+  Future<void> resume() => _activePlayer.play();
 
   @override
   Future<void> stop() async {
-    await _player.stop();
+    _cancelActiveFade();
+    await _activePlayer.stop();
+    await _standbyPlayer.stop();
     _currentPosition = Duration.zero;
     _setState(PlaybackState.idle);
   }
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) async {
+    if (_isCrossfading) {
+      _cancelActiveFade();
+    }
+    await _activePlayer.seek(position);
+  }
 
   @override
   void dispose() {
-    _playerStateSub.cancel();
-    _positionSub.cancel();
-    _durationSub.cancel();
+    _isDisposed = true;
+    _fadeSession++;
+    _standbySession++;
+    for (final sub in _subscriptions) {
+      sub.cancel();
+    }
+    _subscriptions.clear();
     _stateController.close();
     _positionController.close();
     _durationController.close();
     _audioHandler?.disposeHandler();
-    _player.dispose();
+    _playerA.dispose();
+    _playerB.dispose();
   }
 }
 

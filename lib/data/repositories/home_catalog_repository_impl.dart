@@ -1,0 +1,521 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'package:http/http.dart' as http;
+import '../../core/constants/api_endpoints.dart';
+import '../../core/services/queue_calibrator.dart';
+import '../datasources/remote/cloudflare_edge_datasource.dart';
+import '../models/album_model.dart';
+import '../models/artist_model.dart';
+import '../models/dilse_radio_state.dart';
+import '../models/song_model.dart';
+import '../models/song_play_stats_model.dart';
+import 'home_catalog_repository.dart';
+
+class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
+  final http.Client client;
+  final CloudflareEdgeDatasource cloudflareDatasource;
+
+  HomeCatalogRepositoryImpl({
+    required this.client,
+    required this.cloudflareDatasource,
+  });
+
+  static final RegExp spamAndJunkFilter = RegExp(
+    r'(\b(trending(\s+version)?|1\s*min(\s*mix)?|reels?(\s*version)?|viral(\s*version)?|'
+    r'(speed|sped)(\s*up)?|slowed(\s*\+\s*reverb)?|vol(ume)?\.?\s*\d+|'
+    r'greatest\s+hits|best\s+of|jukebox|compilation|mashup|workout\s+songs)\b)',
+    caseSensitive: false,
+  );
+
+  static const List<String> _fallbackTopArtists = [
+    'Arijit Singh',
+    'Anirudh Ravichander',
+    'Sid Sriram',
+    'A.R. Rahman',
+    'Shreya Ghoshal',
+    'The Weeknd',
+    'Pritam',
+    'Devi Sri Prasad',
+  ];
+
+  static String _normalizeKey(String title) {
+    final stripped = title
+        .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), '')
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return stripped;
+  }
+
+  static String _cleanHtml(String input) {
+    return input
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#039;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .trim();
+  }
+
+  static bool _isCleanSong(SongModel s) {
+    return s.title.trim().isNotEmpty &&
+        !spamAndJunkFilter.hasMatch(s.title) &&
+        !spamAndJunkFilter.hasMatch(s.artist);
+  }
+
+  List<SongModel> _dedupSongs(Iterable<SongModel> songs, {int? limit}) {
+    final seen = <String>{};
+    final out = <SongModel>[];
+    for (final s in songs) {
+      if (!_isCleanSong(s)) continue;
+      final key = _normalizeKey(s.title);
+      if (key.isEmpty || !seen.add(key)) continue;
+      out.add(s);
+      if (limit != null && out.length >= limit) break;
+    }
+    return out;
+  }
+
+  SongModel? _parseWorkerSong(dynamic item) {
+    if (item is! Map) return null;
+    final id = (item['id'] ?? '').toString().trim();
+    final title = _cleanHtml((item['title'] ?? '').toString());
+    if (id.isEmpty || title.isEmpty) return null;
+    final artist =
+        _cleanHtml((item['author'] ?? item['artist'] ?? 'Unknown').toString());
+    final thumb = (item['thumbnail'] ?? item['thumbnailUrl'] ?? '').toString();
+    final stream = (item['streamUrl'] ?? '').toString();
+    final album = _cleanHtml((item['album'] ?? '').toString());
+    final durSec = (item['durationSeconds'] as num?)?.toInt() ??
+        (item['duration'] as num?)?.toInt() ??
+        210;
+    return SongModel(
+      id: id,
+      title: title,
+      artist: artist,
+      album: album,
+      thumbnailUrl: thumb,
+      streamUrl: stream,
+      duration: Duration(seconds: durSec > 0 ? durSec : 210),
+      source: (item['source'] ?? 'jiosaavn').toString(),
+    );
+  }
+
+  SongModel? _parseJioPlaylistSong(dynamic item) {
+    if (item is! Map) return null;
+    final id = (item['id'] ?? '').toString().trim();
+    final title = _cleanHtml((item['title'] ?? '').toString());
+    if (id.isEmpty || title.isEmpty) return null;
+    final more =
+        item['more_info'] is Map ? item['more_info'] as Map : const {};
+    final artistMap =
+        more['artistMap'] is Map ? more['artistMap'] as Map : const {};
+    final primaryList = artistMap['primary_artists'] is List
+        ? artistMap['primary_artists'] as List
+        : const [];
+    final artistNames = primaryList
+        .whereType<Map>()
+        .map((a) => _cleanHtml((a['name'] ?? '').toString()))
+        .where((n) => n.isNotEmpty)
+        .toList();
+    final artist =
+        artistNames.isNotEmpty ? artistNames.join(', ') : 'Unknown Artist';
+    final durSec = int.tryParse((more['duration'] ?? item['duration'] ?? '210').toString()) ?? 210;
+    final thumb = (item['image'] ?? '')
+        .toString()
+        .replaceAll('150x150', '500x500')
+        .replaceAll('50x50', '500x500');
+    final album = _cleanHtml((more['album'] ?? '').toString());
+    final stream = (more['encrypted_media_url'] ?? '').toString().startsWith('http')
+        ? (more['encrypted_media_url'] ?? '').toString()
+        : '';
+    return SongModel(
+      id: id,
+      title: title,
+      artist: artist,
+      album: album,
+      thumbnailUrl: thumb,
+      streamUrl: stream,
+      duration: Duration(seconds: durSec > 0 ? durSec : 210),
+      source: 'jiosaavn',
+    );
+  }
+
+  Future<List<SongModel>> _fetchJioPlaylistTracks(String listId,
+      {int limit = 25}) async {
+    try {
+      final res = await client
+          .get(
+            ApiEndpoints.jioPlaylistDetailsUri(listId: listId),
+            headers: {'User-Agent': 'Mozilla/5.0'},
+          )
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map || decoded['list'] is! List) return const [];
+      final out = <SongModel>[];
+      for (final raw in (decoded['list'] as List).take(limit)) {
+        final s = _parseJioPlaylistSong(raw);
+        if (s != null) out.add(s);
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<List<SongModel>> fetchTopChartSongs({int limit = 18}) async {
+    final pool = <SongModel>[];
+    try {
+      final results = await Future.wait([
+        client
+            .get(ApiEndpoints.jioTrendingUri(language: 'hindi', limit: 20))
+            .timeout(const Duration(seconds: 8)),
+        client
+            .get(ApiEndpoints.jioChartsUri(language: 'hindi'))
+            .timeout(const Duration(seconds: 8)),
+      ]);
+
+      if (results[0].statusCode == 200) {
+        final list = jsonDecode(results[0].body);
+        if (list is List) {
+          for (final item in list) {
+            final s = _parseWorkerSong(item);
+            if (s != null) pool.add(s);
+          }
+        }
+      }
+
+      if (results[1].statusCode == 200) {
+        final charts = jsonDecode(results[1].body);
+        if (charts is List) {
+          final playlistIds = charts
+              .whereType<Map>()
+              .map((c) => (c['id'] ?? '').toString())
+              .where((id) => id.isNotEmpty)
+              .take(2)
+              .toList();
+          if (playlistIds.isNotEmpty) {
+            final expanded = await Future.wait(
+              playlistIds.map((id) => _fetchJioPlaylistTracks(id, limit: 15)),
+            );
+            for (final tracks in expanded) {
+              pool.addAll(tracks);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (pool.isEmpty) {
+      final fallback = await cloudflareDatasource.searchSongs(
+        'India Superhits Top 50',
+        limit: limit,
+      );
+      pool.addAll(fallback);
+    }
+
+    return _dedupSongs(pool, limit: limit);
+  }
+
+  /// Selects the 5 least-most played eligible tracks from telemetry (rotating via [lastNostalgicAtMs])
+  /// and expands them into 50 language-matched deep cuts via JioSaavn WebRadio.
+  @override
+  Future<({List<SongModel> songs, List<SongPlayStatsModel> updatedStats})>
+      generateNostalgicMix({
+    required List<SongPlayStatsModel> allStats,
+    required List<SongModel> likedSongs,
+    int targetCount = 50,
+  }) async {
+    final eligible = allStats
+        .where(
+          (s) =>
+              s.title.trim().isNotEmpty &&
+              s.earlySkipCount <= s.completedCount + 1,
+        )
+        .toList();
+
+    // Sort: least recently surfaced in Nostalgic -> lowest playCount -> oldest lastPlayedAtMs
+    eligible.sort((a, b) {
+      final surfacedCmp = a.lastNostalgicAtMs.compareTo(b.lastNostalgicAtMs);
+      if (surfacedCmp != 0) return surfacedCmp;
+      final playCmp = a.playCount.compareTo(b.playCount);
+      if (playCmp != 0) return playCmp;
+      return a.lastPlayedAtMs.compareTo(b.lastPlayedAtMs);
+    });
+
+    final selectedStats = eligible.take(5).toList();
+    final seeds = selectedStats
+        .map(
+          (st) => SongModel(
+            id: st.songId,
+            title: st.title,
+            artist: st.artist,
+            album: st.album,
+            thumbnailUrl: st.thumbnailUrl,
+            streamUrl: '',
+            duration: Duration.zero,
+          ),
+        )
+        .toList();
+
+    if (seeds.length < 5 && likedSongs.isNotEmpty) {
+      final existingIds = seeds.map((s) => s.id).toSet();
+      for (final liked in likedSongs.reversed) {
+        if (!existingIds.contains(liked.id)) {
+          seeds.add(liked);
+          existingIds.add(liked.id);
+          if (seeds.length >= 5) break;
+        }
+      }
+    }
+
+    final seedLanguages = <String>{};
+    for (final st in selectedStats) {
+      if (st.language.isNotEmpty && st.language != 'unknown') {
+        seedLanguages.add(st.language.toLowerCase());
+      }
+    }
+    for (final seed in seeds) {
+      final inferred = QueueCalibrator.inferSongLanguage(seed);
+      if (inferred != 'unknown') seedLanguages.add(inferred);
+    }
+
+    final collected = <SongModel>[];
+    if (seeds.isNotEmpty) {
+      try {
+        final radioTracks = await cloudflareDatasource.fetchJioSaavnWebRadio(
+          seeds,
+          limit: targetCount + 10,
+        );
+        for (final entry in radioTracks) {
+          final trackLang = entry.language.toLowerCase();
+          if (seedLanguages.isEmpty ||
+              trackLang.isEmpty ||
+              trackLang == 'unknown' ||
+              seedLanguages.contains(trackLang)) {
+            collected.add(entry.song);
+          }
+        }
+        // If strict language filtering was sparse, append remaining clean radio tracks
+        if (collected.length < targetCount) {
+          for (final entry in radioTracks) {
+            collected.add(entry.song);
+          }
+        }
+      } catch (_) {}
+    }
+
+    var deduped = _dedupSongs(collected, limit: targetCount);
+
+    // Fallback top-up if WebRadio returned fewer than targetCount (e.g. brand-new install)
+    if (deduped.length < targetCount) {
+      final queryLang =
+          seedLanguages.isNotEmpty ? seedLanguages.first : 'telugu';
+      final fallbackTracks = await cloudflareDatasource.searchSongs(
+        '$queryLang retro classics melodies',
+        limit: targetCount - deduped.length + 10,
+      );
+      deduped = _dedupSongs([...deduped, ...fallbackTracks], limit: targetCount);
+    }
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final updatedStats =
+        selectedStats.map((s) => s.copyWith(lastNostalgicAtMs: nowMs)).toList();
+
+    return (songs: deduped, updatedStats: updatedStats);
+  }
+
+  @override
+  Future<List<AlbumModel>> fetchAlbumsForTopArtists(
+    List<String> artistNames, {
+    int limit = 8,
+  }) async {
+    final targets = (artistNames.isNotEmpty ? artistNames : _fallbackTopArtists)
+        .where((a) => a.trim().isNotEmpty)
+        .take(limit)
+        .toList();
+
+    final results = await Future.wait(
+      targets.map(
+        (artist) => cloudflareDatasource
+            .searchAlbums(artist, limit: 3)
+            .catchError((_) => const <AlbumModel>[]),
+      ),
+    );
+
+    final seenIds = <String>{};
+    final seenTitles = <String>{};
+    final albums = <AlbumModel>[];
+
+    // Interleave 1 album per top artist first so all top artists are represented
+    for (int round = 0; round < 3 && albums.length < limit; round++) {
+      for (final list in results) {
+        if (round >= list.length) continue;
+        final album = list[round];
+        final key = _normalizeKey(album.title);
+        if (album.id.isEmpty ||
+            key.isEmpty ||
+            spamAndJunkFilter.hasMatch(album.title) ||
+            !seenIds.add(album.id) ||
+            !seenTitles.add(key)) {
+          continue;
+        }
+        albums.add(album);
+        if (albums.length >= limit) break;
+      }
+    }
+
+    return albums;
+  }
+
+  @override
+  Future<List<ArtistModel>> fetchArtistProfiles(
+    List<String> artistNames, {
+    int limit = 8,
+  }) async {
+    final targets = (artistNames.isNotEmpty ? artistNames : _fallbackTopArtists)
+        .where((a) => a.trim().isNotEmpty)
+        .take(limit)
+        .toList();
+
+    final results = await Future.wait(
+      targets.map(
+        (artist) => cloudflareDatasource
+            .searchArtists(artist, limit: 1)
+            .catchError((_) => const <ArtistModel>[]),
+      ),
+    );
+
+    final seenIds = <String>{};
+    final artists = <ArtistModel>[];
+    for (final list in results) {
+      if (list.isEmpty) continue;
+      final artist = list.first;
+      if (artist.id.isEmpty ||
+          artist.name.trim().isEmpty ||
+          !seenIds.add(artist.id)) {
+        continue;
+      }
+      artists.add(artist);
+      if (artists.length >= limit) break;
+    }
+
+    return artists;
+  }
+
+  /// Computes the live on-air track and seek offset from a daily schedule and UTC clock.
+  static ({int slotIndex, int seekOffsetSeconds}) computeLiveSlot(
+    List<SongModel> schedule,
+    DateTime utcNow,
+  ) {
+    if (schedule.isEmpty) return (slotIndex: 0, seekOffsetSeconds: 0);
+    final totalSec = schedule.fold<int>(
+      0,
+      (sum, s) => sum + (s.duration.inSeconds > 0 ? s.duration.inSeconds : 210),
+    );
+    if (totalSec <= 0) return (slotIndex: 0, seekOffsetSeconds: 0);
+
+    final dayStartUtc = DateTime.utc(utcNow.year, utcNow.month, utcNow.day);
+    final elapsedToday = utcNow.difference(dayStartUtc).inSeconds;
+    int target = elapsedToday % totalSec;
+
+    for (int i = 0; i < schedule.length; i++) {
+      final dur = schedule[i].duration.inSeconds > 0
+          ? schedule[i].duration.inSeconds
+          : 210;
+      if (target < dur) {
+        return (slotIndex: i, seekOffsetSeconds: target);
+      }
+      target -= dur;
+    }
+    return (slotIndex: 0, seekOffsetSeconds: 0);
+  }
+
+  @override
+  Future<DilSeRadioState?> fetchDilSeRadio({
+    int offset = 0,
+    int limit = 50,
+  }) async {
+    // 1. Primary: Fetch frozen 24h schedule slice from Cloudflare Worker `/dilse/radio`
+    try {
+      final res = await client
+          .get(ApiEndpoints.dilseRadioUri(offset: offset, limit: limit))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map && decoded['nowPlaying'] is Map) {
+          final nowPlaying = _parseWorkerSong(decoded['nowPlaying']);
+          if (nowPlaying != null) {
+            final upNextRaw = decoded['upNext'] is List
+                ? decoded['upNext'] as List
+                : const [];
+            final upNext = upNextRaw
+                .map(_parseWorkerSong)
+                .whereType<SongModel>()
+                .toList();
+            return DilSeRadioState(
+              nowPlaying: nowPlaying,
+              seekOffsetSeconds:
+                  (decoded['seekOffsetSeconds'] as num?)?.toInt() ?? 0,
+              upNext: upNext,
+              slotIndex: (decoded['slotIndex'] as num?)?.toInt() ?? 0,
+              totalTracks: (decoded['totalTracks'] as num?)?.toInt() ??
+                  (1 + upNext.length),
+              serverUtcMs: (decoded['serverUtcMs'] as num?)?.toInt() ??
+                  DateTime.now().toUtc().millisecondsSinceEpoch,
+              isFallback: false,
+            );
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 2. Graceful UTC-seeded Method 1 client fallback until `/dilse/radio` is deployed
+    try {
+      const langs = ['telugu', 'hindi', 'tamil', 'english'];
+      final pools = await Future.wait(
+        langs.map(
+          (lang) => cloudflareDatasource
+              .getRecommendations(query: '$lang hits', limit: 15)
+              .catchError((_) => const <SongModel>[]),
+        ),
+      );
+
+      final combined = <SongModel>[];
+      final maxLen = pools.fold<int>(0, (m, l) => math.max(m, l.length));
+      for (int i = 0; i < maxLen; i++) {
+        for (final pool in pools) {
+          if (i < pool.length) combined.add(pool[i]);
+        }
+      }
+
+      final schedule = _dedupSongs(combined, limit: 50);
+      if (schedule.isEmpty) return null;
+
+      final utcNow = DateTime.now().toUtc();
+      final seed = utcNow.year * 10000 + utcNow.month * 100 + utcNow.day;
+      schedule.shuffle(math.Random(seed));
+
+      final live = computeLiveSlot(schedule, utcNow);
+      final rotated = <SongModel>[
+        ...schedule.sublist(live.slotIndex),
+        ...schedule.sublist(0, live.slotIndex),
+      ];
+
+      return DilSeRadioState(
+        nowPlaying: rotated.first,
+        seekOffsetSeconds: live.seekOffsetSeconds,
+        upNext: rotated.skip(1).toList(),
+        slotIndex: live.slotIndex,
+        totalTracks: schedule.length,
+        serverUtcMs: utcNow.millisecondsSinceEpoch,
+        isFallback: true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
