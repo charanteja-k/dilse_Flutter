@@ -69,10 +69,19 @@ class StorageDatasourceImpl implements StorageDatasource {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_playlistsKey) ?? [];
 
-    return raw
+    final parsed = raw
         .map((str) =>
             PlaylistModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
         .toList();
+    final filtered =
+        parsed.where((p) => !p.id.startsWith('inbuilt_')).toList();
+    if (filtered.length != parsed.length) {
+      await prefs.setStringList(
+        _playlistsKey,
+        filtered.map((p) => jsonEncode(p.toJson())).toList(),
+      );
+    }
+    return filtered;
   }
 
   @override

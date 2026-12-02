@@ -229,7 +229,11 @@ void main() {
       addTearDown(vm.dispose);
 
       int promptCount = 0;
-      final sub = vm.authRequiredStream.listen((_) => promptCount++);
+      final List<String?> promptedSongIds = [];
+      final sub = vm.authRequiredStream.listen((song) {
+        promptCount++;
+        promptedSongIds.add(song?.id);
+      });
       addTearDown(sub.cancel);
 
       await vm.playSong(songA);
@@ -237,6 +241,7 @@ void main() {
       await Future.microtask(() {});
 
       expect(promptCount, equals(2));
+      expect(promptedSongIds, equals(['song_a', 'song_b']));
       expect(driver.playedIds, isEmpty);
 
       signedIn = true;

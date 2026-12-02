@@ -29,6 +29,7 @@ import 'data/datasources/local/storage_datasource.dart';
 import 'core/theme/theme_viewmodel.dart';
 import 'features/app_update/viewmodels/update_viewmodel.dart';
 import 'features/auth/viewmodels/auth_viewmodel.dart';
+import 'features/auth/views/welcome_sign_in_screen.dart';
 import 'features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'features/downloads/viewmodels/downloads_viewmodel.dart';
 import 'features/home/viewmodels/home_viewmodel.dart';
@@ -281,10 +282,32 @@ class DilseApp extends StatelessWidget {
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
             themeMode: themeVm.themeMode,
-            home: const HomeScreen(),
+            home: const DilSeAuthGate(),
           );
         },
       ),
+    );
+  }
+}
+
+/// Root auth-gate widget displaying the kinetic [WelcomeSignInScreen] only
+/// when the user is signed out at launch, or transitioning directly to
+/// [HomeScreen] once signed in or after tapping "Login Later".
+class DilSeAuthGate extends StatelessWidget {
+  const DilSeAuthGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final authVm = context.watch<AuthViewModel>();
+    final Widget destination = authVm.shouldShowWelcomeGate
+        ? const WelcomeSignInScreen(key: ValueKey('welcome_gate'))
+        : const HomeScreen(key: ValueKey('home_main'));
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 350),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      child: destination,
     );
   }
 }

@@ -16,6 +16,7 @@ class AuthViewModel extends ChangeNotifier {
   User? _user;
   bool _isBusy = false;
   bool _isDisposed = false;
+  bool _hasDeferredWelcome = false;
   String? _errorMessage;
 
   AuthViewModel({
@@ -42,7 +43,18 @@ class AuthViewModel extends ChangeNotifier {
   User? get user => _user;
   bool get isSignedIn => _user != null;
   bool get isBusy => _isBusy;
+  bool get hasDeferredWelcome => _hasDeferredWelcome;
+  bool get shouldShowWelcomeGate =>
+      firebaseAuth != null && !isSignedIn && !_hasDeferredWelcome;
   String? get errorMessage => _errorMessage;
+
+  /// Allows a signed-out listener to dismiss the welcome intro and browse
+  /// the main app ("Login Later").
+  void deferSignIn() {
+    if (_hasDeferredWelcome || _isDisposed) return;
+    _hasDeferredWelcome = true;
+    notifyListeners();
+  }
 
   String get displayName =>
       (_user?.displayName?.trim().isNotEmpty ?? false)

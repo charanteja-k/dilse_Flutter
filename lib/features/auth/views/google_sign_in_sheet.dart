@@ -1,18 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import '../../../core/extensions/context_extensions.dart';
-import '../viewmodels/auth_viewmodel.dart';
 
-/// Apple-minimalist monochrome modal bottom sheet prompting the user
-/// to sign in with Google when attempting to play music while logged out.
-/// Adheres strictly to AGENTS.md Invariants 1-4.
+import '../../../core/extensions/context_extensions.dart';
+import '../../../data/models/song_model.dart';
+import '../viewmodels/auth_viewmodel.dart';
+import 'widgets/google_brand_mark.dart';
+
+/// Google-branded Apple-minimalist monochrome modal bottom sheet prompting the
+/// listener to sign in with Google when tapping a track while logged out or
+/// tapping the persistent top-bar Google icon.
+/// Adheres strictly to AGENTS.md Invariants 1-4 (Dark & Light parity).
 class GoogleSignInSheet extends StatelessWidget {
-  const GoogleSignInSheet({super.key});
+  final SongModel? requestedSong;
+
+  const GoogleSignInSheet({super.key, this.requestedSong});
 
   static bool _isShowing = false;
 
-  static Future<bool?> show(BuildContext context) async {
+  static Future<bool?> show(
+    BuildContext context, {
+    SongModel? requestedSong,
+  }) async {
     if (_isShowing) return null;
     _isShowing = true;
     try {
@@ -21,7 +30,7 @@ class GoogleSignInSheet extends StatelessWidget {
         context: context,
         backgroundColor: Colors.transparent,
         isScrollControlled: true,
-        builder: (_) => const GoogleSignInSheet(),
+        builder: (_) => GoogleSignInSheet(requestedSong: requestedSong),
       );
     } finally {
       _isShowing = false;
@@ -31,78 +40,127 @@ class GoogleSignInSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final authVm = context.watch<AuthViewModel>();
+    final colors = context.colors;
+    final spacing = context.spacing;
+    final sizes = context.sizes;
+    final radius = context.radius;
+    final typography = context.typography;
+
+    final song = requestedSong;
+    final title =
+        song != null ? 'Sign in with Google to Play' : 'Sign in with Google';
+    final subtitle = song != null
+        ? 'Requested: ${song.title} • ${song.artist}'
+        : 'Sync your liked songs & playlists across devices';
 
     return Container(
       padding: EdgeInsets.fromLTRB(
-        context.spacing.lg,
-        context.spacing.md,
-        context.spacing.lg,
-        context.spacing.xl + MediaQuery.of(context).padding.bottom,
+        spacing.lg,
+        spacing.md,
+        spacing.lg,
+        spacing.xl + MediaQuery.of(context).padding.bottom,
       ),
       decoration: BoxDecoration(
-        color: context.colors.oledBackground,
+        color: colors.oledBackground,
         borderRadius: BorderRadius.vertical(
-          top: Radius.circular(context.radius.sheet),
+          top: Radius.circular(radius.sheet),
         ),
         border: Border.all(
-          color: context.colors.solidMatteBorder,
-          width: context.sizes.borderThin,
+          color: colors.solidMatteBorder,
+          width: sizes.borderThin,
         ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: context.sizes.avatarLg,
-            height: context.spacing.xxs,
+            width: sizes.avatarMd,
+            height: spacing.xs,
             decoration: BoxDecoration(
-              color: context.colors.textSecondary.withAlpha(80),
-              borderRadius: context.radius.asBorderRadiusFull,
+              color: colors.textSecondary.withValues(alpha: 0.35),
+              borderRadius: radius.asBorderRadiusFull,
             ),
           ),
-          SizedBox(height: context.spacing.lg),
+          SizedBox(height: spacing.lg),
+
+          // Google-branded header row
+          Row(
+            children: [
+              Container(
+                width: sizes.avatarMd,
+                height: sizes.avatarMd,
+                decoration: BoxDecoration(
+                  color: colors.cardDarkSurface,
+                  borderRadius: radius.asBorderRadiusLg,
+                  border: Border.all(
+                    color: colors.solidMatteBorder,
+                    width: sizes.borderThin,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: GoogleBrandMark(size: sizes.iconMd),
+              ),
+              SizedBox(width: spacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: typography.headlineMedium.copyWith(
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    SizedBox(height: spacing.xxs),
+                    Text(
+                      subtitle,
+                      style: typography.bodyMedium.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: spacing.md),
+
+          // Monochrome benefits card
           Container(
-            width: context.sizes.avatarLg,
-            height: context.sizes.avatarLg,
+            width: double.infinity,
+            padding: spacing.insetsMd,
             decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: context.colors.cardDarkSurface,
+              color: colors.cardDarkSurface,
+              borderRadius: radius.asBorderRadiusLg,
               border: Border.all(
-                color: context.colors.solidMatteBorder,
-                width: context.sizes.borderThin,
+                color: colors.solidMatteBorder,
+                width: sizes.borderThin,
               ),
             ),
-            child: Icon(
-              Icons.music_note_rounded,
-              color: context.colors.textPrimary,
-              size: context.sizes.iconLg,
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _BenefitRow(text: 'Uninterrupted 320kbps streaming'),
+                _BenefitSpacer(),
+                _BenefitRow(text: 'Instant sync for Liked Songs & Playlists'),
+              ],
             ),
           ),
-          SizedBox(height: context.spacing.md),
-          Text(
-            'Sign in to Play',
-            style: context.typography.headlineMedium,
-            textAlign: TextAlign.center,
-          ),
-          SizedBox(height: context.spacing.xs),
-          Text(
-            'Sign in with your Google account for uninterrupted playback and automatic cloud sync of your liked songs and playlists.',
-            style: context.typography.bodyMedium.copyWith(
-              color: context.colors.textSecondary,
-            ),
-            textAlign: TextAlign.center,
-          ),
+
           if (authVm.errorMessage != null) ...[
-            SizedBox(height: context.spacing.sm),
+            SizedBox(height: spacing.sm),
             Text(
               authVm.errorMessage!,
-              style: context.typography.captionMuted.copyWith(
-                color: context.colors.errorCrimson,
+              style: typography.captionMuted.copyWith(
+                color: colors.errorCrimson,
               ),
               textAlign: TextAlign.center,
             ),
           ],
-          SizedBox(height: context.spacing.lg),
+
+          SizedBox(height: spacing.lg),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
@@ -119,50 +177,83 @@ class GoogleSignInSheet extends StatelessWidget {
                     },
               icon: authVm.isBusy
                   ? SizedBox(
-                      width: context.sizes.iconSm,
-                      height: context.sizes.iconSm,
+                      width: sizes.iconSm,
+                      height: sizes.iconSm,
                       child: CircularProgressIndicator(
-                        strokeWidth: context.spacing.xxs,
-                        color: context.colors.oledBackground,
+                        strokeWidth: spacing.xxs,
+                        color: colors.oledBackground,
                       ),
                     )
-                  : Icon(
-                      Icons.login_rounded,
-                      color: context.colors.oledBackground,
-                      size: context.sizes.iconMd,
-                    ),
+                  : GoogleBrandMark(size: sizes.iconSm),
               label: Text(
                 authVm.isBusy ? 'Signing in...' : 'Continue with Google',
-                style: context.typography.titleMedium.copyWith(
-                  color: context.colors.oledBackground,
+                style: typography.titleMedium.copyWith(
+                  color: colors.oledBackground,
                   fontWeight: FontWeight.w700,
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: context.colors.textPrimary,
-                foregroundColor: context.colors.oledBackground,
+                backgroundColor: colors.textPrimary,
+                foregroundColor: colors.oledBackground,
+                disabledBackgroundColor:
+                    colors.textPrimary.withValues(alpha: 0.7),
                 elevation: 0,
-                padding: EdgeInsets.symmetric(vertical: context.spacing.md),
+                padding: EdgeInsets.symmetric(vertical: spacing.md),
                 shape: RoundedRectangleBorder(
-                  borderRadius: context.radius.asBorderRadiusFull,
+                  borderRadius: radius.asBorderRadiusFull,
                 ),
               ),
             ),
           ),
-          SizedBox(height: context.spacing.xs),
+          SizedBox(height: spacing.xs),
           TextButton(
-            onPressed: authVm.isBusy
-                ? null
-                : () => Navigator.of(context).pop(false),
+            onPressed:
+                authVm.isBusy ? null : () => Navigator.of(context).pop(false),
             child: Text(
-              'Maybe Later',
-              style: context.typography.titleMedium.copyWith(
-                color: context.colors.textSecondary,
+              'Not now',
+              style: typography.titleMedium.copyWith(
+                color: colors.textSecondary,
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _BenefitSpacer extends StatelessWidget {
+  const _BenefitSpacer();
+
+  @override
+  Widget build(BuildContext context) => SizedBox(height: context.spacing.sm);
+}
+
+class _BenefitRow extends StatelessWidget {
+  final String text;
+
+  const _BenefitRow({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return Row(
+      children: [
+        Icon(
+          Icons.check_rounded,
+          size: context.sizes.iconSm,
+          color: colors.textPrimary,
+        ),
+        SizedBox(width: context.spacing.sm),
+        Expanded(
+          child: Text(
+            text,
+            style: context.typography.bodyLarge.copyWith(
+              color: colors.textPrimary,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -37,8 +37,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
   final TelemetryRepository? telemetryRepository;
   final AiSongSyncEngine aiSyncEngine;
   final bool Function()? isAuthenticated;
-  final StreamController<void> _authRequiredController =
-      StreamController<void>.broadcast();
+  final StreamController<SongModel?> _authRequiredController =
+      StreamController<SongModel?>.broadcast();
 
   late final StreamSubscription<PlaybackState> _stateSub;
   late final StreamSubscription<Duration> _positionSub;
@@ -199,7 +199,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   Stream<Duration> get positionStream => audioDriver.positionStream;
   Stream<Duration> get durationStream => audioDriver.durationStream;
-  Stream<void> get authRequiredStream => _authRequiredController.stream;
+  Stream<SongModel?> get authRequiredStream => _authRequiredController.stream;
 
   void _onStateChanged(PlaybackState state) {
     _playbackState = state;
@@ -361,7 +361,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   Future<void> playSong(SongModel song) async {
     if (isAuthenticated != null && !isAuthenticated!()) {
       if (!_authRequiredController.isClosed) {
-        _authRequiredController.add(null);
+        _authRequiredController.add(song);
       }
       return;
     }
@@ -385,7 +385,10 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }) async {
     if (isAuthenticated != null && !isAuthenticated!()) {
       if (!_authRequiredController.isClosed) {
-        _authRequiredController.add(null);
+        final requested = (initialIndex >= 0 && initialIndex < songs.length)
+            ? songs[initialIndex]
+            : (songs.isNotEmpty ? songs.first : null);
+        _authRequiredController.add(requested);
       }
       return;
     }

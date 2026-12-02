@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../auth/viewmodels/auth_viewmodel.dart';
 import '../../auth/views/google_sign_in_sheet.dart';
+import '../../auth/views/widgets/google_brand_mark.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/services/notification_permission_service.dart';
 import '../../../core/theme/theme_viewmodel.dart';
@@ -47,16 +49,16 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedNavIndex = 0;
   bool _isNavVisible = true;
   late final PageController _chartsPageController;
-  StreamSubscription<void>? _authPromptSub;
+  StreamSubscription<SongModel?>? _authPromptSub;
 
   @override
   void initState() {
     super.initState();
     _chartsPageController = PageController(viewportFraction: 0.90);
     _authPromptSub =
-        context.read<AudioPlayerViewModel>().authRequiredStream.listen((_) {
+        context.read<AudioPlayerViewModel>().authRequiredStream.listen((song) {
       if (mounted) {
-        GoogleSignInSheet.show(context);
+        GoogleSignInSheet.show(context, requestedSong: song);
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -307,6 +309,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildTopBar(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final authVm = context.watch<AuthViewModel?>();
+    final showGoogleSignInIcon = authVm != null && !authVm.isSignedIn;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: context.spacing.md,
@@ -336,6 +340,32 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (showGoogleSignInIcon) ...[
+                Tooltip(
+                  message: 'Sign in with Google',
+                  child: GestureDetector(
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      GoogleSignInSheet.show(context);
+                    },
+                    child: Container(
+                      width: context.sizes.avatarSm,
+                      height: context.sizes.avatarSm,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: context.colors.cardDarkSurface,
+                        border: Border.all(
+                          color: context.colors.solidMatteBorder,
+                          width: context.sizes.borderThin,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: GoogleBrandMark(size: context.sizes.iconSm),
+                    ),
+                  ),
+                ),
+                SizedBox(width: context.spacing.xs),
+              ],
               GestureDetector(
                 onTap: () {
                   HapticFeedback.lightImpact();

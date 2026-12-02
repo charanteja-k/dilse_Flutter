@@ -24,6 +24,7 @@ import 'package:dilse/data/repositories/home_catalog_repository.dart';
 import 'package:dilse/data/repositories/home_catalog_repository_impl.dart';
 import 'package:dilse/data/repositories/update_repository.dart';
 import 'package:dilse/features/app_update/viewmodels/update_viewmodel.dart';
+import 'package:dilse/features/auth/viewmodels/auth_viewmodel.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'package:dilse/features/home/viewmodels/home_viewmodel.dart';
 import 'package:dilse/features/home/views/collection_detail_screen.dart';
@@ -673,11 +674,13 @@ void main() {
         ]),
       );
       final updateVm = UpdateViewModel(updateRepository: _StubUpdateRepository());
+      final authVm = AuthViewModel();
 
       addTearDown(() {
         audioVm.dispose();
         homeVm.dispose();
         updateVm.dispose();
+        authVm.dispose();
       });
 
       for (final theme in [AppTheme.darkTheme, AppTheme.lightTheme]) {
@@ -686,6 +689,7 @@ void main() {
             providers: [
               ChangeNotifierProvider<ThemeViewModel>(
                   create: (_) => ThemeViewModel()),
+              ChangeNotifierProvider<AuthViewModel>.value(value: authVm),
               ChangeNotifierProvider<AudioPlayerViewModel>.value(
                   value: audioVm),
               ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
@@ -742,7 +746,8 @@ void main() {
         expect(find.text('DilSe Radio'), findsOneWidget);
         expect(find.text('Tune In'), findsOneWidget);
 
-        // Profile icon restored in top bar without replacing Update or Theme buttons
+        // Profile, persistent Google Sign-In (while signed out), Update & Theme buttons
+        expect(find.byTooltip('Sign in with Google'), findsOneWidget);
         expect(find.byIcon(Icons.person_rounded), findsWidgets);
         expect(find.byIcon(Icons.system_update_rounded), findsOneWidget);
       }
