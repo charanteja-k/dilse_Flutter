@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dilse/core/theme/app_theme.dart';
@@ -9,6 +12,7 @@ import 'package:dilse/data/datasources/local/play_telemetry_datasource.dart';
 import 'package:dilse/data/datasources/local/queue_manager.dart';
 import 'package:dilse/data/datasources/local/soloud_audio_driver.dart';
 import 'package:dilse/data/datasources/local/storage_datasource.dart';
+import 'package:dilse/data/datasources/remote/cloudflare_edge_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/app_update_info.dart';
 import 'package:dilse/data/models/artist_model.dart';
@@ -19,6 +23,7 @@ import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/data/repositories/home_catalog_repository.dart';
+import 'package:dilse/data/repositories/home_catalog_repository_impl.dart';
 import 'package:dilse/data/repositories/update_repository.dart';
 import 'package:dilse/features/app_update/viewmodels/update_viewmodel.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
@@ -254,12 +259,18 @@ class _ConfigurableAudioRepository implements AudioRepository {
 }
 
 class _ConfigurableCatalogRepository implements HomeCatalogRepository {
-  Future<List<SongModel>> Function(int limit)? onFetchTopChartSongs;
+  Future<List<SongModel>> Function(String? language, int limit)?
+  onFetchTopChartSongs;
+  final List<String?> chartLanguageCalls = [];
 
   @override
-  Future<List<SongModel>> fetchTopChartSongs({int limit = 18}) async {
+  Future<List<SongModel>> fetchTopChartSongs({
+    String? language,
+    int limit = 18,
+  }) async {
+    chartLanguageCalls.add(language);
     if (onFetchTopChartSongs != null) {
-      return onFetchTopChartSongs!(limit);
+      return onFetchTopChartSongs!(language, limit);
     }
     return const [];
   }
@@ -592,7 +603,8 @@ void main() {
         };
 
         // Simulate Source 1 chart failure to verify fault isolation
-        catalog.onFetchTopChartSongs = (_) => throw Exception('Charts timeout');
+        catalog.onFetchTopChartSongs = (_, _) =>
+            throw Exception('Charts timeout');
 
         repo.onGenerateAlgorithmicQueue = (seed, limit) async => [
           _song(id: 'collab_1', title: 'Maate Vinadhuga', artist: 'Sid Sriram'),
@@ -871,6 +883,120 @@ void main() {
         await tester.tap(find.text('Shuffle'));
         await tester.pump();
         expect(driver.playedSongs, isNotEmpty);
+      },
+    );
+  });
+
+  group('HomeCatalogRepositoryImpl Language-Scoped Trending & Charts', () {
+    test(
+      'fetchTopChartSongs sends dynamic lang param, upgrades 500x500 art, and defaults to hindi',
+      () async {
+        final requestedUris = <Uri>[];
+        final mockClient = MockClient((request) async {
+          requestedUris.add(request.url);
+          if (request.url.path.endsWith('/jio/trending')) {
+            return http.Response(
+              jsonEncode([
+                {
+                  'id': 'tr_1',
+                  'title': 'Regional Hit One',
+                  'artist': 'Sid Sriram',
+                  'thumbnail': 'https://c.saavncdn.com/1/hit-150x150.jpg',
+                  'streamUrl': 'https://aac.saavncdn.com/1.mp4',
+                  'durationSeconds': 210,
+                },
+                {
+                  'id': 'tr_spam',
+                  'title': 'Hit Song (Trending Version)',
+                  'artist': 'Spammer',
+                  'thumbnail': 'https://c.saavncdn.com/2/s-150x150.jpg',
+                  'streamUrl': 'https://aac.saavncdn.com/2.mp4',
+                  'durationSeconds': 60,
+                },
+              ]),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/jio/charts')) {
+            return http.Response(jsonEncode([]), 200);
+          }
+          return http.Response('[]', 404);
+        });
+
+        final catalogRepo = HomeCatalogRepositoryImpl(
+          client: mockClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: mockClient,
+          ),
+        );
+
+        final teluguCharts = await catalogRepo.fetchTopChartSongs(
+          language: ' Telugu ',
+          limit: 18,
+        );
+        expect(
+          requestedUris.any(
+            (u) =>
+                u.path.endsWith('/jio/trending') &&
+                u.queryParameters['lang'] == 'telugu',
+          ),
+          isTrue,
+        );
+        expect(
+          requestedUris.any(
+            (u) =>
+                u.path.endsWith('/jio/charts') &&
+                u.queryParameters['lang'] == 'telugu',
+          ),
+          isTrue,
+        );
+        expect(teluguCharts.length, equals(1));
+        expect(
+          teluguCharts.first.thumbnailUrl,
+          equals('https://c.saavncdn.com/1/hit-500x500.jpg'),
+        );
+
+        requestedUris.clear();
+        await catalogRepo.fetchTopChartSongs();
+        expect(
+          requestedUris.any(
+            (u) =>
+                u.path.endsWith('/jio/trending') &&
+                u.queryParameters['lang'] == 'hindi',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'HomeViewModel passes primary and secondary preferred languages to fetchTopChartSongs',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final repo = _ConfigurableAudioRepository();
+        final catalog = _ConfigurableCatalogRepository();
+        catalog.onFetchTopChartSongs = (lang, _) async => [
+          _song(
+            id: 'chart_${lang ?? 'default'}',
+            title: 'Chart Hit $lang',
+            artist: 'Artist $lang',
+          ),
+        ];
+
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+        );
+        addTearDown(vm.dispose);
+
+        await vm.setPreferredLanguages(['telugu', 'tamil']);
+        await vm.selectMood(1);
+
+        expect(catalog.chartLanguageCalls, containsAll(['telugu', 'tamil']));
+
+        catalog.chartLanguageCalls.clear();
+        await vm.setPreferredLanguages(['punjabi']);
+        expect(catalog.chartLanguageCalls, equals(['punjabi']));
       },
     );
   });

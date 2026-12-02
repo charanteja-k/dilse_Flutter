@@ -954,11 +954,15 @@ class HomeViewModel extends ChangeNotifier {
             .catchError((_) => const <SongModel>[]),
         if (homeCatalogRepository != null)
           homeCatalogRepository!
-              .fetchTopChartSongs(limit: 15)
+              .fetchTopChartSongs(language: primaryLang, limit: 18)
               .catchError((_) => const <SongModel>[]),
         if (secondaryLang != null)
           audioRepository
               .getRecommendations(query: secondaryLang, limit: 10)
+              .catchError((_) => const <SongModel>[]),
+        if (homeCatalogRepository != null && secondaryLang != null)
+          homeCatalogRepository!
+              .fetchTopChartSongs(language: secondaryLang, limit: 12)
               .catchError((_) => const <SongModel>[]),
         // Source 2: Editorial Vibe Discovery (2 primary queries + optional 1 secondary)
         ...primaryEditorial
@@ -987,8 +991,11 @@ class HomeViewModel extends ChangeNotifier {
       final collabSongIds = <String>{};
       var batchCursor = 0;
       batchCursor++; // primary recs
-      if (homeCatalogRepository != null) batchCursor++; // charts
+      if (homeCatalogRepository != null) batchCursor++; // primary charts
       if (secondaryLang != null) batchCursor++; // secondary recs
+      if (homeCatalogRepository != null && secondaryLang != null) {
+        batchCursor++; // secondary charts
+      }
       final editorialStart = batchCursor;
       final editorialCount =
           primaryEditorial.take(2).length +

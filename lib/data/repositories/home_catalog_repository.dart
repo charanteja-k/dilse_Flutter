@@ -8,12 +8,15 @@ import '../models/song_play_stats_model.dart';
 /// and the shared 24-hour Live-Synced DilSe Radio station.
 abstract class HomeCatalogRepository {
   /// Fetches real Top Chart tracks (JioSaavn Charts expanded + Trending, spam-filtered).
-  Future<List<SongModel>> fetchTopChartSongs({int limit = 18});
+  Future<List<SongModel>> fetchTopChartSongs({
+    String? language,
+    int limit = 18,
+  });
 
   /// Generates a 50-song Nostalgic deep-cut mix seeded from the user's 5 least-played
   /// past songs via JioSaavn WebRadio with dedicated language matching.
   Future<({List<SongModel> songs, List<SongPlayStatsModel> updatedStats})>
-      generateNostalgicMix({
+  generateNostalgicMix({
     required List<SongPlayStatsModel> allStats,
     required List<SongModel> likedSongs,
     int targetCount = 50,
@@ -33,8 +36,5 @@ abstract class HomeCatalogRepository {
 
   /// Fetches the shared 24-hour Live-Synced DilSe Radio snapshot (`/dilse/radio`),
   /// falling back to a deterministic UTC-seeded Method 1 broadcast if not yet deployed.
-  Future<DilSeRadioState?> fetchDilSeRadio({
-    int offset = 0,
-    int limit = 50,
-  });
+  Future<DilSeRadioState?> fetchDilSeRadio({int offset = 0, int limit = 50});
 }

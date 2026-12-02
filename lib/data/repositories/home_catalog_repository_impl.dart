@@ -82,12 +82,17 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     final id = (item['id'] ?? '').toString().trim();
     final title = _cleanHtml((item['title'] ?? '').toString());
     if (id.isEmpty || title.isEmpty) return null;
-    final artist =
-        _cleanHtml((item['author'] ?? item['artist'] ?? 'Unknown').toString());
-    final thumb = (item['thumbnail'] ?? item['thumbnailUrl'] ?? '').toString();
+    final artist = _cleanHtml(
+      (item['author'] ?? item['artist'] ?? 'Unknown').toString(),
+    );
+    final thumb = (item['thumbnail'] ?? item['thumbnailUrl'] ?? '')
+        .toString()
+        .replaceAll('150x150', '500x500')
+        .replaceAll('50x50', '500x500');
     final stream = (item['streamUrl'] ?? '').toString();
     final album = _cleanHtml((item['album'] ?? '').toString());
-    final durSec = (item['durationSeconds'] as num?)?.toInt() ??
+    final durSec =
+        (item['durationSeconds'] as num?)?.toInt() ??
         (item['duration'] as num?)?.toInt() ??
         210;
     return SongModel(
@@ -107,10 +112,10 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     final id = (item['id'] ?? '').toString().trim();
     final title = _cleanHtml((item['title'] ?? '').toString());
     if (id.isEmpty || title.isEmpty) return null;
-    final more =
-        item['more_info'] is Map ? item['more_info'] as Map : const {};
-    final artistMap =
-        more['artistMap'] is Map ? more['artistMap'] as Map : const {};
+    final more = item['more_info'] is Map ? item['more_info'] as Map : const {};
+    final artistMap = more['artistMap'] is Map
+        ? more['artistMap'] as Map
+        : const {};
     final primaryList = artistMap['primary_artists'] is List
         ? artistMap['primary_artists'] as List
         : const [];
@@ -119,15 +124,21 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
         .map((a) => _cleanHtml((a['name'] ?? '').toString()))
         .where((n) => n.isNotEmpty)
         .toList();
-    final artist =
-        artistNames.isNotEmpty ? artistNames.join(', ') : 'Unknown Artist';
-    final durSec = int.tryParse((more['duration'] ?? item['duration'] ?? '210').toString()) ?? 210;
+    final artist = artistNames.isNotEmpty
+        ? artistNames.join(', ')
+        : 'Unknown Artist';
+    final durSec =
+        int.tryParse(
+          (more['duration'] ?? item['duration'] ?? '210').toString(),
+        ) ??
+        210;
     final thumb = (item['image'] ?? '')
         .toString()
         .replaceAll('150x150', '500x500')
         .replaceAll('50x50', '500x500');
     final album = _cleanHtml((more['album'] ?? '').toString());
-    final stream = (more['encrypted_media_url'] ?? '').toString().startsWith('http')
+    final stream =
+        (more['encrypted_media_url'] ?? '').toString().startsWith('http')
         ? (more['encrypted_media_url'] ?? '').toString()
         : '';
     return SongModel(
@@ -142,8 +153,10 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     );
   }
 
-  Future<List<SongModel>> _fetchJioPlaylistTracks(String listId,
-      {int limit = 25}) async {
+  Future<List<SongModel>> _fetchJioPlaylistTracks(
+    String listId, {
+    int limit = 25,
+  }) async {
     try {
       final res = await client
           .get(
@@ -166,15 +179,21 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   }
 
   @override
-  Future<List<SongModel>> fetchTopChartSongs({int limit = 18}) async {
+  Future<List<SongModel>> fetchTopChartSongs({
+    String? language,
+    int limit = 18,
+  }) async {
+    final resolvedLang = (language != null && language.trim().isNotEmpty)
+        ? language.trim().toLowerCase()
+        : 'hindi';
     final pool = <SongModel>[];
     try {
       final results = await Future.wait([
         client
-            .get(ApiEndpoints.jioTrendingUri(language: 'hindi', limit: 20))
+            .get(ApiEndpoints.jioTrendingUri(language: resolvedLang, limit: 20))
             .timeout(const Duration(seconds: 8)),
         client
-            .get(ApiEndpoints.jioChartsUri(language: 'hindi'))
+            .get(ApiEndpoints.jioChartsUri(language: resolvedLang))
             .timeout(const Duration(seconds: 8)),
       ]);
 
@@ -210,8 +229,11 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     } catch (_) {}
 
     if (pool.isEmpty) {
+      final fallbackQuery = resolvedLang == 'hindi'
+          ? 'India Superhits Top 50'
+          : '$resolvedLang Top Hits';
       final fallback = await cloudflareDatasource.searchSongs(
-        'India Superhits Top 50',
+        fallbackQuery,
         limit: limit,
       );
       pool.addAll(fallback);
@@ -224,7 +246,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   /// and expands them into 50 language-matched deep cuts via JioSaavn WebRadio.
   @override
   Future<({List<SongModel> songs, List<SongPlayStatsModel> updatedStats})>
-      generateNostalgicMix({
+  generateNostalgicMix({
     required List<SongPlayStatsModel> allStats,
     required List<SongModel> likedSongs,
     int targetCount = 50,
@@ -312,18 +334,23 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
 
     // Fallback top-up if WebRadio returned fewer than targetCount (e.g. brand-new install)
     if (deduped.length < targetCount) {
-      final queryLang =
-          seedLanguages.isNotEmpty ? seedLanguages.first : 'telugu';
+      final queryLang = seedLanguages.isNotEmpty
+          ? seedLanguages.first
+          : 'telugu';
       final fallbackTracks = await cloudflareDatasource.searchSongs(
         '$queryLang retro classics melodies',
         limit: targetCount - deduped.length + 10,
       );
-      deduped = _dedupSongs([...deduped, ...fallbackTracks], limit: targetCount);
+      deduped = _dedupSongs([
+        ...deduped,
+        ...fallbackTracks,
+      ], limit: targetCount);
     }
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final updatedStats =
-        selectedStats.map((s) => s.copyWith(lastNostalgicAtMs: nowMs)).toList();
+    final updatedStats = selectedStats
+        .map((s) => s.copyWith(lastNostalgicAtMs: nowMs))
+        .toList();
 
     return (songs: deduped, updatedStats: updatedStats);
   }
@@ -462,9 +489,11 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
                   (decoded['seekOffsetSeconds'] as num?)?.toInt() ?? 0,
               upNext: upNext,
               slotIndex: (decoded['slotIndex'] as num?)?.toInt() ?? 0,
-              totalTracks: (decoded['totalTracks'] as num?)?.toInt() ??
+              totalTracks:
+                  (decoded['totalTracks'] as num?)?.toInt() ??
                   (1 + upNext.length),
-              serverUtcMs: (decoded['serverUtcMs'] as num?)?.toInt() ??
+              serverUtcMs:
+                  (decoded['serverUtcMs'] as num?)?.toInt() ??
                   DateTime.now().toUtc().millisecondsSinceEpoch,
               isFallback: false,
             );
