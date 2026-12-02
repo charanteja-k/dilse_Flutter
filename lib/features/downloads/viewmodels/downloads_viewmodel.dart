@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/repositories/audio_repository.dart';
 
 enum DownloadSortOption {
   all,
@@ -14,21 +17,34 @@ enum DownloadSortOption {
 /// Strictly adheres to AGENTS.md Invariants 1 & 3.
 class DownloadsViewModel extends ChangeNotifier {
   final StorageDatasource storageDatasource;
+  final AudioRepository? audioRepository;
+  final http.Client? httpClient;
 
-  DownloadsViewModel({required this.storageDatasource}) {
+  DownloadsViewModel({
+    required this.storageDatasource,
+    this.audioRepository,
+    this.httpClient,
+  }) {
     loadDownloadedSongs();
   }
 
   List<SongModel> _downloadedSongs = [];
   Map<String, int> _songFileSizes = {};
+  final Set<String> _downloadingIds = {};
   String _searchFilter = '';
   DownloadSortOption _selectedSort = DownloadSortOption.all;
   bool _isLoading = false;
+  bool _isDisposed = false;
 
   List<SongModel> get downloadedSongs => List.unmodifiable(_downloadedSongs);
   String get searchFilter => _searchFilter;
   DownloadSortOption get selectedSort => _selectedSort;
   bool get isLoading => _isLoading;
+
+  bool isDownloaded(String songId) =>
+      _downloadedSongs.any((s) => s.id == songId);
+
+  bool isDownloading(String songId) => _downloadingIds.contains(songId);
 
   int getFileSizeForSong(String songId) => _songFileSizes[songId] ?? 0;
 
@@ -132,8 +148,138 @@ class DownloadsViewModel extends ChangeNotifier {
       if (fileSizeBytes > 0) {
         _songFileSizes[song.id] = fileSizeBytes;
       }
-      notifyListeners();
+      if (!_isDisposed) notifyListeners();
       await storageDatasource.saveDownloadedSongs(_downloadedSongs);
+    }
+  }
+
+  /// Resolves the audio stream for [song], downloads the MP4/M4A asset to
+  /// persistent app documents storage on mobile, and registers it offline.
+  Future<({bool success, String message})> downloadSong(
+    SongModel song, {
+    String? overrideDirectoryPath,
+  }) async {
+    if (kIsWeb) {
+      return (
+        success: false,
+        message: 'Offline downloads are supported on Android devices only.',
+      );
+    }
+    if (isDownloaded(song.id)) {
+      return (
+        success: true,
+        message: '${song.title} is already downloaded offline.',
+      );
+    }
+    if (_downloadingIds.contains(song.id)) {
+      return (
+        success: false,
+        message: 'Download already in progress for ${song.title}.',
+      );
+    }
+
+    _downloadingIds.add(song.id);
+    if (!_isDisposed) notifyListeners();
+
+    http.Client? ephemeralClient;
+    try {
+      String streamUrl = song.streamUrl.trim();
+      SongModel resolvedSong = song;
+
+      if ((streamUrl.isEmpty || streamUrl.startsWith('/')) &&
+          audioRepository != null) {
+        final fetched = await audioRepository!.resolveSingleTrack(
+          song.title,
+          artist: song.artist,
+        );
+        if (fetched != null && fetched.streamUrl.isNotEmpty) {
+          streamUrl = fetched.streamUrl;
+          resolvedSong = song.copyWith(
+            streamUrl: streamUrl,
+            album: fetched.album.isNotEmpty ? fetched.album : song.album,
+            thumbnailUrl: fetched.thumbnailUrl.isNotEmpty
+                ? fetched.thumbnailUrl
+                : song.thumbnailUrl,
+            duration: fetched.duration > Duration.zero
+                ? fetched.duration
+                : song.duration,
+          );
+        } else {
+          final fallback = await audioRepository!.searchSongs(
+            '${song.title} ${song.artist}'.trim(),
+            limit: 1,
+          );
+          if (fallback.isNotEmpty && fallback.first.streamUrl.isNotEmpty) {
+            streamUrl = fallback.first.streamUrl;
+            resolvedSong = song.copyWith(streamUrl: streamUrl);
+          }
+        }
+      }
+
+      if (streamUrl.isEmpty) {
+        return (
+          success: false,
+          message: 'Unable to resolve stream URL for ${song.title}.',
+        );
+      }
+
+      // Reuse already-local cached path directly if given
+      if (streamUrl.startsWith('/')) {
+        final localFile = File(streamUrl);
+        if (await localFile.exists()) {
+          final size = await localFile.length();
+          await addDownload(resolvedSong, fileSizeBytes: size);
+          return (
+            success: true,
+            message: 'Saved ${song.title} for offline playback.',
+          );
+        }
+        return (
+          success: false,
+          message: 'Source audio file not found.',
+        );
+      }
+
+      final client = httpClient ?? (ephemeralClient = http.Client());
+      final response = await client
+          .get(Uri.parse(streamUrl))
+          .timeout(const Duration(seconds: 45));
+
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+        return (
+          success: false,
+          message: 'Download failed (HTTP ${response.statusCode}).',
+        );
+      }
+
+      final basePath = overrideDirectoryPath ??
+          (await getApplicationDocumentsDirectory()).path;
+      final downloadsDir = Directory('$basePath/dilse_downloads');
+      if (!await downloadsDir.exists()) {
+        await downloadsDir.create(recursive: true);
+      }
+
+      final safeId = song.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final outFile = File('${downloadsDir.path}/$safeId.m4a');
+      await outFile.writeAsBytes(response.bodyBytes, flush: true);
+
+      final savedSong = resolvedSong.copyWith(streamUrl: outFile.path);
+      await addDownload(savedSong, fileSizeBytes: response.bodyBytes.length);
+
+      return (
+        success: true,
+        message: 'Downloaded ${song.title} for offline listening.',
+      );
+    } catch (e) {
+      debugPrint('[Downloads] Failed downloading ${song.title}: $e');
+      return (
+        success: false,
+        message: 'Could not download ${song.title}. Please try again.',
+      );
+    } finally {
+      ephemeralClient?.close();
+      _downloadingIds.remove(song.id);
+      if (!_isDisposed) notifyListeners();
     }
   }
 
@@ -154,9 +300,15 @@ class DownloadsViewModel extends ChangeNotifier {
         } catch (_) {}
       }
 
-      notifyListeners();
+      if (!_isDisposed) notifyListeners();
       await storageDatasource.saveDownloadedSongs(_downloadedSongs);
     }
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
   }
 }
 

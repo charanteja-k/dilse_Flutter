@@ -374,8 +374,23 @@ class HomeViewModel extends ChangeNotifier {
         likedSongs: likedSongs,
       );
 
-      if (_quickResumeSong == null && history.isNotEmpty) {
+      if (history.isNotEmpty) {
         _quickResumeSong = history.first;
+      } else if (allStats.isNotEmpty) {
+        final recentStats = List<SongPlayStatsModel>.from(allStats)
+          ..sort((a, b) => b.lastPlayedAtMs.compareTo(a.lastPlayedAtMs));
+        final latest = recentStats.first;
+        if (latest.title.isNotEmpty) {
+          _quickResumeSong = SongModel(
+            id: latest.songId,
+            title: latest.title,
+            artist: latest.artist,
+            album: latest.album,
+            thumbnailUrl: latest.thumbnailUrl,
+            streamUrl: '',
+            duration: Duration.zero,
+          );
+        }
       }
 
       final topArtists = _rankTopArtists(allStats, likedSongs);
@@ -541,10 +556,6 @@ class HomeViewModel extends ChangeNotifier {
           songs: _topChartsIndia,
         ),
       ];
-
-      if (_quickResumeSong == null && _topChartsIndia.isNotEmpty) {
-        _quickResumeSong = _topChartsIndia.first;
-      }
 
       _isLoading = false;
       _safeNotify();

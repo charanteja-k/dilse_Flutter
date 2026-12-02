@@ -1,0 +1,279 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures:
+    //
+    // Collection: users
+    // Document ID: {userId} (must match request.auth.uid)
+    // Fields:
+    //   - uid: string (required, immutable, == userId)
+    //   - email: string (required, <= 254 chars, empty or valid email)
+    //   - displayName: string (required, <= 120 chars)
+    //   - photoUrl: string (required, <= 500 chars, empty or http/https URL)
+    //   - ageVerified13Plus: bool (required)
+    //   - lastSyncedAtMs: int (required, >= 0)
+    //   - updatedAtMs: int (required, >= 0)
+    //
+    // Collection: users/{userId}/liked_songs
+    // Document ID: {songId} (<= 128 chars)
+    // Note: streamUrl is intentionally NEVER stored in Firestore.
+    // Fields:
+    //   - id: string (required, immutable, == songId, 1..128 chars)
+    //   - title: string (required, <= 200 chars)
+    //   - artist: string (required, <= 200 chars)
+    //   - album: string (required, <= 200 chars)
+    //   - thumbnailUrl: string (required, <= 500 chars, empty or http/https URL)
+    //   - durationSeconds: int (required, 0..86400)
+    //   - likedAtMs: int (required, >= 0)
+    //   - updatedAtMs: int (required, >= 0)
+    //   - deleted: bool (required)
+    //
+    // Collection: users/{userId}/playlists
+    // Document ID: {playlistId} (<= 128 chars)
+    // Fields:
+    //   - id: string (required, immutable, == playlistId, 1..128 chars)
+    //   - title: string (required, 1..120 chars)
+    //   - description: string (required, <= 500 chars)
+    //   - thumbnailUrl: string (required, <= 500 chars, empty or http/https URL)
+    //   - createdAtMs: int (required, immutable, >= 0)
+    //   - updatedAtMs: int (required, >= 0)
+    //   - deleted: bool (required)
+    //   - songs: list (required, size <= 500)
+    //
+    // Collection: users/{userId}/telemetry
+    // Document ID: {songId} (<= 128 chars)
+    // Fields:
+    //   - songId: string (required, immutable, == songId, 1..128 chars)
+    //   - title: string (required, <= 200 chars)
+    //   - artist: string (required, <= 200 chars)
+    //   - album: string (required, <= 200 chars)
+    //   - thumbnailUrl: string (required, <= 500 chars, empty or http/https URL)
+    //   - language: string (required, <= 40 chars)
+    //   - playCount: int (required, >= 0)
+    //   - completedCount: int (required, >= 0)
+    //   - earlySkipCount: int (required, >= 0)
+    //   - lastPlayedAtMs: int (required, >= 0)
+    //   - lastNostalgicAtMs: int (required, >= 0)
+    //   - updatedAtMs: int (required, >= 0)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalUrl(url, maxLen) {
+      return url is string &&
+        url.size() <= maxLen &&
+        (url.size() == 0 || isValidUrl(url));
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidOptionalEmail(email, maxLen) {
+      return email is string &&
+        email.size() <= maxLen &&
+        (email.size() == 0 || isValidEmail(email));
+    }
+
+    function isNonNegativeInt(val) {
+      return val is int && val >= 0;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      let allowedFields = [
+        'uid',
+        'email',
+        'displayName',
+        'photoUrl',
+        'ageVerified13Plus',
+        'lastSyncedAtMs',
+        'updatedAtMs'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        data.uid is string && data.uid == userId &&
+        isValidOptionalEmail(data.email, 254) &&
+        isValidString(data.displayName, 0, 120) &&
+        isValidOptionalUrl(data.photoUrl, 500) &&
+        data.ageVerified13Plus is bool &&
+        isNonNegativeInt(data.lastSyncedAtMs) &&
+        isNonNegativeInt(data.updatedAtMs);
+    }
+
+    function isValidLikedSong(data, songId) {
+      let allowedFields = [
+        'id',
+        'title',
+        'artist',
+        'album',
+        'thumbnailUrl',
+        'durationSeconds',
+        'likedAtMs',
+        'updatedAtMs',
+        'deleted'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        isValidString(data.id, 1, 128) && data.id == songId &&
+        isValidString(data.title, 0, 200) &&
+        isValidString(data.artist, 0, 200) &&
+        isValidString(data.album, 0, 200) &&
+        isValidOptionalUrl(data.thumbnailUrl, 500) &&
+        data.durationSeconds is int &&
+        data.durationSeconds >= 0 &&
+        data.durationSeconds <= 86400 &&
+        isNonNegativeInt(data.likedAtMs) &&
+        isNonNegativeInt(data.updatedAtMs) &&
+        data.deleted is bool;
+    }
+
+    function isValidPlaylist(data, playlistId) {
+      let allowedFields = [
+        'id',
+        'title',
+        'description',
+        'thumbnailUrl',
+        'createdAtMs',
+        'updatedAtMs',
+        'deleted',
+        'songs'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        isValidString(data.id, 1, 128) && data.id == playlistId &&
+        isValidString(data.title, 1, 120) &&
+        isValidString(data.description, 0, 500) &&
+        isValidOptionalUrl(data.thumbnailUrl, 500) &&
+        isNonNegativeInt(data.createdAtMs) &&
+        isNonNegativeInt(data.updatedAtMs) &&
+        data.deleted is bool &&
+        data.songs is list && data.songs.size() <= 500;
+    }
+
+    function isValidTelemetry(data, songId) {
+      let allowedFields = [
+        'songId',
+        'title',
+        'artist',
+        'album',
+        'thumbnailUrl',
+        'language',
+        'playCount',
+        'completedCount',
+        'earlySkipCount',
+        'lastPlayedAtMs',
+        'lastNostalgicAtMs',
+        'updatedAtMs'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        isValidString(data.songId, 1, 128) && data.songId == songId &&
+        isValidString(data.title, 0, 200) &&
+        isValidString(data.artist, 0, 200) &&
+        isValidString(data.album, 0, 200) &&
+        isValidOptionalUrl(data.thumbnailUrl, 500) &&
+        isValidString(data.language, 0, 40) &&
+        isNonNegativeInt(data.playCount) &&
+        isNonNegativeInt(data.completedCount) &&
+        isNonNegativeInt(data.earlySkipCount) &&
+        isNonNegativeInt(data.lastPlayedAtMs) &&
+        isNonNegativeInt(data.lastNostalgicAtMs) &&
+        isNonNegativeInt(data.updatedAtMs);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['uid']);
+      allow delete: if isOwner(userId);
+
+      match /liked_songs/{songId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidLikedSong(request.resource.data, songId);
+        allow update: if isOwner(userId) &&
+          isValidLikedSong(request.resource.data, songId) &&
+          areImmutableFieldsUnchanged(['id']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /playlists/{playlistId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidPlaylist(request.resource.data, playlistId);
+        allow update: if isOwner(userId) &&
+          isValidPlaylist(request.resource.data, playlistId) &&
+          areImmutableFieldsUnchanged(['id', 'createdAtMs']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /telemetry/{songId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidTelemetry(request.resource.data, songId);
+        allow update: if isOwner(userId) &&
+          isValidTelemetry(request.resource.data, songId) &&
+          areImmutableFieldsUnchanged(['songId']);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny-All Fallback
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

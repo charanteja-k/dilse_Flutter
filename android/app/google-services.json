@@ -12,7 +12,44 @@
           "package_name": "com.charant.dilse"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "74289919477-3agqsouav4gl0bk2u3ou96o97kenstm1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.charant.dilse",
+            "certificate_hash": "34ae05c502e456875e42d63d121dec848c2cbe1a"
+          }
+        },
+        {
+          "client_id": "74289919477-dd2nor7mcbipe7as49lg4cn8piegc4j7.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.charant.dilse",
+            "certificate_hash": "4aba2f296527f7c83ec2af9db83e26bfd1f7718f"
+          }
+        },
+        {
+          "client_id": "74289919477-san7bq7plnqr8dd734l9qcvin7jfe9e4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.charant.dilse",
+            "certificate_hash": "3260a37cae1d2057cecf959f99fa39d0f6d59fa5"
+          }
+        },
+        {
+          "client_id": "74289919477-t8doh8f3nde6a7utfqrdsuc08o82djpb.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.charant.dilse",
+            "certificate_hash": "117faddf2a8b15089a0f8524a16d9ce593541711"
+          }
+        },
+        {
+          "client_id": "74289919477-de17tt5t0hgk55bb982clvmul2453bq9.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDloF6_vKMd5djk3n6EldwgzeU23jawCX4"
@@ -20,7 +57,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "74289919477-de17tt5t0hgk55bb982clvmul2453bq9.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "74289919477-cf9btqd566csrn46klcb780hakethdla.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.charant.dilse"
+              }
+            }
+          ]
         }
       }
     }

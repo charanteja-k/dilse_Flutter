@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
+import '../../../core/widgets/dilse_notification.dart';
+import '../../library/viewmodels/library_viewmodel.dart';
 import '../viewmodels/audio_player_viewmodel.dart';
+import 'song_options_bottom_sheet.dart';
 
 /// Modal bottom sheet displaying the current playing queue with a pinned Now Playing
 /// master card, Queue Mode tuning dock, contextual taste badges, and reorderable list.
@@ -60,20 +63,22 @@ class QueueBottomSheet extends StatelessWidget {
       upcomingTracks.map((t) => t.duration as Duration).toList(),
     );
 
-    return Container(
+    return SizedBox(
       height: MediaQuery.of(context).size.height * 0.85,
-      decoration: BoxDecoration(
+      child: Material(
         color: context.colors.oledBackground,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(context.radius.sheet),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(context.radius.sheet),
+          ),
+          side: BorderSide(
+            color: context.colors.solidMatteBorder,
+            width: context.sizes.borderThin,
+          ),
         ),
-        border: Border.all(
-          color: context.colors.solidMatteBorder,
-          width: context.sizes.borderThin,
-        ),
-      ),
-      child: Column(
-        children: [
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
           SizedBox(height: context.spacing.sm),
 
           // Drag handle pill
@@ -282,19 +287,67 @@ class QueueBottomSheet extends StatelessWidget {
                     fontSize: 11,
                   ),
                 ),
-                GestureDetector(
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    context.read<AudioPlayerViewModel>().clearUpcomingQueue();
-                  },
-                  child: Text(
-                    'Clear Queue',
-                    style: context.typography.captionMuted.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: context.colors.textPrimary,
-                      fontSize: 11,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (queue.isNotEmpty) ...[
+                      GestureDetector(
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          _showSaveQueuePlaylistDialog(context);
+                        },
+                        child: Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: context.spacing.sm,
+                            vertical: context.spacing.xxs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: context.colors.cardDarkSurface,
+                            borderRadius: context.radius.asBorderRadiusFull,
+                            border: Border.all(
+                              color: context.colors.solidMatteBorder,
+                              width: context.sizes.borderThin,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.playlist_add_rounded,
+                                color: context.colors.textPrimary,
+                                size: context.sizes.iconSm,
+                              ),
+                              SizedBox(width: context.spacing.xxs),
+                              Text(
+                                'Save Playlist',
+                                style: context.typography.captionMuted.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: context.colors.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: context.spacing.sm),
+                    ],
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        context
+                            .read<AudioPlayerViewModel>()
+                            .clearUpcomingQueue();
+                      },
+                      child: Text(
+                        'Clear Queue',
+                        style: context.typography.captionMuted.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: context.colors.textPrimary,
+                          fontSize: 11,
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ],
             ),
@@ -438,24 +491,26 @@ class QueueBottomSheet extends StatelessWidget {
                           HapticFeedback.lightImpact();
                           context.read<AudioPlayerViewModel>().removeQueueTrack(index);
                         },
-                        child: Container(
-                          margin: EdgeInsets.symmetric(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
                             horizontal: context.spacing.xs,
                             vertical: context.spacing.xxs,
                           ),
-                          decoration: BoxDecoration(
+                          child: Material(
                             color: isCurrent
                                 ? context.colors.cardDarkSurface
-                                : Colors.transparent,
-                            borderRadius: context.radius.asBorderRadiusMd,
-                            border: isCurrent
-                                ? Border.all(
-                                    color: context.colors.solidMatteBorder,
-                                    width: context.sizes.borderThin,
-                                  )
-                                : null,
-                          ),
-                          child: ListTile(
+                                : context.colors.oledBackground,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: context.radius.asBorderRadiusMd,
+                              side: isCurrent
+                                  ? BorderSide(
+                                      color: context.colors.solidMatteBorder,
+                                      width: context.sizes.borderThin,
+                                    )
+                                  : BorderSide.none,
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: ListTile(
                             contentPadding: EdgeInsets.symmetric(
                               horizontal: context.spacing.sm,
                               vertical: context.spacing.xxs,
@@ -553,16 +608,22 @@ class QueueBottomSheet extends StatelessWidget {
                                     color: context.colors.textSecondary,
                                     size: context.sizes.iconSm,
                                   )
-                                : ReorderableDragStartListener(
-                                    index: index,
-                                    child: Padding(
-                                      padding: EdgeInsets.all(context.spacing.xs),
-                                      child: Icon(
-                                        Icons.drag_handle_rounded,
-                                        color: context.colors.textSecondary,
-                                        size: context.sizes.iconMd,
-                                      ),
+                                : IconButton(
+                                    icon: Icon(
+                                      Icons.more_vert_rounded,
+                                      color: context.colors.textSecondary,
+                                      size: context.sizes.iconSm,
                                     ),
+                                    tooltip: 'Track Options',
+                                    onPressed: () {
+                                      HapticFeedback.lightImpact();
+                                      SongOptionsBottomSheet.show(
+                                        context,
+                                        track,
+                                        sheetContext: SongOptionsContext.queue,
+                                        queueIndex: index,
+                                      );
+                                    },
                                   ),
                             onTap: player.isLiveRadioMode
                                 ? null
@@ -572,6 +633,7 @@ class QueueBottomSheet extends StatelessWidget {
                                         .read<AudioPlayerViewModel>()
                                         .skipToIndex(index);
                                   },
+                            ),
                           ),
                         ),
                       );
@@ -580,7 +642,37 @@ class QueueBottomSheet extends StatelessWidget {
           ),
         ],
       ),
+      ),
     );
+  }
+
+  Future<void> _showSaveQueuePlaylistDialog(BuildContext context) async {
+    final libraryVm = context.read<LibraryViewModel?>();
+    if (libraryVm == null) return;
+    final player = context.read<AudioPlayerViewModel>();
+
+    final createdTitle = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 260),
+        reverseDuration: Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+      ),
+      builder: (_) => _SaveQueuePlaylistSheet(
+        player: player,
+        libraryVm: libraryVm,
+      ),
+    );
+
+    if (createdTitle != null && context.mounted) {
+      DilSeNotification.success(
+        context,
+        'Playlist saved',
+        subtitle: createdTitle,
+      );
+    }
   }
 
   Widget _buildModePill({
@@ -639,6 +731,266 @@ class QueueBottomSheet extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SaveQueuePlaylistSheet extends StatefulWidget {
+  final AudioPlayerViewModel player;
+  final LibraryViewModel libraryVm;
+
+  const _SaveQueuePlaylistSheet({
+    required this.player,
+    required this.libraryVm,
+  });
+
+  @override
+  State<_SaveQueuePlaylistSheet> createState() =>
+      _SaveQueuePlaylistSheetState();
+}
+
+class _SaveQueuePlaylistSheetState extends State<_SaveQueuePlaylistSheet> {
+  late final TextEditingController _nameController;
+  late QueueMode _selectedMode;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController();
+    _selectedMode = widget.player.queueMode;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final spacing = context.spacing;
+    final radius = context.radius;
+    final sizes = context.sizes;
+    final typography = context.typography;
+
+    final selectedTracks = widget.player.filterQueueSongsByMode(_selectedMode);
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Container(
+        padding: EdgeInsets.fromLTRB(
+          spacing.lg,
+          spacing.md,
+          spacing.lg,
+          spacing.xl + MediaQuery.of(context).padding.bottom,
+        ),
+        decoration: BoxDecoration(
+          color: colors.oledBackground,
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(radius.sheet),
+          ),
+          border: Border.all(
+            color: colors.solidMatteBorder,
+            width: sizes.borderThin,
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: sizes.avatarMd,
+                  height: spacing.xs,
+                  decoration: BoxDecoration(
+                    color: colors.textSecondary.withAlpha(80),
+                    borderRadius: radius.asBorderRadiusFull,
+                  ),
+                ),
+              ),
+              SizedBox(height: spacing.md),
+              Text(
+                'Save Queue as Playlist',
+                style: typography.headlineMedium,
+              ),
+              SizedBox(height: spacing.xxs),
+              Text(
+                'Pick a name and filter from songs currently in your queue',
+                style: typography.bodyMedium,
+              ),
+              SizedBox(height: spacing.md),
+              TextField(
+                controller: _nameController,
+                autofocus: true,
+                maxLength: 120,
+                buildCounter: (
+                  _, {
+                  required currentLength,
+                  required isFocused,
+                  maxLength,
+                }) =>
+                    null,
+                style: typography.bodyLarge.copyWith(color: colors.textPrimary),
+                decoration: InputDecoration(
+                  hintText: 'Playlist name...',
+                  hintStyle: typography.bodyMedium,
+                  filled: true,
+                  fillColor: colors.cardDarkSurface,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: spacing.md,
+                    vertical: spacing.sm,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: radius.asBorderRadiusMd,
+                    borderSide: BorderSide(
+                      color: colors.solidMatteBorder,
+                      width: sizes.borderThin,
+                    ),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: radius.asBorderRadiusMd,
+                    borderSide: BorderSide(
+                      color: colors.solidMatteBorder,
+                      width: sizes.borderThin,
+                    ),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: radius.asBorderRadiusMd,
+                    borderSide: BorderSide(
+                      color: colors.textPrimary,
+                      width: sizes.borderThin,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(height: spacing.md),
+              Text(
+                'SELECT QUEUE SONGS BY MODE',
+                style: typography.eyebrow,
+              ),
+              SizedBox(height: spacing.sm),
+              Wrap(
+                spacing: spacing.xs,
+                runSpacing: spacing.xs,
+                children: [
+                  _modeChip(
+                    context,
+                    label: '60 / 40 Mix',
+                    icon: Icons.tune_rounded,
+                    mode: QueueMode.mix6040,
+                  ),
+                  _modeChip(
+                    context,
+                    label: 'AI Queue (All)',
+                    icon: Icons.auto_awesome_rounded,
+                    mode: QueueMode.aiQueue,
+                  ),
+                  _modeChip(
+                    context,
+                    label: 'Single Language',
+                    icon: Icons.lock_outline_rounded,
+                    mode: QueueMode.singleLanguage,
+                  ),
+                ],
+              ),
+              SizedBox(height: spacing.sm),
+              Text(
+                '${selectedTracks.length} songs will be saved from current queue',
+                style: typography.captionMuted,
+              ),
+              SizedBox(height: spacing.lg),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _isSaving || selectedTracks.isEmpty
+                      ? null
+                      : () async {
+                          final name = _nameController.text.trim();
+                          if (name.isEmpty) return;
+                          setState(() => _isSaving = true);
+                          final created =
+                              await widget.libraryVm.createPlaylistWithSongs(
+                            name,
+                            selectedTracks,
+                            description: 'Saved from active DilSe queue',
+                          );
+                          if (!context.mounted) return;
+                          Navigator.of(context).pop(created?.title);
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: colors.textPrimary,
+                    foregroundColor: colors.oledBackground,
+                    elevation: 0,
+                    padding: EdgeInsets.symmetric(vertical: spacing.md),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: radius.asBorderRadiusFull,
+                    ),
+                  ),
+                  child: Text(
+                    _isSaving ? 'Saving...' : 'Create Playlist',
+                    style: typography.titleMedium.copyWith(
+                      color: colors.oledBackground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _modeChip(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    required QueueMode mode,
+  }) {
+    final isSelected = _selectedMode == mode;
+    final colors = context.colors;
+
+    return ChoiceChip(
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: context.sizes.iconSm,
+            color: isSelected ? colors.oledBackground : colors.textPrimary,
+          ),
+          SizedBox(width: context.spacing.xxs),
+          Text(
+            label,
+            style: context.typography.captionMuted.copyWith(
+              color: isSelected ? colors.oledBackground : colors.textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+      selected: isSelected,
+      selectedColor: colors.textPrimary,
+      backgroundColor: colors.cardDarkSurface,
+      side: BorderSide(
+        color: isSelected ? colors.textPrimary : colors.solidMatteBorder,
+        width: context.sizes.borderThin,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: context.radius.asBorderRadiusFull,
+      ),
+      showCheckmark: false,
+      onSelected: (_) {
+        HapticFeedback.selectionClick();
+        setState(() => _selectedMode = mode);
+      },
     );
   }
 }

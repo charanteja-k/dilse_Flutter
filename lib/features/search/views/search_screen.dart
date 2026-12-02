@@ -990,26 +990,44 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           SizedBox(width: context.spacing.xs),
 
-          // Instant Play Button
-          GestureDetector(
-            onTap: () => _onSongSelected(context, song),
-            child: Container(
-              width: context.sizes.avatarSm + context.spacing.xs,
-              height: context.sizes.avatarSm + context.spacing.xs,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: context.colors.brandRuby,
-              ),
-              child: Center(
-                child: Icon(
-                  (isThisPlaying && isAudioPlaying)
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  color: context.colors.oledBackground,
-                  size: context.sizes.iconMd,
+          // Instant Play & More Actions
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                onTap: () => _onSongSelected(context, song),
+                child: Container(
+                  width: context.sizes.avatarSm + context.spacing.xs,
+                  height: context.sizes.avatarSm + context.spacing.xs,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: context.colors.brandRuby,
+                  ),
+                  child: Center(
+                    child: Icon(
+                      (isThisPlaying && isAudioPlaying)
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      color: context.colors.oledBackground,
+                      size: context.sizes.iconMd,
+                    ),
+                  ),
                 ),
               ),
-            ),
+              IconButton(
+                icon: Icon(
+                  Icons.more_vert_rounded,
+                  color: context.colors.textSecondary,
+                  size: context.sizes.iconSm,
+                ),
+                tooltip: 'Song Options',
+                onPressed: () => SongOptionsBottomSheet.show(
+                  context,
+                  song,
+                  sheetContext: SongOptionsContext.browse,
+                ),
+              ),
+            ],
           ),
         ],
       ),

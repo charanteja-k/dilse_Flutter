@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../auth/viewmodels/auth_viewmodel.dart';
+import '../../auth/views/google_sign_in_sheet.dart';
+import '../../auth/views/widgets/google_brand_mark.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/services/notification_permission_service.dart';
 import '../../../core/theme/theme_viewmodel.dart';
@@ -15,6 +19,7 @@ import '../../app_update/views/update_top_bar_button.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
 import '../../audio_player/views/floating_vinyl_disc.dart';
 import '../../audio_player/views/mini_player.dart';
+import '../../audio_player/views/song_options_bottom_sheet.dart';
 import '../../downloads/views/downloads_screen.dart';
 import '../../library/views/library_screen.dart';
 import '../../library/views/liked_songs_screen.dart';
@@ -45,11 +50,18 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedNavIndex = 0;
   bool _isNavVisible = true;
   late final PageController _chartsPageController;
+  StreamSubscription<SongModel?>? _authPromptSub;
 
   @override
   void initState() {
     super.initState();
     _chartsPageController = PageController(viewportFraction: 0.90);
+    _authPromptSub =
+        context.read<AudioPlayerViewModel>().authRequiredStream.listen((song) {
+      if (mounted) {
+        GoogleSignInSheet.show(context, requestedSong: song);
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<HomeViewModel>().loadHomeFeed();
@@ -60,6 +72,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _authPromptSub?.cancel();
     _chartsPageController.dispose();
     super.dispose();
   }
@@ -297,6 +310,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildTopBar(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final authVm = context.watch<AuthViewModel?>();
+    final showGoogleSignInIcon = authVm != null && !authVm.isSignedIn;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: context.spacing.md,
@@ -323,6 +338,32 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (showGoogleSignInIcon) ...[
+                Tooltip(
+                  message: 'Sign in with Google',
+                  child: GestureDetector(
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      GoogleSignInSheet.show(context);
+                    },
+                    child: Container(
+                      width: context.sizes.avatarSm,
+                      height: context.sizes.avatarSm,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: context.colors.cardDarkSurface,
+                        border: Border.all(
+                          color: context.colors.solidMatteBorder,
+                          width: context.sizes.borderThin,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: GoogleBrandMark(size: context.sizes.iconSm),
+                    ),
+                  ),
+                ),
+                SizedBox(width: context.spacing.xs),
+              ],
               GestureDetector(
                 onTap: () {
                   HapticFeedback.lightImpact();
@@ -945,10 +986,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            Icon(
-              Icons.play_arrow_rounded,
-              color: context.colors.textSecondary,
-              size: context.sizes.iconSm,
+            IconButton(
+              icon: Icon(
+                Icons.more_vert_rounded,
+                color: context.colors.textSecondary,
+                size: context.sizes.iconSm,
+              ),
+              tooltip: 'Song Options',
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                SongOptionsBottomSheet.show(
+                  context,
+                  song,
+                  sheetContext: SongOptionsContext.browse,
+                );
+              },
             ),
           ],
         ),

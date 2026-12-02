@@ -36,6 +36,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
   final StorageDatasource? storageDatasource;
   final TelemetryRepository? telemetryRepository;
   final AiSongSyncEngine aiSyncEngine;
+  final bool Function()? isAuthenticated;
+  final StreamController<SongModel?> _authRequiredController =
+      StreamController<SongModel?>.broadcast();
 
   late final StreamSubscription<PlaybackState> _stateSub;
   late final StreamSubscription<Duration> _positionSub;
@@ -112,6 +115,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     this.storageDatasource,
     this.telemetryRepository,
     this.aiSyncEngine = const AiSongSyncEngine(),
+    this.isAuthenticated,
     DilSeAudioHandler? audioHandler,
   }) {
     _stateSub = audioDriver.stateStream.listen(_onStateChanged);
@@ -195,6 +199,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   Stream<Duration> get positionStream => audioDriver.positionStream;
   Stream<Duration> get durationStream => audioDriver.durationStream;
+  Stream<SongModel?> get authRequiredStream => _authRequiredController.stream;
 
   void _onStateChanged(PlaybackState state) {
     _playbackState = state;
@@ -354,6 +359,12 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> playSong(SongModel song) async {
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        _authRequiredController.add(song);
+      }
+      return;
+    }
     _checkAndRecordEarlySkip();
     _isLiveRadioMode = false;
     final requestId = ++_autoQueueRequestId;
@@ -372,6 +383,15 @@ class AudioPlayerViewModel extends ChangeNotifier {
     Duration initialPosition = Duration.zero,
     bool isLiveRadio = false,
   }) async {
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        final requested = (initialIndex >= 0 && initialIndex < songs.length)
+            ? songs[initialIndex]
+            : (songs.isNotEmpty ? songs.first : null);
+        _authRequiredController.add(requested);
+      }
+      return;
+    }
     _checkAndRecordEarlySkip();
     _isLiveRadioMode = isLiveRadio;
     if (isLiveRadio && queueManager.isShuffled) {
@@ -438,6 +458,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
     _activeTelemetrySongId = playableSong.id;
     _completionRecordedForActiveSong = false;
     telemetryRepository?.recordPlayStart(playableSong);
+    if (!_isLiveRadioMode) {
+      unawaited(_recordListeningHistory(playableSong));
+    }
 
     if (crossfadeDuration != null && audioDriver is CrossfadeAudioDriver) {
       await (audioDriver as CrossfadeAudioDriver).crossfadeToSong(
@@ -455,6 +478,20 @@ class AudioPlayerViewModel extends ChangeNotifier {
     fetchLyricsForCurrentSong();
 
     _prewarmNextTrack();
+  }
+
+  Future<void> _recordListeningHistory(SongModel song) async {
+    final ds = storageDatasource;
+    if (ds == null || song.id.trim().isEmpty) return;
+    try {
+      final history = List<SongModel>.from(await ds.getListeningHistory());
+      history.removeWhere((s) => s.id == song.id);
+      history.insert(0, song);
+      if (history.length > 50) {
+        history.removeRange(50, history.length);
+      }
+      await ds.saveListeningHistory(history);
+    } catch (_) {}
   }
 
   void _prewarmNextTrackLyrics(SongModel nextSong) {
@@ -606,6 +643,111 @@ class AudioPlayerViewModel extends ChangeNotifier {
     if (_isLiveRadioMode) return;
     queueManager.reorder(oldIndex, newIndex);
     notifyListeners();
+  }
+
+  /// Inserts [song] right after the currently playing track (or starts playback if idle).
+  /// Returns `false` if blocked by auth gate or Live Radio lock.
+  Future<bool> playNext(SongModel song) async {
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        _authRequiredController.add(song);
+      }
+      return false;
+    }
+    if (_isLiveRadioMode) return false;
+    if (queueManager.currentQueue.isEmpty) {
+      await playSong(song);
+      return true;
+    }
+    queueManager.insertNext(song);
+    notifyListeners();
+    return true;
+  }
+
+  /// Appends [song] to the end of the queue (or starts playback if idle).
+  /// Returns `false` if blocked by auth gate or Live Radio lock.
+  Future<bool> addToQueue(SongModel song) async {
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        _authRequiredController.add(song);
+      }
+      return false;
+    }
+    if (_isLiveRadioMode) return false;
+    if (queueManager.currentQueue.isEmpty) {
+      await playSong(song);
+      return true;
+    }
+    if (!queueManager.currentQueue.any((s) => s.id == song.id)) {
+      queueManager.addTrack(song);
+      notifyListeners();
+    }
+    return true;
+  }
+
+  /// Returns a curated list of tracks strictly from what is currently sitting
+  /// in the active queue, filtered/balanced according to [mode].
+  List<SongModel> filterQueueSongsByMode(QueueMode mode) {
+    final current = queueManager.currentQueue;
+    if (current.isEmpty) return const [];
+
+    // Deduplicate while preserving order
+    final deduped = <SongModel>[];
+    final seenIds = <String>{};
+    for (final s in current) {
+      if (seenIds.add(s.id)) {
+        deduped.add(s);
+      }
+    }
+
+    if (mode == QueueMode.aiQueue) {
+      return List.unmodifiable(deduped);
+    }
+
+    if (mode == QueueMode.singleLanguage) {
+      final seed = currentSong ?? deduped.first;
+      final seedLang = QueueCalibrator.inferSongLanguage(seed);
+      if (seedLang == 'unknown') return List.unmodifiable(deduped);
+
+      final matched = deduped.where((s) {
+        if (s.id == seed.id || s.source == 'jiosaavn_webradio') return true;
+        return QueueCalibrator.inferSongLanguage(s) == seedLang;
+      }).toList();
+      return matched.isNotEmpty ? matched : List.unmodifiable(deduped);
+    }
+
+    // QueueMode.mix6040: balance ~60% discovery / ~40% known strictly from queue tracks
+    final known = <SongModel>[];
+    final discovery = <SongModel>[];
+    for (final s in deduped) {
+      final badge = getTrackBadge(s.id);
+      final isKnown = badge == QueueTrackBadge.topArtist ||
+          badge == QueueTrackBadge.inLibrary ||
+          _likedSongIds.contains(s.id);
+      if (isKnown) {
+        known.add(s);
+      } else {
+        discovery.add(s);
+      }
+    }
+
+    if (known.isEmpty || discovery.isEmpty) {
+      return List.unmodifiable(deduped);
+    }
+
+    // Interleave 3 discovery : 2 known to mirror 60/40 balance using queue songs
+    final mixed = <SongModel>[];
+    int dIdx = 0;
+    int kIdx = 0;
+    while (dIdx < discovery.length && kIdx < known.length) {
+      for (int i = 0; i < 3 && dIdx < discovery.length; i++) {
+        mixed.add(discovery[dIdx++]);
+      }
+      for (int i = 0; i < 2 && kIdx < known.length; i++) {
+        mixed.add(known[kIdx++]);
+      }
+    }
+    return mixed;
   }
 
   void toggleShuffle() {
@@ -1064,6 +1206,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     _positionSub.cancel();
     _durationSub.cancel();
     _likedSub?.cancel();
+    _authRequiredController.close();
     audioDriver.dispose();
     super.dispose();
   }

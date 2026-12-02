@@ -1382,6 +1382,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                           Navigator.pop(ctx);
                                         },
                                       ),
+                                    IconButton(
+                                      tooltip: 'Song Options',
+                                      icon: Icon(
+                                        Icons.more_vert_rounded,
+                                        color: context.colors.textSecondary,
+                                        size: context.sizes.iconSm,
+                                      ),
+                                      onPressed: () {
+                                        HapticFeedback.lightImpact();
+                                        SongOptionsBottomSheet.show(
+                                          context,
+                                          song,
+                                          sheetContext: SongOptionsContext.browse,
+                                        );
+                                      },
+                                    ),
                                   ],
                                 ),
                                 onTap: () {
@@ -1426,6 +1442,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
           controller: controller,
           style: context.typography.titleMedium,
           autofocus: true,
+          maxLength: 120,
+          buildCounter: (
+            _, {
+            required currentLength,
+            required isFocused,
+            maxLength,
+          }) =>
+              null,
           decoration: InputDecoration(
             hintText: 'Playlist name',
             hintStyle: context.typography.captionMuted,
