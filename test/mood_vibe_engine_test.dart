@@ -996,7 +996,123 @@ void main() {
 
         catalog.chartLanguageCalls.clear();
         await vm.setPreferredLanguages(['punjabi']);
-        expect(catalog.chartLanguageCalls, equals(['punjabi']));
+        expect(catalog.chartLanguageCalls, isNotEmpty);
+        expect(catalog.chartLanguageCalls.toSet(), equals({'punjabi'}));
+      },
+    );
+
+    test(
+      'loadHomeFeed scopes Top Charts to single preferred language and blends 65/35 for multiple languages',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final repo = _ConfigurableAudioRepository();
+        final catalog = _ConfigurableCatalogRepository();
+
+        final calls = <(String?, int)>[];
+        catalog.onFetchTopChartSongs = (lang, limit) async {
+          calls.add((lang, limit));
+          if (lang == 'telugu') {
+            return [
+              for (int i = 0; i < 14; i++)
+                _song(
+                  id: 'te_$i',
+                  title: 'Telugu Chart $i',
+                  artist: 'Telugu Artist $i',
+                ),
+            ];
+          }
+          if (lang == 'english') {
+            return [
+              // Duplicate with Telugu Chart 0 -> must collapse keeping Telugu primary
+              _song(
+                id: 'en_dup',
+                title: 'Telugu Chart 0 (Official Video)',
+                artist: 'Telugu Artist 0',
+              ),
+              for (int i = 0; i < 10; i++)
+                _song(
+                  id: 'en_$i',
+                  title: 'English Chart $i',
+                  artist: 'English Artist $i',
+                ),
+            ];
+          }
+          return [
+            _song(id: 'hi_1', title: 'Hindi Chart 1', artist: 'Arijit Singh'),
+          ];
+        };
+
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+        );
+        addTearDown(vm.dispose);
+
+        // Single preferred language -> limit 18 directly
+        await vm.setPreferredLanguages(['telugu']);
+        calls.clear();
+        await vm.loadHomeFeed();
+        expect(calls, contains(('telugu', 18)));
+        expect(vm.topChartsIndia.length, equals(14));
+
+        // Dual preferred languages -> 14 primary / 10 secondary, 65/35 blend capped at 18, deduplicated
+        await vm.setPreferredLanguages(['telugu', 'english']);
+        calls.clear();
+        await vm.loadHomeFeed();
+        expect(calls, containsAll([('telugu', 14), ('english', 10)]));
+        expect(vm.topChartsIndia.length, equals(18));
+        expect(vm.topChartsIndia.where((s) => s.id == 'en_dup'), isEmpty);
+        final teCount = vm.topChartsIndia
+            .where((s) => s.id.startsWith('te_'))
+            .length;
+        final enCount = vm.topChartsIndia
+            .where((s) => s.id.startsWith('en_'))
+            .length;
+        expect(teCount, equals(12)); // ~65% primary (12/18)
+        expect(enCount, equals(6)); // ~35% secondary (6/18)
+      },
+    );
+
+    test(
+      'loadHomeFeed isolates secondary language chart failures and setPreferredLanguages refreshes Top Charts live',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final repo = _ConfigurableAudioRepository();
+        final catalog = _ConfigurableCatalogRepository();
+
+        catalog.onFetchTopChartSongs = (lang, _) async {
+          if (lang == 'english') {
+            throw Exception('Secondary chart timeout');
+          }
+          if (lang == 'tamil') {
+            return [_song(id: 'ta_1', title: 'Rowdy Baby', artist: 'Dhanush')];
+          }
+          return [
+            _song(id: 'te_1', title: 'Naatu Naatu', artist: 'Rahul Sipligunj'),
+          ];
+        };
+
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+        );
+        addTearDown(vm.dispose);
+
+        await vm.setPreferredLanguages(['telugu', 'english']);
+        await vm.loadHomeFeed();
+
+        // Primary Telugu chart survives secondary failure
+        expect(vm.errorMessage, isNull);
+        expect(vm.topChartsIndia.map((s) => s.id), equals(['te_1']));
+
+        // Live refresh when language changes without full loadHomeFeed
+        await vm.setPreferredLanguages(['tamil']);
+        expect(vm.isLoading, isFalse);
+        expect(vm.topChartsIndia.map((s) => s.id), equals(['ta_1']));
+        final gridChartTile = vm.quickAccessItems.firstWhere(
+          (item) => item.id == 'top_charts_india',
+        );
+        expect(gridChartTile.songs.map((s) => s.id), equals(['ta_1']));
       },
     );
   });

@@ -430,9 +430,11 @@ class HomeViewModel extends ChangeNotifier {
             )
           : audioRepository.getRecommendations(query: 'hindi', limit: 15);
 
-      final chartsFuture = homeCatalogRepository != null
-          ? homeCatalogRepository!.fetchTopChartSongs(limit: 18)
-          : audioRepository.searchSongs('India Superhits Top 50', limit: 18);
+      final chartsFuture = _fetchRegionalTopCharts(
+        languages: _preferredLanguages,
+        stats: allStats,
+        likedSongs: likedSongs,
+      );
 
       final nostalgicFuture = homeCatalogRepository != null
           ? homeCatalogRepository!.generateNostalgicMix(
@@ -707,6 +709,10 @@ class HomeViewModel extends ChangeNotifier {
         artistB.contains(artistA);
     if (!sameArtist) return false;
 
+    final digitsA = RegExp(r'\d+').allMatches(keyA).map((m) => m.group(0)!).join(',');
+    final digitsB = RegExp(r'\d+').allMatches(keyB).map((m) => m.group(0)!).join(',');
+    if (digitsA != digitsB) return false;
+
     return _levenshteinSimilarity(keyA, keyB) >= 0.85;
   }
 
@@ -828,8 +834,155 @@ class HomeViewModel extends ChangeNotifier {
     return ranked.map((e) => e.key).take(3).toList();
   }
 
+  Future<List<SongModel>> _fetchRegionalTopCharts({
+    required List<String> languages,
+    required List<SongPlayStatsModel> stats,
+    required List<SongModel> likedSongs,
+  }) async {
+    if (homeCatalogRepository == null) {
+      final primary = languages.isNotEmpty ? languages.first : 'hindi';
+      final query = primary == 'hindi'
+          ? 'India Superhits Top 50'
+          : '$primary Top Hits';
+      return audioRepository
+          .searchSongs(query, limit: 18)
+          .catchError((_) => const <SongModel>[]);
+    }
+
+    if (languages.isEmpty) {
+      return homeCatalogRepository!
+          .fetchTopChartSongs(language: 'hindi', limit: 18)
+          .catchError((_) => const <SongModel>[]);
+    }
+
+    if (languages.length == 1) {
+      return homeCatalogRepository!
+          .fetchTopChartSongs(language: languages.first, limit: 18)
+          .catchError((_) => const <SongModel>[]);
+    }
+
+    final primaryLang = languages[0];
+    final secondaryLang = languages[1];
+    final batches = await Future.wait([
+      homeCatalogRepository!
+          .fetchTopChartSongs(language: primaryLang, limit: 14)
+          .catchError((_) => const <SongModel>[]),
+      homeCatalogRepository!
+          .fetchTopChartSongs(language: secondaryLang, limit: 10)
+          .catchError((_) => const <SongModel>[]),
+    ]);
+
+    final primaryRaw = batches[0];
+    final secondaryRaw = batches[1];
+    if (primaryRaw.isEmpty && secondaryRaw.isEmpty) return const [];
+
+    // Canonical deduplication preserving primary language priority
+    final deduped = <SongModel>[];
+    final isPrimaryMap = <String, bool>{};
+
+    void addBatch(List<SongModel> batch, {required bool isPrimary}) {
+      for (final raw in batch) {
+        final song = raw.copyWith(
+          thumbnailUrl: upgradeThumbnailUrl(raw.thumbnailUrl),
+        );
+        var matched = false;
+        for (var i = 0; i < deduped.length; i++) {
+          if (areDuplicateSongs(song, deduped[i])) {
+            if (isPrimary && !(isPrimaryMap[deduped[i].id] ?? false)) {
+              deduped[i] = song;
+              isPrimaryMap[song.id] = true;
+            }
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) {
+          deduped.add(song);
+          isPrimaryMap[song.id] = isPrimary;
+        }
+      }
+    }
+
+    addBatch(primaryRaw, isPrimary: true);
+    addBatch(secondaryRaw, isPrimary: false);
+
+    // Taste Matrix scoring across telemetry and liked tracks
+    final likedIds = likedSongs.map((s) => s.id).toSet();
+    final statsById = {for (final st in stats) st.songId: st};
+
+    final scored = deduped.asMap().entries.map((entry) {
+      final song = entry.value;
+      final isPrimary = isPrimaryMap[song.id] ?? false;
+      final posWeight = math.max(0.0, (24 - entry.key) / 24.0) * 1.5;
+      var score = posWeight + (isPrimary ? 4.0 : 2.0);
+      if (likedIds.contains(song.id)) score += 2.0;
+      final stat = statsById[song.id];
+      if (stat != null) {
+        score += stat.affinityScore * 0.4;
+        if (stat.earlySkipCount > stat.completedCount) {
+          score -= 5.0;
+        }
+      }
+      return (song: song, isPrimary: isPrimary, score: score);
+    }).toList()..sort((a, b) => b.score.compareTo(a.score));
+
+    final primaryRanked = scored
+        .where((e) => e.isPrimary)
+        .map((e) => e.song)
+        .toList();
+    final secondaryRanked = scored
+        .where((e) => !e.isPrimary)
+        .map((e) => e.song)
+        .toList();
+
+    // Interleave ~65% primary (2) : ~35% secondary (1), backfilling up to 18
+    const totalCap = 18;
+    final blended = <SongModel>[];
+    var pIdx = 0;
+    var sIdx = 0;
+    while (blended.length < totalCap &&
+        (pIdx < primaryRanked.length || sIdx < secondaryRanked.length)) {
+      for (var i = 0; i < 2 && pIdx < primaryRanked.length; i++) {
+        blended.add(primaryRanked[pIdx++]);
+        if (blended.length >= totalCap) break;
+      }
+      if (blended.length < totalCap && sIdx < secondaryRanked.length) {
+        blended.add(secondaryRanked[sIdx++]);
+      }
+    }
+
+    return blended;
+  }
+
+  Future<void> _refreshTopCharts({required int epoch}) async {
+    try {
+      final charts = await _fetchRegionalTopCharts(
+        languages: _preferredLanguages,
+        stats: _cachedStats,
+        likedSongs: _cachedLikedSongs,
+      );
+      if (_isDisposed || epoch != _loadEpoch) return;
+
+      _topChartsIndia = charts;
+      final chartTileIdx = _quickAccessItems.indexWhere(
+        (item) => item.id == 'top_charts_india',
+      );
+      if (chartTileIdx != -1) {
+        _quickAccessItems[chartTileIdx] = QuickAccessItem(
+          id: 'top_charts_india',
+          title: 'Top Charts',
+          subtitle: 'Updated Daily',
+          iconKey: 'top_charts',
+          imageUrl: charts.isNotEmpty ? charts.first.thumbnailUrl : null,
+          songs: charts,
+        );
+      }
+      _safeNotify();
+    } catch (_) {}
+  }
+
   /// Updates explicit user language preferences, invalidates stale mood caches,
-  /// and reloads the active mood chip if currently open.
+  /// silently refreshes Top Charts, and reloads the active mood chip if currently open.
   Future<void> setPreferredLanguages(List<String> languages) async {
     final normalized = <String>[];
     for (final lang in languages) {
@@ -848,12 +1001,16 @@ class HomeViewModel extends ChangeNotifier {
       await prefs.setStringList(preferredLanguagesPrefKey, _preferredLanguages);
     } catch (_) {}
 
+    final chartEpoch = ++_loadEpoch;
     if (_selectedMoodIndex != 0) {
       final activeIndex = _selectedMoodIndex;
       _selectedMoodIndex = -1;
-      await selectMood(activeIndex);
+      await Future.wait([
+        selectMood(activeIndex),
+        _refreshTopCharts(epoch: chartEpoch),
+      ]);
     } else {
-      _safeNotify();
+      await _refreshTopCharts(epoch: chartEpoch);
     }
   }
 
