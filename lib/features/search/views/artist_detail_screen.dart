@@ -7,6 +7,7 @@ import '../../../data/models/artist_model.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
+import '../../audio_player/views/mini_player.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
 import '../viewmodels/artist_detail_viewmodel.dart';
 import 'album_detail_screen.dart';
@@ -47,6 +48,7 @@ class _ArtistDetailView extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: context.colors.oledBackground,
+      bottomNavigationBar: const PersistentMiniPlayerDock(),
       appBar: AppBar(
         backgroundColor: context.colors.oledBackground,
         elevation: 0,

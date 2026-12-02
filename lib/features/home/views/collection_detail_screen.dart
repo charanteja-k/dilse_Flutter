@@ -5,6 +5,7 @@ import '../../../core/extensions/context_extensions.dart';
 import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
+import '../../audio_player/views/mini_player.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
 
 /// Dedicated Apple-minimalist monochrome screen for Home 2x2 Quick Access collections
@@ -32,6 +33,7 @@ class CollectionDetailScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: context.colors.oledBackground,
+      bottomNavigationBar: const PersistentMiniPlayerDock(),
       appBar: AppBar(
         backgroundColor: context.colors.oledBackground,
         elevation: 0,
@@ -73,7 +75,9 @@ class CollectionDetailScreen extends StatelessWidget {
               slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: context.spacing.md,
+                    ),
                     child: Column(
                       children: [
                         SizedBox(height: context.spacing.md),
@@ -133,10 +137,11 @@ class CollectionDetailScreen extends StatelessWidget {
                                 ),
                                 label: Text(
                                   'Play All',
-                                  style: context.typography.titleMedium.copyWith(
-                                    color: context.colors.oledBackground,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                  style: context.typography.titleMedium
+                                      .copyWith(
+                                        color: context.colors.oledBackground,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                 ),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: context.colors.textPrimary,
@@ -171,10 +176,11 @@ class CollectionDetailScreen extends StatelessWidget {
                                 ),
                                 label: Text(
                                   'Shuffle',
-                                  style: context.typography.titleMedium.copyWith(
-                                    color: context.colors.textPrimary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  style: context.typography.titleMedium
+                                      .copyWith(
+                                        color: context.colors.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                 ),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: context.colors.textPrimary,
@@ -213,9 +219,10 @@ class CollectionDetailScreen extends StatelessWidget {
                       return InkWell(
                         onTap: () {
                           HapticFeedback.lightImpact();
-                          context
-                              .read<AudioPlayerViewModel>()
-                              .playFromQueue(songs, initialIndex: index);
+                          context.read<AudioPlayerViewModel>().playFromQueue(
+                            songs,
+                            initialIndex: index,
+                          );
                         },
                         borderRadius: context.radius.asBorderRadiusMd,
                         child: Padding(
@@ -238,9 +245,10 @@ class CollectionDetailScreen extends StatelessWidget {
                                         textAlign: TextAlign.center,
                                         style: context.typography.captionMuted
                                             .copyWith(
-                                          color: context.colors.textSecondary,
-                                          fontWeight: FontWeight.w500,
-                                        ),
+                                              color:
+                                                  context.colors.textSecondary,
+                                              fontWeight: FontWeight.w500,
+                                            ),
                                       ),
                               ),
                               SizedBox(width: context.spacing.xs),
@@ -278,11 +286,11 @@ class CollectionDetailScreen extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis,
                                       style: context.typography.titleMedium
                                           .copyWith(
-                                        color: context.colors.textPrimary,
-                                        fontWeight: isActive
-                                            ? FontWeight.w800
-                                            : FontWeight.w600,
-                                      ),
+                                            color: context.colors.textPrimary,
+                                            fontWeight: isActive
+                                                ? FontWeight.w800
+                                                : FontWeight.w600,
+                                          ),
                                     ),
                                     SizedBox(height: context.spacing.xxs),
                                     Text(
@@ -291,8 +299,8 @@ class CollectionDetailScreen extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis,
                                       style: context.typography.captionMuted
                                           .copyWith(
-                                        color: context.colors.textSecondary,
-                                      ),
+                                            color: context.colors.textSecondary,
+                                          ),
                                     ),
                                   ],
                                 ),

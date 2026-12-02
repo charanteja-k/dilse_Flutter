@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../data/models/song_model.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
+import '../../audio_player/views/mini_player.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
 import '../viewmodels/library_viewmodel.dart';
 
@@ -23,6 +24,7 @@ class LikedSongsScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: context.colors.oledBackground,
+      bottomNavigationBar: const PersistentMiniPlayerDock(),
       appBar: AppBar(
         backgroundColor: context.colors.oledBackground,
         elevation: 0,
@@ -90,7 +92,9 @@ class LikedSongsScreen extends StatelessWidget {
               slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: context.spacing.md,
+                    ),
                     child: Column(
                       children: [
                         SizedBox(height: context.spacing.md),
@@ -148,10 +152,11 @@ class LikedSongsScreen extends StatelessWidget {
                                 ),
                                 label: Text(
                                   'Play All',
-                                  style: context.typography.titleMedium.copyWith(
-                                    color: context.colors.oledBackground,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                  style: context.typography.titleMedium
+                                      .copyWith(
+                                        color: context.colors.oledBackground,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                 ),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: context.colors.textPrimary,
@@ -186,10 +191,11 @@ class LikedSongsScreen extends StatelessWidget {
                                 ),
                                 label: Text(
                                   'Shuffle',
-                                  style: context.typography.titleMedium.copyWith(
-                                    color: context.colors.textPrimary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  style: context.typography.titleMedium
+                                      .copyWith(
+                                        color: context.colors.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                 ),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: context.colors.textPrimary,
@@ -232,9 +238,10 @@ class LikedSongsScreen extends StatelessWidget {
                         isActive: isActive,
                         onTap: () {
                           HapticFeedback.lightImpact();
-                          context
-                              .read<AudioPlayerViewModel>()
-                              .playFromQueue(songs, initialIndex: index);
+                          context.read<AudioPlayerViewModel>().playFromQueue(
+                            songs,
+                            initialIndex: index,
+                          );
                         },
                         onUnlike: () {
                           HapticFeedback.lightImpact();

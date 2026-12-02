@@ -7,8 +7,10 @@ import 'package:dilse/core/theme/app_theme.dart';
 import 'package:dilse/core/theme/theme_viewmodel.dart';
 import 'package:dilse/data/datasources/local/queue_manager.dart';
 import 'package:dilse/data/datasources/local/soloud_audio_driver.dart';
+import 'package:dilse/data/datasources/local/storage_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
+import 'package:dilse/data/models/quick_access_item.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
@@ -17,7 +19,12 @@ import 'package:dilse/features/audio_player/views/album_color_deriver.dart';
 import 'package:dilse/features/audio_player/views/mini_player.dart';
 import 'package:dilse/features/audio_player/views/player_screen.dart';
 import 'package:dilse/features/audio_player/views/waveform_scrubber.dart';
+import 'package:dilse/features/home/views/collection_detail_screen.dart';
 import 'package:dilse/features/home/views/profile_screen.dart';
+import 'package:dilse/features/library/viewmodels/library_viewmodel.dart';
+import 'package:dilse/features/library/views/liked_songs_screen.dart';
+import 'package:dilse/features/search/views/album_detail_screen.dart';
+import 'package:dilse/features/search/views/artist_detail_screen.dart';
 
 class _FakeAudioDriver implements SoLoudAudioDriver {
   final _stateCtrl = StreamController<PlaybackState>.broadcast();
@@ -101,39 +108,34 @@ class _StubAudioRepository implements AudioRepository {
     String query, {
     int limit = 20,
     int page = 1,
-  }) async =>
-      const [];
+  }) async => const [];
 
   @override
   Future<List<AlbumModel>> searchAlbums(
     String query, {
     int limit = 15,
     int page = 1,
-  }) async =>
-      const [];
+  }) async => const [];
 
   @override
   Future<List<ArtistModel>> searchArtists(
     String query, {
     int limit = 15,
     int page = 1,
-  }) async =>
-      const [];
+  }) async => const [];
 
   @override
   Future<List<SongModel>> getAlbumDetails(String albumId) async => const [];
 
   @override
   Future<
-      ({
-        List<SongModel> topSongs,
-        List<AlbumModel> topAlbums,
-        int followerCount,
-      })> getArtistDetails(String artistId) async => (
-        topSongs: const <SongModel>[],
-        topAlbums: const <AlbumModel>[],
-        followerCount: 0,
-      );
+    ({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})
+  >
+  getArtistDetails(String artistId) async => (
+    topSongs: const <SongModel>[],
+    topAlbums: const <AlbumModel>[],
+    followerCount: 0,
+  );
 
   @override
   Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async =>
@@ -143,29 +145,25 @@ class _StubAudioRepository implements AudioRepository {
   Future<List<SongModel>> getRecommendations({
     String query = 'telugu',
     int limit = 15,
-  }) async =>
-      const [];
+  }) async => const [];
 
   @override
   Future<List<SongModel>> generateAlgorithmicQueue({
     required SongModel seedSong,
     int limit = 50,
-  }) async =>
-      [seedSong];
+  }) async => [seedSong];
 
   @override
   Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({
     required SongModel seedSong,
     int limit = 50,
-  }) async =>
-      [seedSong];
+  }) async => [seedSong];
 
   @override
   Future<List<SongModel>> fetchProportionalWeightedKnownPool({
     required List<SongPlayStatsModel> topPlayedStats,
     int targetCount = 15,
-  }) async =>
-      const [];
+  }) async => const [];
 
   @override
   Future<({String? plainLyrics, String? syncedLyrics})> fetchLyrics({
@@ -173,8 +171,7 @@ class _StubAudioRepository implements AudioRepository {
     String? artist,
     Duration? duration,
     String? videoId,
-  }) async =>
-      (plainLyrics: 'Line 1\nLine 2', syncedLyrics: null);
+  }) async => (plainLyrics: 'Line 1\nLine 2', syncedLyrics: null);
 }
 
 void main() {
@@ -221,124 +218,129 @@ void main() {
         ChangeNotifierProvider<AudioPlayerViewModel>.value(value: playerVm),
         ChangeNotifierProvider<ThemeViewModel>(create: (_) => ThemeViewModel()),
       ],
-      child: MaterialApp(
-        theme: theme,
-        home: child,
-      ),
+      child: MaterialApp(theme: theme, home: child),
     );
   }
 
   group('AudioPlayerViewModel ScrubberStyle Persistence', () {
-    test('defaults to applePill and persists toggle to SharedPreferences',
-        () async {
-      SharedPreferences.setMockInitialValues({});
-      final vm = createViewModel();
-      addTearDown(vm.dispose);
+    test(
+      'defaults to applePill and persists toggle to SharedPreferences',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final vm = createViewModel();
+        addTearDown(vm.dispose);
 
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(vm.scrubberStyle, ScrubberStyle.applePill);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(vm.scrubberStyle, ScrubberStyle.applePill);
 
-      vm.toggleScrubberStyle();
-      expect(vm.scrubberStyle, ScrubberStyle.waveform);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+        vm.toggleScrubberStyle();
+        expect(vm.scrubberStyle, ScrubberStyle.waveform);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
 
-      final vmRestored = createViewModel();
-      addTearDown(vmRestored.dispose);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(vmRestored.scrubberStyle, ScrubberStyle.waveform);
-    });
+        final vmRestored = createViewModel();
+        addTearDown(vmRestored.dispose);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(vmRestored.scrubberStyle, ScrubberStyle.waveform);
+      },
+    );
   });
 
   group('AlbumColorDeriver Adaptive Backdrop', () {
-    test('adapts low-luminance dark backdrop and soft frost light backdrop',
-        () {
-      const brightNeonArtwork = AlbumPalette(
-        primary: Color(0xFFFF1E56),
-        secondary: Color(0xFFFFAC41),
-        isExtracted: true,
-      );
+    test(
+      'adapts low-luminance dark backdrop and soft frost light backdrop',
+      () {
+        const brightNeonArtwork = AlbumPalette(
+          primary: Color(0xFFFF1E56),
+          secondary: Color(0xFFFFAC41),
+          isExtracted: true,
+        );
 
-      final darkBackdrop = brightNeonArtwork.resolveAdaptiveBackdrop(
-        brightness: Brightness.dark,
-        baseBackground: const Color(0xFF000000),
-        baseSurface: const Color(0xFF121214),
-      );
-      expect(darkBackdrop.top.computeLuminance(), lessThan(0.20));
-      expect(darkBackdrop.bottom, equals(const Color(0xFF000000)));
+        final darkBackdrop = brightNeonArtwork.resolveAdaptiveBackdrop(
+          brightness: Brightness.dark,
+          baseBackground: const Color(0xFF000000),
+          baseSurface: const Color(0xFF121214),
+        );
+        expect(darkBackdrop.top.computeLuminance(), lessThan(0.20));
+        expect(darkBackdrop.bottom, equals(const Color(0xFF000000)));
 
-      final lightBackdrop = brightNeonArtwork.resolveAdaptiveBackdrop(
-        brightness: Brightness.light,
-        baseBackground: const Color(0xFFFFFFFF),
-        baseSurface: const Color(0xFFF5F5F7),
-      );
-      expect(lightBackdrop.top.computeLuminance(), greaterThan(0.70));
-      expect(lightBackdrop.bottom, equals(const Color(0xFFFFFFFF)));
-    });
+        final lightBackdrop = brightNeonArtwork.resolveAdaptiveBackdrop(
+          brightness: Brightness.light,
+          baseBackground: const Color(0xFFFFFFFF),
+          baseSurface: const Color(0xFFF5F5F7),
+        );
+        expect(lightBackdrop.top.computeLuminance(), greaterThan(0.70));
+        expect(lightBackdrop.bottom, equals(const Color(0xFFFFFFFF)));
+      },
+    );
   });
 
   group('MiniPlayer & PlayerScreen Monochrome Apple UI', () {
-    testWidgets('MiniPlayer shows Play/Pause + Skip Next without Skip Previous',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final vm = createViewModel();
-      addTearDown(vm.dispose);
+    testWidgets(
+      'MiniPlayer shows Play/Pause + Skip Next without Skip Previous',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final vm = createViewModel();
+        addTearDown(vm.dispose);
 
-      await vm.playFromQueue([songOne, songTwo], initialIndex: 0);
+        await vm.playFromQueue([songOne, songTwo], initialIndex: 0);
 
-      for (final theme in [AppTheme.darkTheme, AppTheme.lightTheme]) {
-        await tester.pumpWidget(
-          wrapWithProviders(
-            playerVm: vm,
-            theme: theme,
-            child: const Scaffold(body: Center(child: MiniPlayer())),
-          ),
-        );
-        await tester.pump();
+        for (final theme in [AppTheme.darkTheme, AppTheme.lightTheme]) {
+          await tester.pumpWidget(
+            wrapWithProviders(
+              playerVm: vm,
+              theme: theme,
+              child: const Scaffold(body: Center(child: MiniPlayer())),
+            ),
+          );
+          await tester.pump();
 
-        expect(find.byIcon(Icons.skip_previous_rounded), findsNothing);
-        expect(find.byIcon(Icons.skip_next_rounded), findsOneWidget);
-        expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
-        expect(find.text('Inkem Inkem Inkem Kaavaale'), findsOneWidget);
-      }
-    });
+          expect(find.byIcon(Icons.skip_previous_rounded), findsNothing);
+          expect(find.byIcon(Icons.skip_next_rounded), findsOneWidget);
+          expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+          expect(find.text('Inkem Inkem Inkem Kaavaale'), findsOneWidget);
+        }
+      },
+    );
 
     testWidgets(
-        'PlayerScreen renders minimal header, dual scrubber, and 4-icon footer in Dark & Light modes',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final vm = createViewModel();
-      addTearDown(vm.dispose);
+      'PlayerScreen renders minimal header, dual scrubber, and 4-icon footer in Dark & Light modes',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final vm = createViewModel();
+        addTearDown(vm.dispose);
 
-      await vm.playFromQueue([songOne, songTwo], initialIndex: 0);
+        await vm.playFromQueue([songOne, songTwo], initialIndex: 0);
 
-      for (final theme in [AppTheme.darkTheme, AppTheme.lightTheme]) {
-        await tester.pumpWidget(
-          wrapWithProviders(
-            playerVm: vm,
-            theme: theme,
-            child: const PlayerScreen(),
-          ),
-        );
-        await tester.pump(const Duration(milliseconds: 100));
+        for (final theme in [AppTheme.darkTheme, AppTheme.lightTheme]) {
+          await tester.pumpWidget(
+            wrapWithProviders(
+              playerVm: vm,
+              theme: theme,
+              child: const PlayerScreen(),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
 
-        // Header queue mode pill and clean metadata row
-        expect(find.textContaining('60 / 40'), findsOneWidget);
-        expect(find.text('320 KBPS AAC'), findsNothing);
+          // Header queue mode pill and clean metadata row
+          expect(find.textContaining('60 / 40'), findsOneWidget);
+          expect(find.text('320 KBPS AAC'), findsNothing);
 
-        // Dual scrubber
-        expect(find.byType(WaveformScrubber), findsOneWidget);
+          // Dual scrubber
+          expect(find.byType(WaveformScrubber), findsOneWidget);
 
-        // 4-icon footer dock
-        expect(find.text('Lyrics'), findsOneWidget);
-        expect(find.text('Shuffle'), findsOneWidget);
-        expect(find.text('Repeat'), findsOneWidget);
-        expect(find.text('Queue'), findsOneWidget);
-        expect(find.text('More'), findsNothing);
-      }
-    });
+          // 4-icon footer dock
+          expect(find.text('Lyrics'), findsOneWidget);
+          expect(find.text('Shuffle'), findsOneWidget);
+          expect(find.text('Repeat'), findsOneWidget);
+          expect(find.text('Queue'), findsOneWidget);
+          expect(find.text('More'), findsNothing);
+        }
+      },
+    );
 
-    testWidgets('ProfileScreen Playback Settings toggles ScrubberStyle live',
-        (tester) async {
+    testWidgets('ProfileScreen Playback Settings toggles ScrubberStyle live', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues({});
       final vm = createViewModel();
       addTearDown(vm.dispose);
@@ -375,107 +377,236 @@ void main() {
     });
 
     testWidgets(
-        'Resuming after multiple background song advances syncs carousel without restarting current song or timer',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final driver = _FakeAudioDriver();
-      final vm = AudioPlayerViewModel(
-        audioDriver: driver,
-        queueManager: QueueManager(),
-        audioRepository: _StubAudioRepository(),
-      );
-      addTearDown(vm.dispose);
+      'Resuming after multiple background song advances syncs carousel without restarting current song or timer',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final driver = _FakeAudioDriver();
+        final vm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: _StubAudioRepository(),
+        );
+        addTearDown(vm.dispose);
 
-      final songs = List.generate(
-        6,
-        (i) => SongModel(
-          id: 'bg_$i',
-          title: 'Track $i',
-          artist: 'Artist $i',
-          album: 'Album',
-          thumbnailUrl: '',
-          streamUrl: 'https://example.com/$i.mp4',
-          duration: const Duration(minutes: 3, seconds: 20),
-        ),
-      );
+        final songs = List.generate(
+          6,
+          (i) => SongModel(
+            id: 'bg_$i',
+            title: 'Track $i',
+            artist: 'Artist $i',
+            album: 'Album',
+            thumbnailUrl: '',
+            streamUrl: 'https://example.com/$i.mp4',
+            duration: const Duration(minutes: 3, seconds: 20),
+          ),
+        );
 
-      await vm.playFromQueue(songs, initialIndex: 0);
-      await tester.pumpWidget(
-        wrapWithProviders(
-          playerVm: vm,
-          theme: AppTheme.darkTheme,
-          child: const PlayerScreen(),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
+        await vm.playFromQueue(songs, initialIndex: 0);
+        await tester.pumpWidget(
+          wrapWithProviders(
+            playerVm: vm,
+            theme: AppTheme.darkTheme,
+            child: const PlayerScreen(),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
 
-      // Simulate 4 songs advancing while UI frames are paused in background
-      for (int i = 0; i < 4; i++) {
-        await vm.skipNext();
-      }
-      await vm.seek(const Duration(seconds: 90));
-      await Future.microtask(() {});
-      expect(vm.currentIndex, 4);
-      expect(vm.position, const Duration(seconds: 90));
+        // Simulate 4 songs advancing while UI frames are paused in background
+        for (int i = 0; i < 4; i++) {
+          await vm.skipNext();
+        }
+        await vm.seek(const Duration(seconds: 90));
+        await Future.microtask(() {});
+        expect(vm.currentIndex, 4);
+        expect(vm.position, const Duration(seconds: 90));
 
-      driver.playSongCalls.clear();
+        driver.playSongCalls.clear();
 
-      // Resume UI at 60fps: carousel jumps to index 4 without calling playSong/skipToIndex
-      await tester.pump();
-      for (int f = 0; f < 30; f++) {
-        await tester.pump(const Duration(milliseconds: 16));
-      }
+        // Resume UI at 60fps: carousel jumps to index 4 without calling playSong/skipToIndex
+        await tester.pump();
+        for (int f = 0; f < 30; f++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
 
-      expect(driver.playSongCalls, isEmpty);
-      expect(vm.currentIndex, 4);
-      expect(vm.position, const Duration(seconds: 90));
+        expect(driver.playSongCalls, isEmpty);
+        expect(vm.currentIndex, 4);
+        expect(vm.position, const Duration(seconds: 90));
 
-      // Manual swipe on the artwork PageView still skips to index 5
-      await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
-      await tester.pumpAndSettle();
-      expect(vm.currentIndex, 5);
-      expect(driver.playSongCalls, ['bg_5']);
-    });
+        // Manual swipe on the artwork PageView still skips to index 5
+        await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
+        await tester.pumpAndSettle();
+        expect(vm.currentIndex, 5);
+        expect(driver.playSongCalls, ['bg_5']);
+      },
+    );
 
     testWidgets(
-        'Live Radio mode overlaps LIVE on plain scrubber and blocks user seeks/skips/queue taps',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final driver = _FakeAudioDriver();
-      final vm = AudioPlayerViewModel(
-        audioDriver: driver,
-        queueManager: QueueManager(),
-        audioRepository: _StubAudioRepository(),
-      );
-      addTearDown(vm.dispose);
+      'Live Radio mode overlaps LIVE on plain scrubber and blocks user seeks/skips/queue taps',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final driver = _FakeAudioDriver();
+        final vm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: _StubAudioRepository(),
+        );
+        addTearDown(vm.dispose);
 
-      await vm.playFromQueue(
-        [songOne, songTwo],
-        initialIndex: 0,
-        initialPosition: const Duration(seconds: 42),
-        isLiveRadio: true,
-      );
+        await vm.playFromQueue(
+          [songOne, songTwo],
+          initialIndex: 0,
+          initialPosition: const Duration(seconds: 42),
+          isLiveRadio: true,
+        );
 
-      expect(vm.isLiveRadioMode, isTrue);
+        expect(vm.isLiveRadioMode, isTrue);
 
-      // User seek/skip attempts are blocked in live radio mode
-      await vm.seek(const Duration(seconds: 120));
-      await vm.skipNext();
-      await vm.skipPrevious();
-      await vm.skipToIndex(1);
-      expect(vm.currentIndex, 0);
-      expect(vm.position, const Duration(seconds: 42));
+        // User seek/skip attempts are blocked in live radio mode
+        await vm.seek(const Duration(seconds: 120));
+        await vm.skipNext();
+        await vm.skipPrevious();
+        await vm.skipToIndex(1);
+        expect(vm.currentIndex, 0);
+        expect(vm.position, const Duration(seconds: 42));
 
-      await tester.pumpWidget(
-        wrapWithProviders(
-          playerVm: vm,
-          theme: AppTheme.darkTheme,
-          child: const PlayerScreen(),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpWidget(
+          wrapWithProviders(
+            playerVm: vm,
+            theme: AppTheme.darkTheme,
+            child: const PlayerScreen(),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('LIVE'), findsOneWidget);
-    });
+        expect(find.text('LIVE'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'MiniPlayer supports swipe left/right track switching and isolates progress ticks from parent rebuilds',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final driver = _FakeAudioDriver();
+        final vm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: _StubAudioRepository(),
+        );
+        addTearDown(vm.dispose);
+
+        await vm.playFromQueue([songOne, songTwo], initialIndex: 0);
+        await tester.pump();
+
+        var parentBuilds = 0;
+        await tester.pumpWidget(
+          wrapWithProviders(
+            playerVm: vm,
+            theme: AppTheme.darkTheme,
+            child: StatefulBuilder(
+              builder: (context, _) {
+                parentBuilds++;
+                return const Scaffold(
+                  bottomNavigationBar: PersistentMiniPlayerDock(),
+                  body: SizedBox.expand(),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pump();
+        final initialParentBuilds = parentBuilds;
+
+        // Position tick updates scrubber progress without rebuilding parent Scaffold body
+        await vm.seek(const Duration(minutes: 2));
+        await tester.pump();
+        expect(parentBuilds, equals(initialParentBuilds));
+        final indicator = tester.widget<LinearProgressIndicator>(
+          find.byType(LinearProgressIndicator),
+        );
+        expect(indicator.value, greaterThan(0.4));
+
+        // Swipe left -> skipNext to songTwo
+        await tester.fling(find.byType(MiniPlayer), const Offset(-300, 0), 800);
+        await tester.pumpAndSettle();
+        expect(vm.currentSong?.id, equals(songTwo.id));
+
+        // Swipe right -> skipPrevious back to songOne
+        await tester.fling(find.byType(MiniPlayer), const Offset(300, 0), 800);
+        await tester.pumpAndSettle();
+        expect(vm.currentSong?.id, equals(songOne.id));
+      },
+    );
+
+    testWidgets(
+      'PersistentMiniPlayerDock renders on CollectionDetailScreen, LikedSongsScreen, AlbumDetailScreen, and ArtistDetailScreen when playing',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final vm = createViewModel();
+        final repo = _StubAudioRepository();
+        final libVm = LibraryViewModel(
+          storageDatasource: StorageDatasourceImpl(),
+        );
+        addTearDown(() {
+          vm.dispose();
+          libVm.dispose();
+        });
+
+        await vm.playFromQueue([songOne, songTwo], initialIndex: 0);
+
+        const quickItem = QuickAccessItem(
+          id: 'test_mix',
+          title: 'Daily Mix',
+          subtitle: 'Mix',
+          iconKey: 'daily_mix_1',
+          songs: [songTwo],
+        );
+        const testAlbum = AlbumModel(
+          id: 'alb_1',
+          title: 'Test Album',
+          subtitle: 'Sid Sriram',
+          artist: 'Sid Sriram',
+          year: '2024',
+          language: 'telugu',
+          thumbnailUrl: '',
+          songCount: 1,
+        );
+        const testArtist = ArtistModel(
+          id: 'art_1',
+          name: 'Sid Sriram',
+          role: 'Artist',
+          thumbnailUrl: '',
+        );
+
+        for (final screen in [
+          CollectionDetailScreen(
+            item: quickItem,
+            fallbackIcon: Icons.music_note,
+          ),
+          const LikedSongsScreen(),
+          const AlbumDetailScreen(album: testAlbum, initialTracks: [songTwo]),
+          const ArtistDetailScreen(artist: testArtist),
+        ]) {
+          await tester.pumpWidget(
+            MultiProvider(
+              providers: [
+                Provider<AudioRepository>.value(value: repo),
+                ChangeNotifierProvider<AudioPlayerViewModel>.value(value: vm),
+                ChangeNotifierProvider<LibraryViewModel>.value(value: libVm),
+                ChangeNotifierProvider<ThemeViewModel>(
+                  create: (_) => ThemeViewModel(),
+                ),
+              ],
+              child: MaterialApp(theme: AppTheme.darkTheme, home: screen),
+            ),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+
+          expect(find.byType(PersistentMiniPlayerDock), findsOneWidget);
+          expect(find.byType(MiniPlayer), findsOneWidget);
+          expect(find.text(songOne.title), findsOneWidget);
+        }
+      },
+    );
   });
 }
