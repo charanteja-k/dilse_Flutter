@@ -331,8 +331,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               size: context.sizes.iconMd,
                             ),
                             tooltip: 'Track Options',
-                            onPressed: () =>
-                                SongOptionsBottomSheet.show(context, shownSong),
+                            onPressed: () => SongOptionsBottomSheet.show(
+                              context,
+                              shownSong,
+                              sheetContext: SongOptionsContext.player,
+                            ),
                           ),
                         ],
                       ),
@@ -810,7 +813,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           _BorderlessScaleButton(
                             onTap: () {
                               HapticFeedback.lightImpact();
-                              SongOptionsBottomSheet.show(context, shownSong);
+                              SongOptionsBottomSheet.show(
+                                context,
+                                shownSong,
+                                sheetContext: SongOptionsContext.player,
+                              );
                             },
                             child: Container(
                               width: context.sizes.playerControlPillSize,

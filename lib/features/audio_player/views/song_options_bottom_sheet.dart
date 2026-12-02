@@ -1,679 +1,821 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+
 import '../../../core/extensions/context_extensions.dart';
-import '../../../core/theme/theme_viewmodel.dart';
+import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/song_model.dart';
+import '../../downloads/viewmodels/downloads_viewmodel.dart';
+import '../../library/viewmodels/library_viewmodel.dart';
+import '../../search/views/album_detail_screen.dart';
+import '../../search/views/artist_detail_screen.dart';
 import '../viewmodels/audio_player_viewmodel.dart';
-import 'equalizer_bottom_sheet.dart';
+import '../viewmodels/song_actions_viewmodel.dart';
 
-/// Modal sheet exposing track specs, artwork style toggles, and metadata actions.
-class SongOptionsBottomSheet extends StatelessWidget {
+/// Identifies which screen triggered the contextual More options sheet so the
+/// exact requested set of actions is shown without clutter.
+enum SongOptionsContext {
+  /// Now-Playing screen: Add to Playlist, Visit Album, Visit Artist, Download.
+  player,
+
+  /// Search results, Home carousels, and Library/Detail tracklists:
+  /// Play, Play Next, Add to Queue, Add to Playlist, Visit Album, Visit Artist, Download.
+  browse,
+
+  /// Queue row: Play Next, Add to Playlist, Visit Album, Visit Artist, Download, Remove from Queue.
+  queue,
+}
+
+enum _SheetStep { actions, addToPlaylist, pickArtist }
+
+/// Apple-minimalist monochrome track action sheet with smooth animated transitions
+/// between primary track actions, inline playlist creation/selection, and multi-artist picker.
+/// Strictly adheres to AGENTS.md Invariants 1-4.
+class SongOptionsBottomSheet extends StatefulWidget {
   final SongModel song;
+  final SongOptionsContext sheetContext;
+  final int? queueIndex;
 
-  const SongOptionsBottomSheet({super.key, required this.song});
+  const SongOptionsBottomSheet({
+    super.key,
+    required this.song,
+    this.sheetContext = SongOptionsContext.browse,
+    this.queueIndex,
+  });
 
-  static Future<void> show(BuildContext context, SongModel song) {
+  static Future<void> show(
+    BuildContext context,
+    SongModel song, {
+    SongOptionsContext sheetContext = SongOptionsContext.browse,
+    int? queueIndex,
+  }) {
     HapticFeedback.lightImpact();
-    return showModalBottomSheet(
+    return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => SongOptionsBottomSheet(song: song),
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 280),
+        reverseDuration: Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      ),
+      builder: (_) => SongOptionsBottomSheet(
+        song: song,
+        sheetContext: sheetContext,
+        queueIndex: queueIndex,
+      ),
     );
   }
 
+  @override
+  State<SongOptionsBottomSheet> createState() => _SongOptionsBottomSheetState();
+}
+
+class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
+  _SheetStep _step = _SheetStep.actions;
+  bool _showNewPlaylistInput = false;
+  bool _isCreatingPlaylist = false;
+  late final TextEditingController _playlistNameController;
+
+  @override
+  void initState() {
+    super.initState();
+    _playlistNameController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _playlistNameController.dispose();
+    super.dispose();
+  }
+
   String _formatDuration(Duration d) {
+    if (d <= Duration.zero) return '';
     final minutes = d.inMinutes.remainder(60);
     final seconds = (d.inSeconds.remainder(60)).toString().padLeft(2, '0');
     return '$minutes:$seconds';
   }
 
+  Future<void> _handleVisitAlbum(BuildContext context) async {
+    final actionsVm = context.read<SongActionsViewModel?>();
+    if (actionsVm == null) return;
+    final navigator = Navigator.of(context);
+    final album = await actionsVm.resolveAlbumForSong(widget.song);
+    if (!context.mounted) return;
+    if (album == null) {
+      DilSeNotification.info(
+        context,
+        'Album not found',
+        subtitle: widget.song.album,
+      );
+      return;
+    }
+    navigator.pop();
+    navigator.push(
+      MaterialPageRoute(builder: (_) => AlbumDetailScreen(album: album)),
+    );
+  }
+
+  Future<void> _handleVisitArtistName(
+    BuildContext context,
+    String artistName,
+  ) async {
+    final actionsVm = context.read<SongActionsViewModel?>();
+    if (actionsVm == null) return;
+    final navigator = Navigator.of(context);
+    final artist = await actionsVm.resolveArtistByName(artistName);
+    if (!context.mounted) return;
+    if (artist == null) {
+      DilSeNotification.info(
+        context,
+        'Artist profile unavailable',
+        subtitle: artistName,
+      );
+      return;
+    }
+    navigator.pop();
+    navigator.push(
+      MaterialPageRoute(builder: (_) => ArtistDetailScreen(artist: artist)),
+    );
+  }
+
+  Future<void> _handleDownload(BuildContext context) async {
+    final downloadsVm = context.read<DownloadsViewModel?>();
+    if (downloadsVm == null) return;
+    final result = await downloadsVm.downloadSong(widget.song);
+    if (!context.mounted) return;
+    if (result.success) {
+      DilSeNotification.success(
+        context,
+        result.message,
+      );
+    } else {
+      DilSeNotification.info(
+        context,
+        result.message,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final player = context.watch<AudioPlayerViewModel>();
-    final isLiked = player.isLiked(song.id);
-    final isVinyl = player.artworkStyle == ArtworkStyle.vinyl;
-    final isWaveform = player.scrubberStyle == ScrubberStyle.waveform;
+    final colors = context.colors;
+    final spacing = context.spacing;
+    final radius = context.radius;
+    final sizes = context.sizes;
 
-    return Container(
+    return Padding(
       padding: EdgeInsets.only(
-        top: context.spacing.sm,
-        bottom: context.spacing.xl,
+        bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
-      decoration: BoxDecoration(
-        color: context.colors.floatingDockSurface.withAlpha(248),
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(context.radius.sheet),
+      child: Container(
+        padding: EdgeInsets.only(
+          top: spacing.sm,
+          bottom: spacing.xl,
         ),
-        border: Border.all(
-          color: context.colors.solidMatteBorder,
-          width: context.sizes.borderThin,
+        decoration: BoxDecoration(
+          color: colors.oledBackground,
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(radius.sheet),
+          ),
+          border: Border.all(
+            color: colors.solidMatteBorder,
+            width: sizes.borderThin,
+          ),
         ),
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-          children: [
-            // Drag handle pill
-            Container(
-              width: context.sizes.heroCardWidth * 0.15,
-              height: context.spacing.xxs,
-              decoration: BoxDecoration(
-                color: context.colors.textSecondary.withAlpha(80),
-                borderRadius: context.radius.asBorderRadiusFull,
-              ),
-            ),
-            SizedBox(height: context.spacing.md),
-
-            // Track Header Card
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
-              child: Row(
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  ClipRRect(
-                    borderRadius: context.radius.asBorderRadiusMd,
-                    child: Container(
-                      width: context.sizes.avatarLg,
-                      height: context.sizes.avatarLg,
-                      color: context.colors.cardDarkSurface,
-                      child: song.thumbnailUrl.isNotEmpty
-                          ? Image.network(
-                              song.thumbnailUrl,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) => Icon(
-                                Icons.music_note,
-                                color: context.colors.textSecondary,
-                                size: context.sizes.iconLg,
-                              ),
-                            )
-                          : Icon(
-                              Icons.music_note,
-                              color: context.colors.textSecondary,
-                              size: context.sizes.iconLg,
-                            ),
-                    ),
-                  ),
-                  SizedBox(width: context.spacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          song.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.titleLarge,
-                        ),
-                        SizedBox(height: context.spacing.xxs),
-                        Text(
-                          song.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.bodyMedium,
-                        ),
-                        SizedBox(height: context.spacing.xxs),
-                        Text(
-                          '${song.album} • ${_formatDuration(song.duration)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.captionMuted,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(height: context.spacing.md),
-
-            // Specs Banner
-            Container(
-              margin: EdgeInsets.symmetric(horizontal: context.spacing.md),
-              padding: EdgeInsets.symmetric(
-                horizontal: context.spacing.md,
-                vertical: context.spacing.sm,
-              ),
-              decoration: BoxDecoration(
-                color: context.colors.cardDarkSurface,
-                borderRadius: context.radius.asBorderRadiusMd,
-                border: Border.all(
-                  color: context.colors.solidMatteBorder,
-                  width: context.sizes.borderThin,
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _SpecPill(
-                    icon: Icons.high_quality_rounded,
-                    label: 'Bitrate',
-                    value: song.bitrate.isNotEmpty ? song.bitrate : '320kbps',
-                  ),
-                  _SpecPill(
-                    icon: Icons.multitrack_audio_rounded,
-                    label: 'Codec',
-                    value: 'AAC / MP4',
-                  ),
-                  _SpecPill(
-                    icon: Icons.cloud_done_rounded,
-                    label: 'CDN Node',
-                    value: 'Cloudflare V8',
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(height: context.spacing.md),
-
-            // Action: Like / Unlike
-            ListTile(
-              leading: Icon(
-                isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                color: isLiked ? context.colors.textPrimary : context.colors.textSecondary,
-                size: context.sizes.iconMd,
-              ),
-              title: Text(
-                isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs',
-                style: context.typography.titleMedium,
-              ),
-              onTap: () {
-                HapticFeedback.lightImpact();
-                context.read<AudioPlayerViewModel>().toggleLike(song);
-              },
-            ),
-
-            // Action: Toggle UI Theme (Dark Mode <-> Light Mode)
-            Consumer<ThemeViewModel>(
-              builder: (context, themeVm, _) {
-                final isDark = themeVm.isDarkMode;
-                return ListTile(
-                  leading: Icon(
-                    isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                    color: context.colors.textPrimary,
-                    size: context.sizes.iconMd,
-                  ),
-                  title: Text(
-                    isDark ? 'Switch to Light Theme' : 'Switch to Dark Theme',
-                    style: context.typography.titleMedium,
-                  ),
-                  subtitle: Text(
-                    isDark ? 'Current: OLED Dark Mode' : 'Current: Clean Light Mode',
-                    style: context.typography.captionMuted,
-                  ),
-                  trailing: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        themeVm.toggleTheme();
-                      },
-                      borderRadius: context.radius.asBorderRadiusFull,
-                      child: Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: context.spacing.sm,
-                          vertical: context.spacing.xs,
-                        ),
-                        decoration: BoxDecoration(
-                          color: context.colors.cardDarkSurface,
-                          borderRadius: context.radius.asBorderRadiusFull,
-                          border: Border.all(
-                            color: context.colors.solidMatteBorder,
-                            width: context.sizes.borderThin,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              isDark ? 'Light' : 'Dark',
-                              style: context.typography.captionMuted.copyWith(
-                                color: context.colors.textPrimary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            SizedBox(width: context.spacing.xxs),
-                            Icon(
-                              isDark ? Icons.wb_sunny_outlined : Icons.nightlight_round,
-                              color: context.colors.textPrimary,
-                              size: context.sizes.iconSm,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    themeVm.toggleTheme();
-                  },
-                );
-              },
-            ),
-
-            // Action: Switch Queue Mode
-            ListTile(
-              leading: Icon(
-                _getQueueModeIcon(player.queueMode),
-                color: context.colors.textPrimary,
-                size: context.sizes.iconMd,
-              ),
-              title: Text(
-                'Switch Queue Mode',
-                style: context.typography.titleMedium,
-              ),
-              subtitle: Text(
-                'Current: ${_getQueueModeTitle(player.queueMode)} (${_getQueueModeRatio(player.queueMode)})',
-                style: context.typography.captionMuted,
-              ),
-              trailing: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    context.read<AudioPlayerViewModel>().cycleQueueMode();
-                  },
-                  borderRadius: context.radius.asBorderRadiusFull,
-                  child: Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: context.spacing.sm,
-                      vertical: context.spacing.xs,
-                    ),
+                  // Drag handle pill
+                  Container(
+                    width: sizes.avatarMd,
+                    height: spacing.xs,
                     decoration: BoxDecoration(
-                      color: context.colors.cardDarkSurface,
-                      borderRadius: context.radius.asBorderRadiusFull,
-                      border: Border.all(
-                        color: context.colors.solidMatteBorder,
-                        width: context.sizes.borderThin,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Switch',
-                          style: context.typography.captionMuted.copyWith(
-                            color: context.colors.textPrimary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        SizedBox(width: context.spacing.xxs),
-                        Icon(
-                          Icons.swap_horiz_rounded,
-                          color: context.colors.textPrimary,
-                          size: context.sizes.iconSm,
-                        ),
-                      ],
+                      color: colors.textSecondary.withAlpha(90),
+                      borderRadius: radius.asBorderRadiusFull,
                     ),
                   ),
-                ),
-              ),
-              onTap: () {
-                HapticFeedback.lightImpact();
-                context.read<AudioPlayerViewModel>().cycleQueueMode();
-              },
-            ),
+                  SizedBox(height: spacing.md),
 
-            // Horizontal Mode Pills for quick direct access
-            Padding(
-              padding: EdgeInsets.only(
-                left: context.spacing.md,
-                right: context.spacing.md,
-                bottom: context.spacing.xs,
-              ),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: Row(
-                  children: [
-                    _buildModeChip(
-                      context: context,
-                      label: '60 / 40',
-                      icon: Icons.tune_rounded,
-                      mode: QueueMode.mix6040,
-                      activeMode: player.queueMode,
+                  // Track Header
+                  _buildHeader(context),
+                  SizedBox(height: spacing.sm),
+                  Divider(
+                    color: colors.solidMatteBorder,
+                    height: sizes.borderThin,
+                  ),
+
+                  // Smooth animated sub-sheet step switcher
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, anim) {
+                        return FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, 0.06),
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: _buildStepBody(context),
                     ),
-                    SizedBox(width: context.spacing.xs),
-                    _buildModeChip(
-                      context: context,
-                      label: 'AI Queue',
-                      icon: Icons.auto_awesome_rounded,
-                      mode: QueueMode.aiQueue,
-                      activeMode: player.queueMode,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) {
+    final song = widget.song;
+    final colors = context.colors;
+    final spacing = context.spacing;
+    final sizes = context.sizes;
+    final typography = context.typography;
+    final durStr = _formatDuration(song.duration);
+    final albumSub = durStr.isNotEmpty
+        ? '${song.album} • $durStr'
+        : song.album;
+
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: spacing.md),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: context.radius.asBorderRadiusMd,
+            child: Container(
+              width: sizes.avatarMd + spacing.sm,
+              height: sizes.avatarMd + spacing.sm,
+              color: colors.cardDarkSurface,
+              child: song.thumbnailUrl.isNotEmpty
+                  ? Image.network(
+                      song.thumbnailUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Icon(
+                        Icons.music_note_rounded,
+                        color: colors.textSecondary,
+                        size: sizes.iconMd,
+                      ),
+                    )
+                  : Icon(
+                      Icons.music_note_rounded,
+                      color: colors.textSecondary,
+                      size: sizes.iconMd,
                     ),
-                    SizedBox(width: context.spacing.xs),
-                    _buildModeChip(
-                      context: context,
-                      label: 'Single Language',
-                      icon: Icons.lock_outline_rounded,
-                      mode: QueueMode.singleLanguage,
-                      activeMode: player.queueMode,
-                    ),
-                  ],
-                ),
-              ),
             ),
-
-            // Action: Toggle Artwork Style
-            ListTile(
-              leading: Icon(
-                isVinyl ? Icons.album_rounded : Icons.image_rounded,
-                color: context.colors.textPrimary,
-                size: context.sizes.iconMd,
-              ),
-              title: Text(
-                isVinyl ? 'Switch to Card Artwork' : 'Switch to Vinyl Record Mode',
-                style: context.typography.titleMedium,
-              ),
-              subtitle: Text(
-                isVinyl ? 'Current: Rotating Vinyl Disc' : 'Current: Classic Card Art',
-                style: context.typography.captionMuted,
-              ),
-              onTap: () {
-                HapticFeedback.lightImpact();
-                context.read<AudioPlayerViewModel>().toggleArtworkStyle();
-              },
+          ),
+          SizedBox(width: spacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  song.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: typography.titleLarge,
+                ),
+                SizedBox(height: spacing.xxs),
+                Text(
+                  song.artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: typography.bodyMedium,
+                ),
+                if (albumSub.trim().isNotEmpty) ...[
+                  SizedBox(height: spacing.xxs),
+                  Text(
+                    albumSub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: typography.captionMuted,
+                  ),
+                ],
+              ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
 
-            // Action: Toggle Scrubber Style
-            ListTile(
-              leading: Icon(
-                isWaveform ? Icons.linear_scale_rounded : Icons.graphic_eq_rounded,
-                color: context.colors.textPrimary,
-                size: context.sizes.iconMd,
-              ),
-              title: Text(
-                isWaveform ? 'Switch to Minimalist Pill Scrubber' : 'Switch to Waveform Scrubber',
-                style: context.typography.titleMedium,
-              ),
-              subtitle: Text(
-                isWaveform ? 'Current: Monochrome Waveform' : 'Current: Apple Expanding Pill',
-                style: context.typography.captionMuted,
-              ),
-              onTap: () {
-                HapticFeedback.lightImpact();
-                context.read<AudioPlayerViewModel>().toggleScrubberStyle();
-              },
-            ),
+  Widget _buildStepBody(BuildContext context) {
+    switch (_step) {
+      case _SheetStep.actions:
+        return _buildActionsList(context);
+      case _SheetStep.addToPlaylist:
+        return _buildPlaylistPicker(context);
+      case _SheetStep.pickArtist:
+        return _buildArtistPicker(context);
+    }
+  }
 
-            // Action: Crossfade Transitions, AI Song Sync & Overlap Duration
-            ListTile(
-              leading: Icon(
-                Icons.merge_type_rounded,
-                color: context.colors.textPrimary,
-                size: context.sizes.iconMd,
-              ),
-              title: Text(
-                'Crossfade Tracks',
-                style: context.typography.titleMedium,
-              ),
-              subtitle: Text(
-                player.crossfadeEnabled
-                    ? (player.smartCrossfadeEnabled
-                        ? 'AI Sync active • Exact vocal & beat transitions'
-                        : 'Equal-power ${player.crossfadeSeconds}s overlap without gaps')
-                    : 'Off • 0ms standby gapless handoff active',
-                style: context.typography.captionMuted,
-              ),
-              trailing: _buildMonochromeSwitch(
-                context: context,
-                value: player.crossfadeEnabled,
-                onChanged: (val) {
-                  HapticFeedback.lightImpact();
-                  context.read<AudioPlayerViewModel>().setCrossfadeEnabled(val);
-                },
-              ),
-              onTap: () {
-                HapticFeedback.lightImpact();
-                context.read<AudioPlayerViewModel>().toggleCrossfade();
-              },
-            ),
+  Widget _buildActionsList(BuildContext context) {
+    final player = context.watch<AudioPlayerViewModel?>();
+    final downloadsVm = context.watch<DownloadsViewModel?>();
+    final actionsVm = context.watch<SongActionsViewModel?>();
 
-            if (player.crossfadeEnabled) ...[
-              ListTile(
-                contentPadding: EdgeInsets.only(
-                  left: context.spacing.xl,
-                  right: context.spacing.md,
-                ),
-                leading: Icon(
-                  Icons.auto_awesome_rounded,
-                  color: context.colors.textPrimary,
-                  size: context.sizes.iconSm,
-                ),
-                title: Text(
-                  'AI Song Sync Mode',
-                  style: context.typography.titleMedium,
-                ),
-                subtitle: Text(
-                  player.smartCrossfadeEnabled
-                      ? (player.currentTransitionPlan?.syncSummary ??
-                          'Locks transitions to vocal exits, intros & beat bars')
-                      : 'Off • Fixed ${player.crossfadeSeconds}s timer',
-                  style: context.typography.captionMuted,
-                ),
-                trailing: _buildMonochromeSwitch(
-                  context: context,
-                  value: player.smartCrossfadeEnabled,
-                  onChanged: (val) {
+    final song = widget.song;
+    final ctx = widget.sheetContext;
+    final showAlbum = actionsVm?.hasAlbumTarget(song) ??
+        (song.album.trim().isNotEmpty &&
+            song.album.trim().toLowerCase() != 'dilse' &&
+            song.album.trim().toLowerCase() != 'dilse vault');
+    final artists = actionsVm?.extractArtistNames(song) ??
+        (song.artist.trim().isNotEmpty ? [song.artist.trim()] : const []);
+    final isDownloaded = downloadsVm?.isDownloaded(song.id) ?? false;
+    final isDownloading = downloadsVm?.isDownloading(song.id) ?? false;
+    final isResolvingAlbum = actionsVm?.isResolvingAlbum ?? false;
+    final isResolvingArtist = actionsVm?.isResolvingArtist ?? false;
+
+    final isLiveRadio = player?.isLiveRadioMode ?? false;
+    final isCurrentQueueRow = widget.queueIndex != null &&
+        player != null &&
+        widget.queueIndex == player.currentIndex;
+
+    return Column(
+      key: const ValueKey('sheet_actions'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (ctx == SongOptionsContext.browse)
+          _ActionRow(
+            icon: Icons.play_arrow_rounded,
+            label: 'Play',
+            onTap: () {
+              HapticFeedback.lightImpact();
+              Navigator.of(context).pop();
+              player?.playSong(song);
+            },
+          ),
+        if ((ctx == SongOptionsContext.browse ||
+                (ctx == SongOptionsContext.queue && !isCurrentQueueRow)) &&
+            !isLiveRadio)
+          _ActionRow(
+            icon: Icons.playlist_play_rounded,
+            label: 'Play Next',
+            onTap: () async {
+              HapticFeedback.lightImpact();
+              final nav = Navigator.of(context);
+              final ok = await player?.playNext(song) ?? false;
+              if (!context.mounted) return;
+              nav.pop();
+              if (ok) {
+                DilSeNotification.info(
+                  context,
+                  'Playing next',
+                  subtitle: song.title,
+                );
+              }
+            },
+          ),
+        if (ctx == SongOptionsContext.browse && !isLiveRadio)
+          _ActionRow(
+            icon: Icons.queue_music_rounded,
+            label: 'Add to Queue',
+            onTap: () async {
+              HapticFeedback.lightImpact();
+              final nav = Navigator.of(context);
+              final ok = await player?.addToQueue(song) ?? false;
+              if (!context.mounted) return;
+              nav.pop();
+              if (ok) {
+                DilSeNotification.info(
+                  context,
+                  'Added to queue',
+                  subtitle: song.title,
+                );
+              }
+            },
+          ),
+        _ActionRow(
+          icon: Icons.playlist_add_rounded,
+          label: 'Add to Playlist',
+          trailing: Icon(
+            Icons.chevron_right_rounded,
+            color: context.colors.textSecondary,
+            size: context.sizes.iconSm,
+          ),
+          onTap: () {
+            HapticFeedback.lightImpact();
+            setState(() {
+              _step = _SheetStep.addToPlaylist;
+              _showNewPlaylistInput = false;
+            });
+          },
+        ),
+        if (showAlbum)
+          _ActionRow(
+            icon: Icons.album_rounded,
+            label: 'Visit Album',
+            subtitle: song.album,
+            isBusy: isResolvingAlbum,
+            onTap: isResolvingAlbum
+                ? null
+                : () {
                     HapticFeedback.lightImpact();
-                    context
-                        .read<AudioPlayerViewModel>()
-                        .setSmartCrossfadeEnabled(val);
+                    _handleVisitAlbum(context);
                   },
-                ),
-                onTap: () {
+          ),
+        if (artists.isNotEmpty)
+          _ActionRow(
+            icon: Icons.person_rounded,
+            label: 'Visit Artist',
+            subtitle: artists.join(', '),
+            isBusy: isResolvingArtist,
+            trailing: artists.length > 1
+                ? Icon(
+                    Icons.chevron_right_rounded,
+                    color: context.colors.textSecondary,
+                    size: context.sizes.iconSm,
+                  )
+                : null,
+            onTap: isResolvingArtist
+                ? null
+                : () {
+                    HapticFeedback.lightImpact();
+                    if (artists.length == 1) {
+                      _handleVisitArtistName(context, artists.first);
+                    } else {
+                      setState(() => _step = _SheetStep.pickArtist);
+                    }
+                  },
+          ),
+        _ActionRow(
+          icon: isDownloaded
+              ? Icons.download_done_rounded
+              : Icons.download_rounded,
+          label: isDownloading
+              ? 'Downloading...'
+              : (isDownloaded ? 'Downloaded Offline' : 'Download'),
+          isBusy: isDownloading,
+          onTap: isDownloading
+              ? null
+              : () {
                   HapticFeedback.lightImpact();
-                  context.read<AudioPlayerViewModel>().toggleSmartCrossfade();
+                  _handleDownload(context);
+                },
+        ),
+        if (ctx == SongOptionsContext.queue &&
+            widget.queueIndex != null &&
+            !isLiveRadio)
+          _ActionRow(
+            icon: Icons.remove_circle_outline_rounded,
+            label: 'Remove from Queue',
+            isDestructive: true,
+            onTap: () {
+              HapticFeedback.lightImpact();
+              player?.removeQueueTrack(widget.queueIndex!);
+              Navigator.of(context).pop();
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildPlaylistPicker(BuildContext context) {
+    final libraryVm = context.watch<LibraryViewModel?>();
+    final playlists = libraryVm?.playlists ?? const [];
+    final colors = context.colors;
+    final spacing = context.spacing;
+    final sizes = context.sizes;
+    final radius = context.radius;
+    final typography = context.typography;
+
+    return Column(
+      key: const ValueKey('sheet_playlists'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: spacing.sm,
+            vertical: spacing.xs,
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                icon: Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  color: colors.textPrimary,
+                  size: sizes.iconSm,
+                ),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  setState(() => _step = _SheetStep.actions);
                 },
               ),
-              Padding(
-                padding: EdgeInsets.only(
-                  left: context.spacing.lg,
-                  right: context.spacing.lg,
-                  bottom: context.spacing.xs,
+              Expanded(
+                child: Text(
+                  'Add to Playlist',
+                  style: typography.titleLarge,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Overlap Duration',
-                          style: context.typography.captionMuted,
-                        ),
-                        Text(
-                          player.smartCrossfadeEnabled &&
-                                  player.currentTransitionPlan != null
-                              ? 'AI ${(player.currentTransitionPlan!.fadeDuration.inMilliseconds / 1000).toStringAsFixed(1)}s (${player.crossfadeSeconds}s base)'
-                              : '${player.crossfadeSeconds}s',
-                          style: context.typography.titleMedium,
-                        ),
-                      ],
-                    ),
-                    SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        activeTrackColor: context.colors.textPrimary,
-                        inactiveTrackColor: context.colors.solidMatteBorder,
-                        thumbColor: context.colors.textPrimary,
-                        overlayColor: context.colors.textPrimary.withAlpha(32),
-                        trackHeight: context.sizes.playerProgressTrackThin,
-                      ),
-                      child: Slider(
-                        value: player.crossfadeSeconds.toDouble(),
-                        min: 1,
-                        max: 12,
-                        divisions: 11,
-                        onChanged: (val) {
-                          context
-                              .read<AudioPlayerViewModel>()
-                              .setCrossfadeSeconds(val.round());
-                        },
-                      ),
-                    ),
-                  ],
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  setState(() => _showNewPlaylistInput = !_showNewPlaylistInput);
+                },
+                icon: Icon(
+                  _showNewPlaylistInput ? Icons.close_rounded : Icons.add_rounded,
+                  color: colors.textPrimary,
+                  size: sizes.iconSm,
+                ),
+                label: Text(
+                  _showNewPlaylistInput ? 'Cancel' : 'New',
+                  style: typography.titleMedium.copyWith(
+                    color: colors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
-
-            // Action: Equalizer
-            ListTile(
-              leading: Icon(
-                Icons.tune_rounded,
-                color: context.colors.textPrimary,
-                size: context.sizes.iconMd,
-              ),
-              title: Text(
-                'Audio Equalizer',
-                style: context.typography.titleMedium,
-              ),
-              subtitle: Text(
-                'Active: ${player.activeEqualizerPreset}',
-                style: context.typography.captionMuted,
-              ),
-              onTap: () {
-                Navigator.of(context).maybePop();
-                EqualizerBottomSheet.show(context);
-              },
-            ),
-          ],
-        ),
-      ),
-      ),
-      ),
-    );
-  }
-
-  Widget _buildMonochromeSwitch({
-    required BuildContext context,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return Switch(
-      value: value,
-      activeThumbColor: context.colors.oledBackground,
-      activeTrackColor: context.colors.textPrimary,
-      inactiveThumbColor: context.colors.textSecondary,
-      inactiveTrackColor: context.colors.cardDarkSurface,
-      onChanged: onChanged,
-    );
-  }
-
-  Widget _buildModeChip({
-    required BuildContext context,
-    required String label,
-    required IconData icon,
-    required QueueMode mode,
-    required QueueMode activeMode,
-  }) {
-    final isActive = mode == activeMode;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        context.read<AudioPlayerViewModel>().setQueueMode(mode);
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: EdgeInsets.symmetric(
-          horizontal: context.spacing.sm,
-          vertical: context.spacing.xs,
-        ),
-        decoration: BoxDecoration(
-          color: isActive
-              ? context.colors.textPrimary
-              : context.colors.cardDarkSurface,
-          borderRadius: context.radius.asBorderRadiusFull,
-          border: Border.all(
-            color: isActive
-                ? context.colors.textPrimary
-                : context.colors.solidMatteBorder,
-            width: context.sizes.borderThin,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: context.sizes.iconSm,
-              color: isActive
-                  ? context.colors.oledBackground
-                  : context.colors.textSecondary,
+        if (_showNewPlaylistInput)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              spacing.md,
+              spacing.xs,
+              spacing.md,
+              spacing.sm,
             ),
-            SizedBox(width: context.spacing.xxs),
-            Text(
-              label,
-              style: context.typography.captionMuted.copyWith(
-                color: isActive
-                    ? context.colors.oledBackground
-                    : context.colors.textPrimary,
-                fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _playlistNameController,
+                    autofocus: true,
+                    maxLength: 120,
+                    buildCounter: (
+                      _, {
+                      required currentLength,
+                      required isFocused,
+                      maxLength,
+                    }) =>
+                        null,
+                    style: typography.bodyLarge.copyWith(
+                      color: colors.textPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Playlist name...',
+                      hintStyle: typography.bodyMedium.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                      filled: true,
+                      fillColor: colors.cardDarkSurface,
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: spacing.md,
+                        vertical: spacing.sm,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: radius.asBorderRadiusMd,
+                        borderSide: BorderSide(
+                          color: colors.solidMatteBorder,
+                          width: sizes.borderThin,
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: radius.asBorderRadiusMd,
+                        borderSide: BorderSide(
+                          color: colors.solidMatteBorder,
+                          width: sizes.borderThin,
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: radius.asBorderRadiusMd,
+                        borderSide: BorderSide(
+                          color: colors.textPrimary,
+                          width: sizes.borderThin,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(width: spacing.sm),
+                ElevatedButton(
+                  onPressed: _isCreatingPlaylist || libraryVm == null
+                      ? null
+                      : () async {
+                          final name = _playlistNameController.text.trim();
+                          if (name.isEmpty) return;
+                          setState(() => _isCreatingPlaylist = true);
+                          final created =
+                              await libraryVm.createPlaylistWithSongs(
+                            name,
+                            [widget.song],
+                          );
+                          if (!context.mounted) return;
+                          setState(() => _isCreatingPlaylist = false);
+                          if (created != null) {
+                            Navigator.of(context).pop();
+                            DilSeNotification.success(
+                              context,
+                              'Added to ${created.title}',
+                              subtitle: widget.song.title,
+                            );
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: colors.textPrimary,
+                    foregroundColor: colors.oledBackground,
+                    elevation: 0,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: spacing.md,
+                      vertical: spacing.sm,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: radius.asBorderRadiusMd,
+                    ),
+                  ),
+                  child: Text(
+                    'Create',
+                    style: typography.titleMedium.copyWith(
+                      color: colors.oledBackground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        if (playlists.isEmpty && !_showNewPlaylistInput)
+          Padding(
+            padding: spacing.insetsLg,
+            child: Text(
+              'No playlists yet — tap "+ New" above to create one.',
+              style: typography.bodyMedium,
+              textAlign: TextAlign.center,
+            ),
+          )
+        else
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: sizes.heroCardHeight * 1.45),
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: playlists.length,
+              itemBuilder: (context, idx) {
+                final pl = playlists[idx];
+                final alreadyIn = pl.songs.any((s) => s.id == widget.song.id);
+                return ListTile(
+                  leading: Icon(
+                    alreadyIn
+                        ? Icons.check_circle_rounded
+                        : Icons.queue_music_rounded,
+                    color: alreadyIn ? colors.textPrimary : colors.textSecondary,
+                    size: sizes.iconMd,
+                  ),
+                  title: Text(pl.title, style: typography.titleMedium),
+                  subtitle: Text(
+                    '${pl.songs.length} tracks',
+                    style: typography.captionMuted,
+                  ),
+                  onTap: libraryVm == null
+                      ? null
+                      : () async {
+                          HapticFeedback.lightImpact();
+                          await libraryVm.addSongToPlaylist(pl.id, widget.song);
+                          if (!context.mounted) return;
+                          Navigator.of(context).pop();
+                          DilSeNotification.success(
+                            context,
+                            alreadyIn
+                                ? 'Already in ${pl.title}'
+                                : 'Added to ${pl.title}',
+                            subtitle: widget.song.title,
+                          );
+                        },
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 
-  IconData _getQueueModeIcon(QueueMode mode) {
-    switch (mode) {
-      case QueueMode.mix6040:
-        return Icons.tune_rounded;
-      case QueueMode.aiQueue:
-        return Icons.auto_awesome_rounded;
-      case QueueMode.singleLanguage:
-        return Icons.lock_outline_rounded;
-    }
-  }
+  Widget _buildArtistPicker(BuildContext context) {
+    final actionsVm = context.watch<SongActionsViewModel?>();
+    final artists = actionsVm?.extractArtistNames(widget.song) ?? const [];
+    final isResolving = actionsVm?.isResolvingArtist ?? false;
 
-  String _getQueueModeTitle(QueueMode mode) {
-    switch (mode) {
-      case QueueMode.mix6040:
-        return '60 / 40';
-      case QueueMode.aiQueue:
-        return 'AI Queue';
-      case QueueMode.singleLanguage:
-        return 'Single Language';
-    }
-  }
-
-  String _getQueueModeRatio(QueueMode mode) {
-    switch (mode) {
-      case QueueMode.mix6040:
-        return '60% Discovery / 40% Taste';
-      case QueueMode.aiQueue:
-        return 'Pure Google ML Radio';
-      case QueueMode.singleLanguage:
-        return '100% Native Radio';
-    }
-  }
-}
-
-class _SpecPill extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-
-  const _SpecPill({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
     return Column(
+      key: const ValueKey('sheet_artists'),
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, color: context.colors.textPrimary, size: context.sizes.iconSm),
-        SizedBox(height: context.spacing.xxs),
-        Text(value, style: context.typography.titleMedium.copyWith(fontSize: 12.0)),
-        Text(label, style: context.typography.captionMuted.copyWith(fontSize: 10.0)),
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: context.spacing.sm,
+            vertical: context.spacing.xs,
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                icon: Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  color: context.colors.textPrimary,
+                  size: context.sizes.iconSm,
+                ),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  setState(() => _step = _SheetStep.actions);
+                },
+              ),
+              Expanded(
+                child: Text(
+                  'Choose Artist',
+                  style: context.typography.titleLarge,
+                ),
+              ),
+            ],
+          ),
+        ),
+        ...artists.map(
+          (name) => _ActionRow(
+            icon: Icons.person_rounded,
+            label: name,
+            isBusy: isResolving,
+            onTap: isResolving
+                ? null
+                : () {
+                    HapticFeedback.lightImpact();
+                    _handleVisitArtistName(context, name);
+                  },
+          ),
+        ),
       ],
     );
   }
 }
 
+class _ActionRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String? subtitle;
+  final Widget? trailing;
+  final bool isBusy;
+  final bool isDestructive;
+  final VoidCallback? onTap;
+
+  const _ActionRow({
+    required this.icon,
+    required this.label,
+    this.subtitle,
+    this.trailing,
+    this.isBusy = false,
+    this.isDestructive = false,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final tint = isDestructive ? colors.errorCrimson : colors.textPrimary;
+
+    return ListTile(
+      leading: isBusy
+          ? SizedBox(
+              width: context.sizes.iconMd,
+              height: context.sizes.iconMd,
+              child: CircularProgressIndicator(
+                strokeWidth: context.spacing.xxs,
+                color: colors.textPrimary,
+              ),
+            )
+          : Icon(
+              icon,
+              color: tint,
+              size: context.sizes.iconMd,
+            ),
+      title: Text(
+        label,
+        style: context.typography.titleMedium.copyWith(color: tint),
+      ),
+      subtitle: subtitle != null
+          ? Text(
+              subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.typography.captionMuted,
+            )
+          : null,
+      trailing: trailing,
+      onTap: onTap,
+    );
+  }
+}

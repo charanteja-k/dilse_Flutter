@@ -645,6 +645,111 @@ class AudioPlayerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Inserts [song] right after the currently playing track (or starts playback if idle).
+  /// Returns `false` if blocked by auth gate or Live Radio lock.
+  Future<bool> playNext(SongModel song) async {
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        _authRequiredController.add(song);
+      }
+      return false;
+    }
+    if (_isLiveRadioMode) return false;
+    if (queueManager.currentQueue.isEmpty) {
+      await playSong(song);
+      return true;
+    }
+    queueManager.insertNext(song);
+    notifyListeners();
+    return true;
+  }
+
+  /// Appends [song] to the end of the queue (or starts playback if idle).
+  /// Returns `false` if blocked by auth gate or Live Radio lock.
+  Future<bool> addToQueue(SongModel song) async {
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        _authRequiredController.add(song);
+      }
+      return false;
+    }
+    if (_isLiveRadioMode) return false;
+    if (queueManager.currentQueue.isEmpty) {
+      await playSong(song);
+      return true;
+    }
+    if (!queueManager.currentQueue.any((s) => s.id == song.id)) {
+      queueManager.addTrack(song);
+      notifyListeners();
+    }
+    return true;
+  }
+
+  /// Returns a curated list of tracks strictly from what is currently sitting
+  /// in the active queue, filtered/balanced according to [mode].
+  List<SongModel> filterQueueSongsByMode(QueueMode mode) {
+    final current = queueManager.currentQueue;
+    if (current.isEmpty) return const [];
+
+    // Deduplicate while preserving order
+    final deduped = <SongModel>[];
+    final seenIds = <String>{};
+    for (final s in current) {
+      if (seenIds.add(s.id)) {
+        deduped.add(s);
+      }
+    }
+
+    if (mode == QueueMode.aiQueue) {
+      return List.unmodifiable(deduped);
+    }
+
+    if (mode == QueueMode.singleLanguage) {
+      final seed = currentSong ?? deduped.first;
+      final seedLang = QueueCalibrator.inferSongLanguage(seed);
+      if (seedLang == 'unknown') return List.unmodifiable(deduped);
+
+      final matched = deduped.where((s) {
+        if (s.id == seed.id || s.source == 'jiosaavn_webradio') return true;
+        return QueueCalibrator.inferSongLanguage(s) == seedLang;
+      }).toList();
+      return matched.isNotEmpty ? matched : List.unmodifiable(deduped);
+    }
+
+    // QueueMode.mix6040: balance ~60% discovery / ~40% known strictly from queue tracks
+    final known = <SongModel>[];
+    final discovery = <SongModel>[];
+    for (final s in deduped) {
+      final badge = getTrackBadge(s.id);
+      final isKnown = badge == QueueTrackBadge.topArtist ||
+          badge == QueueTrackBadge.inLibrary ||
+          _likedSongIds.contains(s.id);
+      if (isKnown) {
+        known.add(s);
+      } else {
+        discovery.add(s);
+      }
+    }
+
+    if (known.isEmpty || discovery.isEmpty) {
+      return List.unmodifiable(deduped);
+    }
+
+    // Interleave 3 discovery : 2 known to mirror 60/40 balance using queue songs
+    final mixed = <SongModel>[];
+    int dIdx = 0;
+    int kIdx = 0;
+    while (dIdx < discovery.length && kIdx < known.length) {
+      for (int i = 0; i < 3 && dIdx < discovery.length; i++) {
+        mixed.add(discovery[dIdx++]);
+      }
+      for (int i = 0; i < 2 && kIdx < known.length; i++) {
+        mixed.add(known[kIdx++]);
+      }
+    }
+    return mixed;
+  }
+
   void toggleShuffle() {
     if (_isLiveRadioMode) return;
     queueManager.toggleShuffle();

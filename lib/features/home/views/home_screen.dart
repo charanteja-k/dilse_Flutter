@@ -19,6 +19,7 @@ import '../../app_update/views/update_top_bar_button.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
 import '../../audio_player/views/floating_vinyl_disc.dart';
 import '../../audio_player/views/mini_player.dart';
+import '../../audio_player/views/song_options_bottom_sheet.dart';
 import '../../downloads/views/downloads_screen.dart';
 import '../../library/views/library_screen.dart';
 import '../../library/views/liked_songs_screen.dart';
@@ -948,10 +949,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            Icon(
-              Icons.play_arrow_rounded,
-              color: context.colors.textSecondary,
-              size: context.sizes.iconSm,
+            IconButton(
+              icon: Icon(
+                Icons.more_vert_rounded,
+                color: context.colors.textSecondary,
+                size: context.sizes.iconSm,
+              ),
+              tooltip: 'Song Options',
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                SongOptionsBottomSheet.show(
+                  context,
+                  song,
+                  sheetContext: SongOptionsContext.browse,
+                );
+              },
             ),
           ],
         ),

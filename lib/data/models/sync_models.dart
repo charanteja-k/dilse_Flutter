@@ -2,6 +2,18 @@ import 'package:meta/meta.dart';
 import 'playlist_model.dart';
 import 'song_model.dart';
 
+String _clampStr(String val, int maxLen) {
+  final t = val.trim();
+  return t.length <= maxLen ? t : t.substring(0, maxLen);
+}
+
+String _sanitizeHttpUrl(String val, {int maxLen = 500}) {
+  final t = val.trim();
+  if (t.isEmpty || t.length > maxLen) return '';
+  if (t.startsWith('https://') || t.startsWith('http://')) return t;
+  return '';
+}
+
 /// Pure immutable Firestore sync representation for a liked song.
 /// Omits ephemeral [SongModel.streamUrl] so CDN links are never stored at rest
 /// and documents remain small (< 500 bytes).
@@ -20,14 +32,14 @@ class SyncedLikedSong {
   });
 
   Map<String, dynamic> toFirestore() => {
-        'id': song.id,
-        'title': song.title,
-        'artist': song.artist,
-        'album': song.album,
-        'thumbnailUrl': song.thumbnailUrl,
+        'id': _clampStr(song.id, 128),
+        'title': _clampStr(song.title, 200),
+        'artist': _clampStr(song.artist, 200),
+        'album': _clampStr(song.album, 200),
+        'thumbnailUrl': _sanitizeHttpUrl(song.thumbnailUrl),
         'durationSeconds': song.duration.inSeconds.clamp(0, 86400),
-        'likedAtMs': likedAtMs,
-        'updatedAtMs': updatedAtMs,
+        'likedAtMs': likedAtMs < 0 ? 0 : likedAtMs,
+        'updatedAtMs': updatedAtMs < 0 ? 0 : updatedAtMs,
         'deleted': deleted,
       };
 
@@ -66,13 +78,13 @@ class SyncedPlaylist {
   });
 
   static Map<String, dynamic> _songWithoutStream(SongModel s) => {
-        'id': s.id,
-        'title': s.title,
-        'artist': s.artist,
-        'album': s.album,
-        'thumbnailUrl': s.thumbnailUrl,
+        'id': _clampStr(s.id, 128),
+        'title': _clampStr(s.title, 200),
+        'artist': _clampStr(s.artist, 200),
+        'album': _clampStr(s.album, 200),
+        'thumbnailUrl': _sanitizeHttpUrl(s.thumbnailUrl),
         'durationSeconds': s.duration.inSeconds.clamp(0, 86400),
-        'source': s.source,
+        'source': _clampStr(s.source, 40),
       };
 
   static SongModel _songFromMap(Map<String, dynamic> map) {
@@ -89,16 +101,20 @@ class SyncedPlaylist {
     );
   }
 
-  Map<String, dynamic> toFirestore() => {
-        'id': playlist.id,
-        'title': playlist.title,
-        'description': playlist.description,
-        'thumbnailUrl': playlist.thumbnailUrl,
-        'createdAtMs': playlist.createdAt.millisecondsSinceEpoch,
-        'updatedAtMs': updatedAtMs,
-        'deleted': deleted,
-        'songs': playlist.songs.take(500).map(_songWithoutStream).toList(),
-      };
+  Map<String, dynamic> toFirestore() {
+    final safeTitle = _clampStr(playlist.title, 120);
+    final createdMs = playlist.createdAt.millisecondsSinceEpoch;
+    return {
+      'id': _clampStr(playlist.id, 128),
+      'title': safeTitle.isEmpty ? 'Playlist' : safeTitle,
+      'description': _clampStr(playlist.description, 500),
+      'thumbnailUrl': _sanitizeHttpUrl(playlist.thumbnailUrl),
+      'createdAtMs': createdMs < 0 ? 0 : createdMs,
+      'updatedAtMs': updatedAtMs < 0 ? 0 : updatedAtMs,
+      'deleted': deleted,
+      'songs': playlist.songs.take(500).map(_songWithoutStream).toList(),
+    };
+  }
 
   factory SyncedPlaylist.fromFirestore(Map<String, dynamic> map) {
     final rawSongs = map['songs'] as List<dynamic>? ?? const [];

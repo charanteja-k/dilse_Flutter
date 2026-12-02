@@ -41,11 +41,13 @@ extension LibrarySectionExt on LibrarySection {
 class LibraryViewModel extends ChangeNotifier {
   final StorageDatasource storageDatasource;
   final HomeCatalogRepository? homeCatalogRepository;
+  final VoidCallback? onPlaylistsMutated;
   late final StreamSubscription<List<SongModel>> _likedSub;
 
   LibraryViewModel({
     required this.storageDatasource,
     this.homeCatalogRepository,
+    this.onPlaylistsMutated,
   }) {
     _likedSub = storageDatasource.likedSongsStream.listen((songs) {
       _likedSongs = List.from(songs);
@@ -253,41 +255,101 @@ class LibraryViewModel extends ChangeNotifier {
   }
 
   Future<void> createPlaylist(String title, {String description = ''}) async {
-    final cleanTitle = title.trim();
-    if (cleanTitle.isEmpty) return;
+    await createPlaylistWithSongs(title, const [], description: description);
+  }
+
+  String _sanitizePlaylistTitle(String raw) {
+    final trimmed = raw.trim();
+    return trimmed.length <= 120 ? trimmed : trimmed.substring(0, 120);
+  }
+
+  String _sanitizePlaylistDescription(String raw) {
+    final trimmed = raw.trim();
+    return trimmed.length <= 500 ? trimmed : trimmed.substring(0, 500);
+  }
+
+  String _sanitizeThumbnailUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.length > 500) return '';
+    if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+      return trimmed;
+    }
+    return '';
+  }
+
+  /// Creates a new playlist pre-populated with [songs] in a single atomic save.
+  Future<PlaylistModel?> createPlaylistWithSongs(
+    String title,
+    List<SongModel> songs, {
+    String description = '',
+  }) async {
+    final cleanTitle = _sanitizePlaylistTitle(title);
+    if (cleanTitle.isEmpty) return null;
+
+    final deduped = <SongModel>[];
+    final seen = <String>{};
+    for (final s in songs) {
+      if (deduped.length >= 500) break;
+      if (seen.add(s.id)) deduped.add(s);
+    }
+
+    final firstThumb = _sanitizeThumbnailUrl(
+      deduped
+          .firstWhere(
+            (s) => _sanitizeThumbnailUrl(s.thumbnailUrl).isNotEmpty,
+            orElse: () => const SongModel(
+              id: '',
+              title: '',
+              artist: '',
+              album: '',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: Duration.zero,
+            ),
+          )
+          .thumbnailUrl,
+    );
 
     final newPlaylist = PlaylistModel(
       id: 'pl_${DateTime.now().millisecondsSinceEpoch}',
       title: cleanTitle,
-      description: description.trim(),
+      description: _sanitizePlaylistDescription(description),
+      songs: deduped,
+      thumbnailUrl: firstThumb,
       createdAt: DateTime.now(),
     );
 
     _playlists.insert(0, newPlaylist);
     notifyListeners();
     await storageDatasource.savePlaylists(_playlists);
+    onPlaylistsMutated?.call();
+    return newPlaylist;
   }
 
   Future<void> deletePlaylist(String playlistId) async {
     _playlists.removeWhere((p) => p.id == playlistId);
     notifyListeners();
     await storageDatasource.savePlaylists(_playlists);
+    onPlaylistsMutated?.call();
   }
 
   Future<void> addSongToPlaylist(String playlistId, SongModel song) async {
     final idx = _playlists.indexWhere((p) => p.id == playlistId);
     if (idx != -1) {
       final target = _playlists[idx];
-      if (!target.songs.any((s) => s.id == song.id)) {
+      if (!target.songs.any((s) => s.id == song.id) &&
+          target.songs.length < 500) {
+        final safeThumb = target.thumbnailUrl.isEmpty
+            ? _sanitizeThumbnailUrl(song.thumbnailUrl)
+            : _sanitizeThumbnailUrl(target.thumbnailUrl);
         final updated = target.copyWith(
           songs: [...target.songs, song],
-          thumbnailUrl: target.thumbnailUrl.isEmpty
-              ? song.thumbnailUrl
-              : target.thumbnailUrl,
+          thumbnailUrl: safeThumb,
         );
         _playlists[idx] = updated;
         notifyListeners();
         await storageDatasource.savePlaylists(_playlists);
+        onPlaylistsMutated?.call();
       }
     }
   }
@@ -302,6 +364,7 @@ class LibraryViewModel extends ChangeNotifier {
       _playlists[idx] = updated;
       notifyListeners();
       await storageDatasource.savePlaylists(_playlists);
+      onPlaylistsMutated?.call();
     }
   }
 

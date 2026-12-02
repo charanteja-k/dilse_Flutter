@@ -16,8 +16,8 @@ import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.da
 import 'package:dilse/features/audio_player/views/album_color_deriver.dart';
 import 'package:dilse/features/audio_player/views/mini_player.dart';
 import 'package:dilse/features/audio_player/views/player_screen.dart';
-import 'package:dilse/features/audio_player/views/song_options_bottom_sheet.dart';
 import 'package:dilse/features/audio_player/views/waveform_scrubber.dart';
+import 'package:dilse/features/home/views/profile_screen.dart';
 
 class _FakeAudioDriver implements SoLoudAudioDriver {
   final _stateCtrl = StreamController<PlaybackState>.broadcast();
@@ -337,7 +337,7 @@ void main() {
       }
     });
 
-    testWidgets('SongOptionsBottomSheet toggles ScrubberStyle live',
+    testWidgets('ProfileScreen Playback Settings toggles ScrubberStyle live',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
       final vm = createViewModel();
@@ -349,19 +349,24 @@ void main() {
         wrapWithProviders(
           playerVm: vm,
           theme: AppTheme.darkTheme,
-          child: const Scaffold(
-            body: SingleChildScrollView(
-              child: SongOptionsBottomSheet(song: songOne),
-            ),
-          ),
+          child: const ProfileScreen(),
         ),
       );
       await tester.pump();
 
+      await tester.scrollUntilVisible(
+        find.text('Switch to Waveform Scrubber'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Switch to Waveform Scrubber')),
+        alignment: 0.5,
+      );
+      await tester.pump();
       expect(find.text('Switch to Waveform Scrubber'), findsOneWidget);
       expect(vm.scrubberStyle, ScrubberStyle.applePill);
 
-      await tester.ensureVisible(find.text('Switch to Waveform Scrubber'));
       await tester.tap(find.text('Switch to Waveform Scrubber'));
       await tester.pump();
 

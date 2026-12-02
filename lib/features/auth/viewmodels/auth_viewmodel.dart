@@ -78,6 +78,14 @@ class AuthViewModel extends ChangeNotifier {
     }
   }
 
+  /// Triggers an immediate non-blocking cloud sync for the signed-in user
+  /// (e.g. after playlist creation/modification).
+  Future<void> triggerBackgroundSync() async {
+    final current = _user ?? firebaseAuth?.currentUser;
+    if (current == null || _isDisposed) return;
+    await _syncForUser(current);
+  }
+
   Future<bool> signInWithGoogle() async {
     if (firebaseAuth == null || _isBusy) return false;
     _isBusy = true;

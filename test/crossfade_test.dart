@@ -16,7 +16,7 @@ import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
-import 'package:dilse/features/audio_player/views/song_options_bottom_sheet.dart';
+import 'package:dilse/features/home/views/profile_screen.dart';
 
 class _RecordingCrossfadeDriver
     implements SoLoudAudioDriver, CrossfadeAudioDriver {
@@ -532,7 +532,7 @@ void main() {
     });
   });
 
-  group('SongOptionsBottomSheet Crossfade & AI Sync Controls', () {
+  group('ProfileScreen Playback Crossfade & AI Sync Controls', () {
     testWidgets('renders AI Song Sync Mode, toggles it cleanly, and disables Crossfade',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
@@ -555,14 +555,17 @@ void main() {
             ],
             child: MaterialApp(
               theme: theme,
-              home: const Scaffold(
-                body: SongOptionsBottomSheet(song: songOne),
-              ),
+              home: const ProfileScreen(),
             ),
           ),
         );
         await tester.pump();
 
+        await tester.scrollUntilVisible(
+          find.text('Overlap Duration'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('Crossfade Tracks'), findsOneWidget);
         expect(find.text('AI Song Sync Mode'), findsOneWidget);
         expect(find.text('Overlap Duration'), findsOneWidget);
@@ -570,14 +573,22 @@ void main() {
       }
 
       // Toggle AI Song Sync Mode OFF -> switches readout to fixed '4s'
-      await tester.ensureVisible(find.text('AI Song Sync Mode'));
+      await Scrollable.ensureVisible(
+        tester.element(find.text('AI Song Sync Mode')),
+        alignment: 0.5,
+      );
+      await tester.pump();
       await tester.tap(find.text('AI Song Sync Mode'));
       await tester.pump();
       expect(vm.smartCrossfadeEnabled, isFalse);
       expect(find.text('4s'), findsOneWidget);
 
       // Toggle Crossfade Tracks OFF -> collapses AI Sync and Overlap Duration
-      await tester.ensureVisible(find.text('Crossfade Tracks'));
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Crossfade Tracks')),
+        alignment: 0.5,
+      );
+      await tester.pump();
       await tester.tap(find.text('Crossfade Tracks'));
       await tester.pump();
 

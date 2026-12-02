@@ -31,6 +31,7 @@ import 'features/app_update/viewmodels/update_viewmodel.dart';
 import 'features/auth/viewmodels/auth_viewmodel.dart';
 import 'features/auth/views/welcome_sign_in_screen.dart';
 import 'features/audio_player/viewmodels/audio_player_viewmodel.dart';
+import 'features/audio_player/viewmodels/song_actions_viewmodel.dart';
 import 'features/downloads/viewmodels/downloads_viewmodel.dart';
 import 'features/home/viewmodels/home_viewmodel.dart';
 import 'features/home/views/home_screen.dart';
@@ -228,26 +229,47 @@ class DilseApp extends StatelessWidget {
         ),
 
         // Library & Downloads ViewModels
-        ChangeNotifierProxyProvider2<StorageDatasource, HomeCatalogRepository,
-            LibraryViewModel>(
-          create: (context) => LibraryViewModel(
-            storageDatasource: context.read<StorageDatasource>(),
-            homeCatalogRepository: context.read<HomeCatalogRepository>(),
-          ),
-          update: (_, storage, homeCatalog, previous) =>
+        ChangeNotifierProxyProvider3<StorageDatasource, HomeCatalogRepository,
+            AuthViewModel, LibraryViewModel>(
+          create: (context) {
+            final authVm = context.read<AuthViewModel>();
+            return LibraryViewModel(
+              storageDatasource: context.read<StorageDatasource>(),
+              homeCatalogRepository: context.read<HomeCatalogRepository>(),
+              onPlaylistsMutated: () => authVm.triggerBackgroundSync(),
+            );
+          },
+          update: (_, storage, homeCatalog, authVm, previous) =>
               previous ??
               LibraryViewModel(
                 storageDatasource: storage,
                 homeCatalogRepository: homeCatalog,
+                onPlaylistsMutated: () => authVm.triggerBackgroundSync(),
               ),
         ),
 
-        ChangeNotifierProxyProvider<StorageDatasource, DownloadsViewModel>(
+        ChangeNotifierProxyProvider3<StorageDatasource, AudioRepository,
+            http.Client, DownloadsViewModel>(
           create: (context) => DownloadsViewModel(
             storageDatasource: context.read<StorageDatasource>(),
+            audioRepository: context.read<AudioRepository>(),
+            httpClient: context.read<http.Client>(),
           ),
-          update: (_, storage, previous) =>
-              previous ?? DownloadsViewModel(storageDatasource: storage),
+          update: (_, storage, audioRepo, client, previous) =>
+              previous ??
+              DownloadsViewModel(
+                storageDatasource: storage,
+                audioRepository: audioRepo,
+                httpClient: client,
+              ),
+        ),
+
+        ChangeNotifierProxyProvider<AudioRepository, SongActionsViewModel>(
+          create: (context) => SongActionsViewModel(
+            audioRepository: context.read<AudioRepository>(),
+          ),
+          update: (_, audioRepo, previous) =>
+              previous ?? SongActionsViewModel(audioRepository: audioRepo),
         ),
 
         // GitHub App Updates Layer

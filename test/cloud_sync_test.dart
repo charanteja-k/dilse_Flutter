@@ -139,6 +139,24 @@ void main() {
       expect(map['deleted'], isFalse);
     });
 
+    test('SyncedPlaylist.toFirestore clamps long titles and strips invalid non-http thumbnailUrls', () {
+      final longTitle = 'A' * 160;
+      final pl = PlaylistModel(
+        id: 'pl_test',
+        title: longTitle,
+        description: 'B' * 600,
+        thumbnailUrl: '/data/user/0/local_cover.jpg',
+        songs: const [songA],
+        createdAt: DateTime(2026, 12, 3),
+      );
+      final map = SyncedPlaylist(playlist: pl, updatedAtMs: 5000).toFirestore();
+      expect((map['title'] as String).length, equals(120));
+      expect((map['description'] as String).length, equals(500));
+      expect(map['thumbnailUrl'], equals(''));
+      final syncedSongs = map['songs'] as List<dynamic>;
+      expect((syncedSongs.first as Map)['streamUrl'], isNull);
+    });
+
     test('mergeLikedSongs merges unique local+cloud and honors unlike tombstones', () {
       final res = CloudSyncEngine.mergeLikedSongs(
         localSongs: const [songA],

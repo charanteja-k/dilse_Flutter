@@ -65,6 +65,41 @@ class QueueManager {
     }
   }
 
+  /// Inserts [song] immediately after the currently playing track.
+  /// If [song] already exists elsewhere in the queue (and is not currently active),
+  /// it is moved cleanly to the next-up slot.
+  void insertNext(SongModel song) {
+    if (_currentQueue.isEmpty) {
+      setQueue([song]);
+      return;
+    }
+
+    final activeIdx = _currentIndex.clamp(0, _currentQueue.length - 1);
+    final existingIdx = _currentQueue.indexWhere((s) => s.id == song.id);
+    if (existingIdx == activeIdx) return;
+
+    if (existingIdx != -1) {
+      _currentQueue.removeAt(existingIdx);
+      _originalQueue.removeWhere((s) => s.id == song.id);
+      if (existingIdx < _currentIndex) {
+        _currentIndex--;
+      }
+    }
+
+    final insertAt = (_currentIndex + 1).clamp(0, _currentQueue.length);
+    _currentQueue.insert(insertAt, song);
+
+    final activeSong = currentSong;
+    if (activeSong != null) {
+      final origActive = _originalQueue.indexWhere((s) => s.id == activeSong.id);
+      final origInsertAt =
+          origActive != -1 ? (origActive + 1).clamp(0, _originalQueue.length) : _originalQueue.length;
+      _originalQueue.insert(origInsertAt, song);
+    } else {
+      _originalQueue.add(song);
+    }
+  }
+
   void updateSong(SongModel song) {
     final curIdx = _currentQueue.indexWhere((s) => s.id == song.id);
     if (curIdx != -1) {
