@@ -56,12 +56,14 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _chartsPageController = PageController(viewportFraction: 0.90);
-    _authPromptSub =
-        context.read<AudioPlayerViewModel>().authRequiredStream.listen((song) {
-      if (mounted) {
-        GoogleSignInSheet.show(context, requestedSong: song);
-      }
-    });
+    _authPromptSub = context
+        .read<AudioPlayerViewModel>()
+        .authRequiredStream
+        .listen((song) {
+          if (mounted) {
+            GoogleSignInSheet.show(context, requestedSong: song);
+          }
+        });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<HomeViewModel>().loadHomeFeed();
