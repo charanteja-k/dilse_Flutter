@@ -907,6 +907,54 @@ void main() {
       expect(find.text('Vault Album'), findsWidgets);
       expect(find.text('Liked Track Alpha'), findsOneWidget);
     });
+
+    test(
+        'Fresh install has 0 inbuilt liked/playlist songs and null Quick Resume until a song is played',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StorageDatasourceImpl();
+      expect(await storage.getLikedSongs(), isEmpty);
+      expect(await storage.getPlaylists(), isEmpty);
+
+      final homeVm = HomeViewModel(
+        audioRepository: _FakeAudioRepository(),
+        homeCatalogRepository: _FakeHomeCatalogRepository(),
+        storageDatasource: storage,
+        telemetryDatasource: _FakeTelemetryDatasource(),
+      );
+      addTearDown(homeVm.dispose);
+
+      await homeVm.loadHomeFeed();
+      expect(homeVm.quickResumeSong, isNull);
+
+      final driver = _FakeAudioDriver();
+      final audioVm = AudioPlayerViewModel(
+        audioDriver: driver,
+        queueManager: QueueManager(),
+        audioRepository: _FakeAudioRepository(),
+        storageDatasource: storage,
+      );
+      addTearDown(audioVm.dispose);
+
+      const played = SongModel(
+        id: 'played_real_1',
+        title: 'Real Last Played',
+        artist: 'Sid Sriram',
+        album: 'Test',
+        thumbnailUrl: '',
+        streamUrl: 'https://example.com/real.mp4',
+        duration: Duration(seconds: 210),
+      );
+      await audioVm.playFromQueue([played]);
+      await Future.microtask(() {});
+
+      final history = await storage.getListeningHistory();
+      expect(history, isNotEmpty);
+      expect(history.first.id, equals('played_real_1'));
+
+      await homeVm.loadHomeFeed();
+      expect(homeVm.quickResumeSong?.id, equals('played_real_1'));
+    });
   });
 }
 

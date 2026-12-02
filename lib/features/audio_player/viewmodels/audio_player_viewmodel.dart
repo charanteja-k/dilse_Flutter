@@ -36,6 +36,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
   final StorageDatasource? storageDatasource;
   final TelemetryRepository? telemetryRepository;
   final AiSongSyncEngine aiSyncEngine;
+  final bool Function()? isAuthenticated;
+  final StreamController<void> _authRequiredController =
+      StreamController<void>.broadcast();
 
   late final StreamSubscription<PlaybackState> _stateSub;
   late final StreamSubscription<Duration> _positionSub;
@@ -112,6 +115,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     this.storageDatasource,
     this.telemetryRepository,
     this.aiSyncEngine = const AiSongSyncEngine(),
+    this.isAuthenticated,
     DilSeAudioHandler? audioHandler,
   }) {
     _stateSub = audioDriver.stateStream.listen(_onStateChanged);
@@ -195,6 +199,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   Stream<Duration> get positionStream => audioDriver.positionStream;
   Stream<Duration> get durationStream => audioDriver.durationStream;
+  Stream<void> get authRequiredStream => _authRequiredController.stream;
 
   void _onStateChanged(PlaybackState state) {
     _playbackState = state;
@@ -354,6 +359,12 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> playSong(SongModel song) async {
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        _authRequiredController.add(null);
+      }
+      return;
+    }
     _checkAndRecordEarlySkip();
     _isLiveRadioMode = false;
     final requestId = ++_autoQueueRequestId;
@@ -372,6 +383,12 @@ class AudioPlayerViewModel extends ChangeNotifier {
     Duration initialPosition = Duration.zero,
     bool isLiveRadio = false,
   }) async {
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        _authRequiredController.add(null);
+      }
+      return;
+    }
     _checkAndRecordEarlySkip();
     _isLiveRadioMode = isLiveRadio;
     if (isLiveRadio && queueManager.isShuffled) {
@@ -438,6 +455,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
     _activeTelemetrySongId = playableSong.id;
     _completionRecordedForActiveSong = false;
     telemetryRepository?.recordPlayStart(playableSong);
+    if (!_isLiveRadioMode) {
+      unawaited(_recordListeningHistory(playableSong));
+    }
 
     if (crossfadeDuration != null && audioDriver is CrossfadeAudioDriver) {
       await (audioDriver as CrossfadeAudioDriver).crossfadeToSong(
@@ -455,6 +475,20 @@ class AudioPlayerViewModel extends ChangeNotifier {
     fetchLyricsForCurrentSong();
 
     _prewarmNextTrack();
+  }
+
+  Future<void> _recordListeningHistory(SongModel song) async {
+    final ds = storageDatasource;
+    if (ds == null || song.id.trim().isEmpty) return;
+    try {
+      final history = List<SongModel>.from(await ds.getListeningHistory());
+      history.removeWhere((s) => s.id == song.id);
+      history.insert(0, song);
+      if (history.length > 50) {
+        history.removeRange(50, history.length);
+      }
+      await ds.saveListeningHistory(history);
+    } catch (_) {}
   }
 
   void _prewarmNextTrackLyrics(SongModel nextSong) {
@@ -1064,6 +1098,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     _positionSub.cancel();
     _durationSub.cancel();
     _likedSub?.cancel();
+    _authRequiredController.close();
     audioDriver.dispose();
     super.dispose();
   }

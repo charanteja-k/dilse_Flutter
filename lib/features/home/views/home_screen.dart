@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../auth/views/google_sign_in_sheet.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/services/notification_permission_service.dart';
 import '../../../core/theme/theme_viewmodel.dart';
@@ -45,11 +47,18 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedNavIndex = 0;
   bool _isNavVisible = true;
   late final PageController _chartsPageController;
+  StreamSubscription<void>? _authPromptSub;
 
   @override
   void initState() {
     super.initState();
     _chartsPageController = PageController(viewportFraction: 0.90);
+    _authPromptSub =
+        context.read<AudioPlayerViewModel>().authRequiredStream.listen((_) {
+      if (mounted) {
+        GoogleSignInSheet.show(context);
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<HomeViewModel>().loadHomeFeed();
@@ -60,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _authPromptSub?.cancel();
     _chartsPageController.dispose();
     super.dispose();
   }

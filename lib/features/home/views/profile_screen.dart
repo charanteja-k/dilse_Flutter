@@ -7,6 +7,8 @@ import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/datasources/local/play_telemetry_datasource.dart';
 import '../../app_update/viewmodels/update_viewmodel.dart';
 import '../../app_update/views/update_hub_sheet.dart';
+import '../../auth/viewmodels/auth_viewmodel.dart';
+import '../../auth/views/google_sign_in_sheet.dart';
 import '../../library/viewmodels/library_viewmodel.dart';
 import '../viewmodels/home_viewmodel.dart';
 
@@ -21,6 +23,7 @@ class ProfileScreen extends StatelessWidget {
     final libraryVm = context.watch<LibraryViewModel>();
     final homeVm = context.watch<HomeViewModel>();
     final updateVm = context.watch<UpdateViewModel>();
+    final authVm = context.watch<AuthViewModel?>();
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final topArtists = homeVm.frequentArtists.take(5).toList();
 
@@ -83,9 +86,16 @@ class ProfileScreen extends StatelessWidget {
                 ),
                 SizedBox(height: context.spacing.sm),
                 Text(
-                  'DilSe Listener',
+                  authVm?.displayName ?? 'DilSe Listener',
                   style: context.typography.headlineMedium,
                 ),
+                if (authVm != null && authVm.email.isNotEmpty) ...[
+                  SizedBox(height: context.spacing.xxs),
+                  Text(
+                    authVm.email,
+                    style: context.typography.captionMuted,
+                  ),
+                ],
                 SizedBox(height: context.spacing.xxs),
                 Text(
                   updateVm.currentVersion.isNotEmpty
@@ -93,6 +103,63 @@ class ProfileScreen extends StatelessWidget {
                       : 'Personal Audio Profile • 13+ Verified',
                   style: context.typography.captionMuted,
                 ),
+                if (authVm != null) ...[
+                  SizedBox(height: context.spacing.md),
+                  if (!authVm.isSignedIn)
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: authVm.isBusy
+                            ? null
+                            : () => GoogleSignInSheet.show(context),
+                        icon: Icon(
+                          Icons.login_rounded,
+                          color: context.colors.oledBackground,
+                          size: context.sizes.iconSm,
+                        ),
+                        label: Text(
+                          'Sign in with Google',
+                          style: context.typography.titleMedium.copyWith(
+                            color: context.colors.oledBackground,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: context.colors.textPrimary,
+                          foregroundColor: context.colors.oledBackground,
+                          elevation: 0,
+                          padding:
+                              EdgeInsets.symmetric(vertical: context.spacing.sm),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: context.radius.asBorderRadiusFull,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        OutlinedButton(
+                          onPressed:
+                              authVm.isBusy ? null : () => authVm.signOut(),
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(
+                              color: context.colors.solidMatteBorder,
+                              width: context.sizes.borderThin,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: context.radius.asBorderRadiusFull,
+                            ),
+                          ),
+                          child: Text(
+                            'Sign Out',
+                            style: context.typography.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
               ],
             ),
           ),

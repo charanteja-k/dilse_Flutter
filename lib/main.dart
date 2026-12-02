@@ -1,6 +1,9 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
@@ -11,9 +14,11 @@ import 'data/datasources/local/play_telemetry_datasource.dart';
 import 'data/datasources/local/queue_manager.dart';
 import 'data/datasources/local/soloud_audio_driver.dart';
 import 'data/datasources/remote/cloudflare_edge_datasource.dart';
+import 'data/datasources/remote/firestore_sync_datasource.dart';
 import 'data/datasources/remote/github_update_datasource.dart';
 import 'data/repositories/audio_repository.dart';
 import 'data/repositories/audio_repository_impl.dart';
+import 'data/repositories/cloud_sync_repository.dart';
 import 'data/repositories/home_catalog_repository.dart';
 import 'data/repositories/home_catalog_repository_impl.dart';
 import 'data/repositories/telemetry_repository.dart';
@@ -23,6 +28,7 @@ import 'data/repositories/update_repository_impl.dart';
 import 'data/datasources/local/storage_datasource.dart';
 import 'core/theme/theme_viewmodel.dart';
 import 'features/app_update/viewmodels/update_viewmodel.dart';
+import 'features/auth/viewmodels/auth_viewmodel.dart';
 import 'features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'features/downloads/viewmodels/downloads_viewmodel.dart';
 import 'features/home/viewmodels/home_viewmodel.dart';
@@ -131,9 +137,42 @@ class DilseApp extends StatelessWidget {
               previous ?? TelemetryRepositoryImpl(datasource: ds),
         ),
 
+        // Cloud Firestore Sync Datasource & Repository (Offline-First Delta Merge)
+        Provider<CloudSyncDatasource>(
+          create: (_) => FirestoreSyncDatasourceImpl(
+            firestore: FirebaseFirestore.instance,
+          ),
+        ),
+        ProxyProvider3<StorageDatasource, PlayTelemetryDatasource,
+            CloudSyncDatasource, CloudSyncRepository>(
+          update: (_, storage, telemetry, cloud, previous) =>
+              previous ??
+              CloudSyncRepository(
+                storageDatasource: storage,
+                telemetryDatasource: telemetry,
+                cloudDatasource: cloud,
+              ),
+        ),
+
         // Queue Manager
         Provider<QueueManager>(
           create: (_) => QueueManager(),
+        ),
+
+        // Auth ViewModel (Google Sign-In + Auto Cloud Sync)
+        ChangeNotifierProxyProvider<CloudSyncRepository, AuthViewModel>(
+          create: (context) => AuthViewModel(
+            firebaseAuth: FirebaseAuth.instance,
+            googleSignIn: GoogleSignIn(scopes: const ['email']),
+            cloudSyncRepository: context.read<CloudSyncRepository>(),
+          ),
+          update: (_, syncRepo, previous) =>
+              previous ??
+              AuthViewModel(
+                firebaseAuth: FirebaseAuth.instance,
+                googleSignIn: GoogleSignIn(scopes: const ['email']),
+                cloudSyncRepository: syncRepo,
+              ),
         ),
 
         // ViewModels
@@ -144,6 +183,7 @@ class DilseApp extends StatelessWidget {
             audioRepository: context.read<AudioRepository>(),
             storageDatasource: context.read<StorageDatasource>(),
             telemetryRepository: context.read<TelemetryRepository>(),
+            isAuthenticated: () => FirebaseAuth.instance.currentUser != null,
             audioHandler: audioHandler,
           ),
           update: (_, driver, queue, repo, storage, telemetry, previous) =>
@@ -154,6 +194,8 @@ class DilseApp extends StatelessWidget {
                 audioRepository: repo,
                 storageDatasource: storage,
                 telemetryRepository: telemetry,
+                isAuthenticated: () =>
+                    FirebaseAuth.instance.currentUser != null,
                 audioHandler: audioHandler,
               ),
         ),
