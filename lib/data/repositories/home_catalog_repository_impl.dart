@@ -355,6 +355,48 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     return (songs: deduped, updatedStats: updatedStats);
   }
 
+  static String _upgradeAlbumArt(String url) {
+    return url
+        .replaceAll('150x150', '500x500')
+        .replaceAll('50x50', '500x500')
+        .trim();
+  }
+
+  List<AlbumModel> _filterAndDedupAlbums(
+    Iterable<AlbumModel> candidates, {
+    int? limit,
+  }) {
+    final seenIds = <String>{};
+    final seenTitles = <String>{};
+    final albums = <AlbumModel>[];
+    for (final raw in candidates) {
+      final title = _cleanHtml(raw.title);
+      final key = _normalizeKey(title);
+      if (raw.id.isEmpty ||
+          key.isEmpty ||
+          spamAndJunkFilter.hasMatch(title) ||
+          !seenIds.add(raw.id) ||
+          !seenTitles.add(key)) {
+        continue;
+      }
+      final art = _upgradeAlbumArt(raw.thumbnailUrl);
+      albums.add(
+        AlbumModel(
+          id: raw.id,
+          title: title,
+          subtitle: _cleanHtml(raw.subtitle),
+          artist: _cleanHtml(raw.artist),
+          year: raw.year,
+          language: raw.language,
+          thumbnailUrl: art,
+          songCount: raw.songCount,
+        ),
+      );
+      if (limit != null && albums.length >= limit) break;
+    }
+    return albums;
+  }
+
   @override
   Future<List<AlbumModel>> fetchAlbumsForTopArtists(
     List<String> artistNames, {
@@ -373,29 +415,70 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       ),
     );
 
-    final seenIds = <String>{};
-    final seenTitles = <String>{};
-    final albums = <AlbumModel>[];
-
+    final interleaved = <AlbumModel>[];
     // Interleave 1 album per top artist first so all top artists are represented
-    for (int round = 0; round < 3 && albums.length < limit; round++) {
+    for (int round = 0; round < 3; round++) {
       for (final list in results) {
-        if (round >= list.length) continue;
-        final album = list[round];
-        final key = _normalizeKey(album.title);
-        if (album.id.isEmpty ||
-            key.isEmpty ||
-            spamAndJunkFilter.hasMatch(album.title) ||
-            !seenIds.add(album.id) ||
-            !seenTitles.add(key)) {
-          continue;
-        }
-        albums.add(album);
-        if (albums.length >= limit) break;
+        if (round < list.length) interleaved.add(list[round]);
       }
     }
 
-    return albums;
+    return _filterAndDedupAlbums(interleaved, limit: limit);
+  }
+
+  @override
+  Future<List<AlbumModel>> fetchFeaturedAlbums({
+    String? language,
+    int limit = 12,
+  }) async {
+    final resolvedLang = (language != null && language.trim().isNotEmpty)
+        ? language.trim().toLowerCase()
+        : 'hindi';
+    final parsed = <AlbumModel>[];
+
+    try {
+      final base = ApiEndpoints.defaultCloudflareWorkerUrl.endsWith('/')
+          ? ApiEndpoints.defaultCloudflareWorkerUrl.substring(
+              0,
+              ApiEndpoints.defaultCloudflareWorkerUrl.length - 1,
+            )
+          : ApiEndpoints.defaultCloudflareWorkerUrl;
+      final uri = Uri.parse(
+        '$base/jio/featured_albums?lang=${Uri.encodeComponent(resolvedLang)}&limit=$limit',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> items = decoded is List
+            ? decoded
+            : decoded is Map
+            ? (decoded['data'] ??
+                      decoded['results'] ??
+                      decoded['albums'] ??
+                      const [])
+                  as List<dynamic>
+            : const [];
+        for (final item in items) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          // Support both JioSaavn raw ('image') and worker-normalized ('thumbnail'/'thumbnailUrl') keys
+          map['image'] ??= map['thumbnailUrl'] ?? map['thumbnail'] ?? '';
+          parsed.add(AlbumModel.fromJson(map));
+        }
+      }
+    } catch (_) {}
+
+    var filtered = _filterAndDedupAlbums(parsed, limit: limit);
+    if (filtered.isEmpty) {
+      final fallback = await cloudflareDatasource
+          .searchAlbums(
+            '$resolvedLang latest movie soundtrack albums',
+            limit: limit,
+          )
+          .catchError((_) => const <AlbumModel>[]);
+      filtered = _filterAndDedupAlbums(fallback, limit: limit);
+    }
+    return filtered;
   }
 
   @override

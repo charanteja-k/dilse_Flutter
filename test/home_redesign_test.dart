@@ -391,6 +391,24 @@ class _FakeHomeCatalogRepository implements HomeCatalogRepository {
   );
 
   @override
+  Future<List<AlbumModel>> fetchFeaturedAlbums({
+    String? language,
+    int limit = 12,
+  }) async => List.generate(
+    limit.clamp(1, 8),
+    (i) => AlbumModel(
+      id: 'feat_${language ?? 'hindi'}_$i',
+      title: 'Featured ${language ?? 'Hindi'} Album ${i + 1}',
+      subtitle: 'Featured',
+      artist: 'Featured Artist ${i + 1}',
+      year: '2025',
+      language: language ?? 'hindi',
+      thumbnailUrl: '',
+      songCount: 5,
+    ),
+  );
+
+  @override
   Future<List<ArtistModel>> fetchArtistProfiles(
     List<String> artistNames, {
     int limit = 8,

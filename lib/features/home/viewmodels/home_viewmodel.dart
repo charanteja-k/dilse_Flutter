@@ -456,14 +456,13 @@ class HomeViewModel extends ChangeNotifier {
                   ),
                 );
 
-      final albumsFuture = homeCatalogRepository != null
-          ? homeCatalogRepository!.fetchAlbumsForTopArtists(
-              topArtists,
-              limit: 8,
-            )
-          : Future.value(const <AlbumModel>[]);
+      final albumsFuture = _fetchRegionalAlbums(
+        languages: _preferredLanguages,
+        topArtists: topArtists,
+      );
 
-      final artistsFuture = homeCatalogRepository != null
+      final artistsFuture =
+          (homeCatalogRepository != null && topArtists.isNotEmpty)
           ? homeCatalogRepository!.fetchArtistProfiles(topArtists, limit: 8)
           : Future.value(const <ArtistModel>[]);
 
@@ -499,7 +498,14 @@ class HomeViewModel extends ChangeNotifier {
                 List<SongPlayStatsModel> updatedStats,
               });
       _mightLikeAlbums = remote[4] as List<AlbumModel>;
-      _frequentArtists = remote[5] as List<ArtistModel>;
+      final warmArtists = remote[5] as List<ArtistModel>;
+      _frequentArtists = await _resolveRegionalArtists(
+        topArtists: topArtists,
+        warmArtists: warmArtists,
+        charts: _topChartsIndia,
+        albums: _mightLikeAlbums,
+      );
+      if (_isDisposed || currentEpoch != _loadEpoch) return;
       _dilSeRadio = remote[6] as DilSeRadioState?;
 
       // Update Nostalgic cooldown timestamps in background so tomorrow rotates new deep cuts
@@ -992,16 +998,434 @@ class HomeViewModel extends ChangeNotifier {
     return sequenceWithArtistFatigue(blended, maxPerWindow: 2, windowSize: 4);
   }
 
+  Future<List<AlbumModel>> _fetchRegionalAlbums({
+    required List<String> languages,
+    required List<String> topArtists,
+  }) async {
+    if (homeCatalogRepository == null) return const [];
+
+    List<AlbumModel> dedupAndCap(Iterable<AlbumModel> items, {int cap = 12}) {
+      final seenIds = <String>{};
+      final seenTitles = <String>{};
+      final out = <AlbumModel>[];
+      for (final a in items) {
+        final key = canonicalDedupKey(a.title);
+        if (a.id.isEmpty ||
+            key.isEmpty ||
+            !seenIds.add(a.id) ||
+            !seenTitles.add(key)) {
+          continue;
+        }
+        out.add(a);
+        if (out.length >= cap) break;
+      }
+      return out;
+    }
+
+    if (topArtists.isNotEmpty) {
+      final warmAlbums = await homeCatalogRepository!
+          .fetchAlbumsForTopArtists(topArtists, limit: 10)
+          .catchError((_) => const <AlbumModel>[]);
+      if (warmAlbums.length >= 6) {
+        return dedupAndCap(warmAlbums, cap: 12);
+      }
+      final primaryLang = languages.isNotEmpty ? languages.first : 'hindi';
+      final regionalFill = await homeCatalogRepository!
+          .fetchFeaturedAlbums(language: primaryLang, limit: 4)
+          .catchError((_) => const <AlbumModel>[]);
+      return dedupAndCap([...warmAlbums, ...regionalFill], cap: 10);
+    }
+
+    // Cold-start user: seed from regional featured albums (~65% primary / ~35% secondary)
+    if (languages.length <= 1) {
+      final lang = languages.isEmpty ? 'hindi' : languages.first;
+      final albums = await homeCatalogRepository!
+          .fetchFeaturedAlbums(language: lang, limit: 12)
+          .catchError((_) => const <AlbumModel>[]);
+      return dedupAndCap(albums, cap: 12);
+    }
+
+    final batches = await Future.wait([
+      homeCatalogRepository!
+          .fetchFeaturedAlbums(language: languages[0], limit: 8)
+          .catchError((_) => const <AlbumModel>[]),
+      homeCatalogRepository!
+          .fetchFeaturedAlbums(language: languages[1], limit: 6)
+          .catchError((_) => const <AlbumModel>[]),
+    ]);
+    final primary = batches[0];
+    final secondary = batches[1];
+    final interleaved = <AlbumModel>[];
+    var pIdx = 0;
+    var sIdx = 0;
+    while (interleaved.length < 18 &&
+        (pIdx < primary.length || sIdx < secondary.length)) {
+      for (var i = 0; i < 2 && pIdx < primary.length; i++) {
+        interleaved.add(primary[pIdx++]);
+      }
+      if (sIdx < secondary.length) {
+        interleaved.add(secondary[sIdx++]);
+      }
+    }
+    return dedupAndCap(interleaved, cap: 12);
+  }
+
+  Future<List<ArtistModel>> _resolveRegionalArtists({
+    required List<String> topArtists,
+    required List<ArtistModel> warmArtists,
+    required List<SongModel> charts,
+    required List<AlbumModel> albums,
+  }) async {
+    const maxArtists = 8;
+    if (topArtists.length >= 3 && warmArtists.length >= maxArtists) {
+      return warmArtists.take(maxArtists).toList();
+    }
+
+    final out = <ArtistModel>[];
+    final seenNames = <String>{};
+    final seenIds = <String>{};
+
+    for (final artist in warmArtists) {
+      final norm = artist.name.trim().toLowerCase();
+      if (norm.isEmpty ||
+          !seenNames.add(norm) ||
+          (artist.id.isNotEmpty && !seenIds.add(artist.id))) {
+        continue;
+      }
+      out.add(artist);
+      if (out.length >= maxArtists) return out;
+    }
+
+    if (topArtists.length >= 3) {
+      return out;
+    }
+
+    // Extract distinct regional primary artist seeds from charts & featured albums
+    final seedNames = <String>[];
+    final fallbackThumbByNorm = <String, String>{};
+    final excluded = <String>{
+      'unknown artist',
+      'various artists',
+      'dilse artist',
+      'unknown',
+    };
+
+    void collectArtistString(String raw, String thumb) {
+      for (final part in raw.split(
+        RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false),
+      )) {
+        final name = part.trim();
+        final norm = name.toLowerCase();
+        if (name.length < 2 || excluded.contains(norm)) continue;
+        if (thumb.isNotEmpty && !fallbackThumbByNorm.containsKey(norm)) {
+          fallbackThumbByNorm[norm] = upgradeThumbnailUrl(thumb);
+        }
+        if (seenNames.add(norm)) {
+          seedNames.add(name);
+        }
+      }
+    }
+
+    for (final song in charts) {
+      collectArtistString(song.artist, song.thumbnailUrl);
+      if (seedNames.length >= maxArtists * 2) break;
+    }
+    if (seedNames.length < maxArtists) {
+      for (final album in albums) {
+        collectArtistString(album.artist, album.thumbnailUrl);
+        if (seedNames.length >= maxArtists * 2) break;
+      }
+    }
+
+    if (seedNames.isEmpty) return out;
+
+    final remainingSlots = maxArtists - out.length;
+    final enriched = homeCatalogRepository != null
+        ? await homeCatalogRepository!
+              .fetchArtistProfiles(
+                seedNames.take(remainingSlots).toList(),
+                limit: remainingSlots,
+              )
+              .catchError((_) => const <ArtistModel>[])
+        : const <ArtistModel>[];
+
+    final addedNorms = <String>{
+      for (final a in out) a.name.trim().toLowerCase(),
+    };
+    for (final artist in enriched) {
+      final norm = artist.name.trim().toLowerCase();
+      if (norm.isEmpty ||
+          excluded.contains(norm) ||
+          !addedNorms.add(norm) ||
+          (artist.id.isNotEmpty && !seenIds.add(artist.id))) {
+        continue;
+      }
+      final fallbackThumb = fallbackThumbByNorm[norm] ?? '';
+      out.add(
+        artist.thumbnailUrl.trim().isNotEmpty || fallbackThumb.isEmpty
+            ? artist
+            : ArtistModel(
+                id: artist.id,
+                name: artist.name,
+                role: artist.role,
+                thumbnailUrl: fallbackThumb,
+                followerCount: artist.followerCount,
+              ),
+      );
+      if (out.length >= maxArtists) return out;
+    }
+
+    // Zero-extra-network backfill from regional chart/album artists if profile search was sparse
+    for (final name in seedNames) {
+      final norm = name.trim().toLowerCase();
+      if (!addedNorms.add(norm)) continue;
+      out.add(
+        ArtistModel(
+          id: 'seed_${norm.replaceAll(RegExp(r'\s+'), '_')}',
+          name: name,
+          role: 'Artist',
+          thumbnailUrl: fallbackThumbByNorm[norm] ?? '',
+        ),
+      );
+      if (out.length >= maxArtists) break;
+    }
+
+    return out;
+  }
+
+  Future<List<AlbumModel>> _fetchRegionalAlbums({
+    required List<String> languages,
+    required List<String> topArtists,
+  }) async {
+    if (homeCatalogRepository == null) return const [];
+
+    List<AlbumModel> dedupAndCap(Iterable<AlbumModel> items, {int cap = 12}) {
+      final seenIds = <String>{};
+      final seenTitles = <String>{};
+      final out = <AlbumModel>[];
+      for (final a in items) {
+        final key = canonicalDedupKey(a.title);
+        if (a.id.isEmpty ||
+            key.isEmpty ||
+            !seenIds.add(a.id) ||
+            !seenTitles.add(key)) {
+          continue;
+        }
+        out.add(a);
+        if (out.length >= cap) break;
+      }
+      return out;
+    }
+
+    if (topArtists.isNotEmpty) {
+      final warmAlbums = await homeCatalogRepository!
+          .fetchAlbumsForTopArtists(topArtists, limit: 10)
+          .catchError((_) => const <AlbumModel>[]);
+      if (warmAlbums.length >= 6) {
+        return dedupAndCap(warmAlbums, cap: 12);
+      }
+      final primaryLang = languages.isNotEmpty ? languages.first : 'hindi';
+      final regionalFill = await homeCatalogRepository!
+          .fetchFeaturedAlbums(language: primaryLang, limit: 4)
+          .catchError((_) => const <AlbumModel>[]);
+      return dedupAndCap([...warmAlbums, ...regionalFill], cap: 10);
+    }
+
+    // Cold-start user: seed from regional featured albums (~65% primary / ~35% secondary)
+    if (languages.length <= 1) {
+      final lang = languages.isEmpty ? 'hindi' : languages.first;
+      final albums = await homeCatalogRepository!
+          .fetchFeaturedAlbums(language: lang, limit: 12)
+          .catchError((_) => const <AlbumModel>[]);
+      return dedupAndCap(albums, cap: 12);
+    }
+
+    final batches = await Future.wait([
+      homeCatalogRepository!
+          .fetchFeaturedAlbums(language: languages[0], limit: 8)
+          .catchError((_) => const <AlbumModel>[]),
+      homeCatalogRepository!
+          .fetchFeaturedAlbums(language: languages[1], limit: 6)
+          .catchError((_) => const <AlbumModel>[]),
+    ]);
+    final primary = batches[0];
+    final secondary = batches[1];
+    final interleaved = <AlbumModel>[];
+    var pIdx = 0;
+    var sIdx = 0;
+    while (interleaved.length < 18 &&
+        (pIdx < primary.length || sIdx < secondary.length)) {
+      for (var i = 0; i < 2 && pIdx < primary.length; i++) {
+        interleaved.add(primary[pIdx++]);
+      }
+      if (sIdx < secondary.length) {
+        interleaved.add(secondary[sIdx++]);
+      }
+    }
+    return dedupAndCap(interleaved, cap: 12);
+  }
+
+  Future<List<ArtistModel>> _resolveRegionalArtists({
+    required List<String> topArtists,
+    required List<ArtistModel> warmArtists,
+    required List<SongModel> charts,
+    required List<AlbumModel> albums,
+  }) async {
+    const maxArtists = 8;
+    if (topArtists.length >= 3 && warmArtists.length >= maxArtists) {
+      return warmArtists.take(maxArtists).toList();
+    }
+
+    final out = <ArtistModel>[];
+    final seenNames = <String>{};
+    final seenIds = <String>{};
+
+    for (final artist in warmArtists) {
+      final norm = artist.name.trim().toLowerCase();
+      if (norm.isEmpty ||
+          !seenNames.add(norm) ||
+          (artist.id.isNotEmpty && !seenIds.add(artist.id))) {
+        continue;
+      }
+      out.add(artist);
+      if (out.length >= maxArtists) return out;
+    }
+
+    if (topArtists.length >= 3) {
+      return out;
+    }
+
+    // Extract distinct regional primary artist seeds from charts & featured albums
+    final seedNames = <String>[];
+    final fallbackThumbByNorm = <String, String>{};
+    final excluded = <String>{'unknown artist', 'various artists', 'dilse artist', 'unknown'};
+
+    void collectArtistString(String raw, String thumb) {
+      for (final part in raw.split(
+        RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false),
+      )) {
+        final name = part.trim();
+        final norm = name.toLowerCase();
+        if (name.length < 2 || excluded.contains(norm)) continue;
+        if (thumb.isNotEmpty && !fallbackThumbByNorm.containsKey(norm)) {
+          fallbackThumbByNorm[norm] = upgradeThumbnailUrl(thumb);
+        }
+        if (seenNames.add(norm)) {
+          seedNames.add(name);
+        }
+      }
+    }
+
+    for (final song in charts) {
+      collectArtistString(song.artist, song.thumbnailUrl);
+      if (seedNames.length >= maxArtists * 2) break;
+    }
+    if (seedNames.length < maxArtists) {
+      for (final album in albums) {
+        collectArtistString(album.artist, album.thumbnailUrl);
+        if (seedNames.length >= maxArtists * 2) break;
+      }
+    }
+
+    if (seedNames.isEmpty) return out;
+
+    final remainingSlots = maxArtists - out.length;
+    final enriched = homeCatalogRepository != null
+        ? await homeCatalogRepository!
+              .fetchArtistProfiles(
+                seedNames.take(remainingSlots).toList(),
+                limit: remainingSlots,
+              )
+              .catchError((_) => const <ArtistModel>[])
+        : const <ArtistModel>[];
+
+    final addedNorms = <String>{for (final a in out) a.name.trim().toLowerCase()};
+    for (final artist in enriched) {
+      final norm = artist.name.trim().toLowerCase();
+      if (norm.isEmpty ||
+          excluded.contains(norm) ||
+          !addedNorms.add(norm) ||
+          (artist.id.isNotEmpty && !seenIds.add(artist.id))) {
+        continue;
+      }
+      final fallbackThumb = fallbackThumbByNorm[norm] ?? '';
+      out.add(
+        artist.thumbnailUrl.trim().isNotEmpty || fallbackThumb.isEmpty
+            ? artist
+            : ArtistModel(
+                id: artist.id,
+                name: artist.name,
+                role: artist.role,
+                thumbnailUrl: fallbackThumb,
+                followerCount: artist.followerCount,
+              ),
+      );
+      if (out.length >= maxArtists) return out;
+    }
+
+    // Zero-extra-network backfill from regional chart/album artists if profile search was sparse
+    for (final name in seedNames) {
+      final norm = name.trim().toLowerCase();
+      if (!addedNorms.add(norm)) continue;
+      out.add(
+        ArtistModel(
+          id: 'seed_${norm.replaceAll(RegExp(r'\s+'), '_')}',
+          name: name,
+          role: 'Artist',
+          thumbnailUrl: fallbackThumbByNorm[norm] ?? '',
+        ),
+      );
+      if (out.length >= maxArtists) break;
+    }
+
+    return out;
+  }
+
   Future<void> _refreshTopCharts({required int epoch}) async {
     try {
-      final charts = await _fetchRegionalTopCharts(
+      final topArtists = _rankTopArtists(_cachedStats, _cachedLikedSongs);
+      final isColdOrSparse = topArtists.length < 3;
+
+      final chartsFuture = _fetchRegionalTopCharts(
         languages: _preferredLanguages,
         stats: _cachedStats,
         likedSongs: _cachedLikedSongs,
       );
+      final albumsFuture = isColdOrSparse
+          ? _fetchRegionalAlbums(
+              languages: _preferredLanguages,
+              topArtists: topArtists,
+            )
+          : Future.value(_mightLikeAlbums);
+
+      final results = await Future.wait([
+        chartsFuture,
+        albumsFuture.catchError((_) => _mightLikeAlbums),
+      ]);
       if (_isDisposed || epoch != _loadEpoch) return;
 
+      final charts = results[0] as List<SongModel>;
+      final albums = results[1] as List<AlbumModel>;
+
       _topChartsIndia = charts;
+      if (isColdOrSparse) {
+        _mightLikeAlbums = albums;
+        final warmArtists =
+            (topArtists.isNotEmpty && homeCatalogRepository != null)
+            ? await homeCatalogRepository!
+                  .fetchArtistProfiles(topArtists, limit: 8)
+                  .catchError((_) => const <ArtistModel>[])
+            : const <ArtistModel>[];
+        if (_isDisposed || epoch != _loadEpoch) return;
+        _frequentArtists = await _resolveRegionalArtists(
+          topArtists: topArtists,
+          warmArtists: warmArtists,
+          charts: charts,
+          albums: albums,
+        );
+        if (_isDisposed || epoch != _loadEpoch) return;
+      }
+
       final chartTileIdx = _quickAccessItems.indexWhere(
         (item) => item.id == 'top_charts_india',
       );

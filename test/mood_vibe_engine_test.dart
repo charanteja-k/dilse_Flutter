@@ -261,7 +261,14 @@ class _ConfigurableAudioRepository implements AudioRepository {
 class _ConfigurableCatalogRepository implements HomeCatalogRepository {
   Future<List<SongModel>> Function(String? language, int limit)?
   onFetchTopChartSongs;
+  Future<List<AlbumModel>> Function(String? language, int limit)?
+  onFetchFeaturedAlbums;
+  Future<List<AlbumModel>> Function(List<String> artistNames, int limit)?
+  onFetchAlbumsForTopArtists;
+  Future<List<ArtistModel>> Function(List<String> artistNames, int limit)?
+  onFetchArtistProfiles;
   final List<String?> chartLanguageCalls = [];
+  final List<(String?, int)> featuredAlbumCalls = [];
 
   @override
   Future<List<SongModel>> fetchTopChartSongs({
@@ -288,13 +295,35 @@ class _ConfigurableCatalogRepository implements HomeCatalogRepository {
   Future<List<AlbumModel>> fetchAlbumsForTopArtists(
     List<String> artistNames, {
     int limit = 8,
-  }) async => const [];
+  }) async {
+    if (onFetchAlbumsForTopArtists != null) {
+      return onFetchAlbumsForTopArtists!(artistNames, limit);
+    }
+    return const [];
+  }
+
+  @override
+  Future<List<AlbumModel>> fetchFeaturedAlbums({
+    String? language,
+    int limit = 12,
+  }) async {
+    featuredAlbumCalls.add((language, limit));
+    if (onFetchFeaturedAlbums != null) {
+      return onFetchFeaturedAlbums!(language, limit);
+    }
+    return const [];
+  }
 
   @override
   Future<List<ArtistModel>> fetchArtistProfiles(
     List<String> artistNames, {
     int limit = 8,
-  }) async => const [];
+  }) async {
+    if (onFetchArtistProfiles != null) {
+      return onFetchArtistProfiles!(artistNames, limit);
+    }
+    return const [];
+  }
 
   @override
   Future<DilSeRadioState?> fetchDilSeRadio({
@@ -1253,6 +1282,302 @@ void main() {
           final soloCount = window.where((s) => s.artist == 'Solo Star').length;
           expect(soloCount, lessThanOrEqualTo(2));
         }
+      },
+    );
+
+    test(
+      'fetchFeaturedAlbums queries /jio/featured_albums?lang=, filters junk compilations, upgrades 500x500 art, and falls back to search',
+      () async {
+        final requestedUris = <Uri>[];
+        final mockClient = MockClient((request) async {
+          requestedUris.add(request.url);
+          if (request.url.path.endsWith('/jio/featured_albums')) {
+            if (request.url.queryParameters['lang'] == 'malayalam') {
+              return http.Response('Service unavailable', 503);
+            }
+            return http.Response(
+              jsonEncode([
+                {
+                  'id': 'alb_clean',
+                  'title': 'Pushpa 2 The Rule',
+                  'subtitle': 'Devi Sri Prasad',
+                  'artist': 'Devi Sri Prasad',
+                  'year': '2024',
+                  'language': 'telugu',
+                  'image': 'https://c.saavncdn.com/a/pushpa-150x150.jpg',
+                  'song_count': '6',
+                },
+                {
+                  'id': 'alb_junk',
+                  'title': 'Best of 90s Jukebox',
+                  'subtitle': 'Various Artists',
+                  'image': 'https://c.saavncdn.com/a/junk-150x150.jpg',
+                },
+              ]),
+              200,
+            );
+          }
+          if (request.url.host.contains('jiosaavn.com') &&
+              request.url.queryParameters['__call'] ==
+                  'search.getAlbumResults') {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'id': 'alb_fb_1',
+                    'title': 'Aavesham',
+                    'subtitle': 'Sushin Shyam',
+                    'language': 'malayalam',
+                    'image': 'https://c.saavncdn.com/m/aavesham-150x150.jpg',
+                    'more_info': {'music': 'Sushin Shyam', 'song_count': '5'},
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('[]', 404);
+        });
+
+        final catalogRepo = HomeCatalogRepositoryImpl(
+          client: mockClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: mockClient,
+          ),
+        );
+
+        final teAlbums = await catalogRepo.fetchFeaturedAlbums(
+          language: 'Telugu',
+          limit: 12,
+        );
+        expect(
+          requestedUris.any(
+            (u) =>
+                u.path.endsWith('/jio/featured_albums') &&
+                u.queryParameters['lang'] == 'telugu' &&
+                u.queryParameters['limit'] == '12',
+          ),
+          isTrue,
+        );
+        expect(teAlbums.map((a) => a.id), equals(['alb_clean']));
+        expect(teAlbums.first.thumbnailUrl, contains('500x500'));
+
+        final mlAlbums = await catalogRepo.fetchFeaturedAlbums(
+          language: 'malayalam',
+          limit: 8,
+        );
+        expect(mlAlbums.map((a) => a.id), equals(['alb_fb_1']));
+        expect(mlAlbums.first.thumbnailUrl, contains('500x500'));
+      },
+    );
+
+    test(
+      'Cold-start loadHomeFeed regionalizes Albums (65/35) and Artists from charts/albums, and refreshes live on setPreferredLanguages',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          HomeViewModel.preferredLanguagesPrefKey: ['telugu', 'tamil'],
+        });
+        final repo = _ConfigurableAudioRepository();
+        final catalog = _ConfigurableCatalogRepository();
+
+        final artistProfileCalls = <List<String>>[];
+        catalog.onFetchTopChartSongs = (lang, _) async {
+          if (lang == 'telugu') {
+            return [
+              _song(
+                id: 'te_c1',
+                title: 'Chart TE 1',
+                artist: 'Sid Sriram, Various Artists',
+              ),
+              _song(id: 'te_c2', title: 'Chart TE 2', artist: 'Thaman S'),
+            ];
+          }
+          if (lang == 'tamil') {
+            return [
+              _song(
+                id: 'ta_c1',
+                title: 'Chart TA 1',
+                artist: 'Anirudh Ravichander',
+              ),
+            ];
+          }
+          if (lang == 'punjabi') {
+            return [
+              _song(id: 'pa_c1', title: 'Chart PA 1', artist: 'Diljit Dosanjh'),
+            ];
+          }
+          return const [];
+        };
+
+        catalog.onFetchFeaturedAlbums = (lang, _) async {
+          if (lang == 'telugu') {
+            return [
+              for (int i = 0; i < 8; i++)
+                AlbumModel(
+                  id: 'te_alb_$i',
+                  title: 'Telugu OST $i',
+                  subtitle: 'DSP',
+                  artist: 'Devi Sri Prasad',
+                  year: '2025',
+                  language: 'telugu',
+                  thumbnailUrl: '',
+                  songCount: 5,
+                ),
+            ];
+          }
+          if (lang == 'tamil') {
+            return [
+              for (int i = 0; i < 6; i++)
+                AlbumModel(
+                  id: 'ta_alb_$i',
+                  title: 'Tamil OST $i',
+                  subtitle: 'Anirudh',
+                  artist: 'Anirudh Ravichander',
+                  year: '2025',
+                  language: 'tamil',
+                  thumbnailUrl: '',
+                  songCount: 5,
+                ),
+            ];
+          }
+          if (lang == 'punjabi') {
+            return [
+              const AlbumModel(
+                id: 'pa_alb_0',
+                title: 'Ghost',
+                subtitle: 'Diljit Dosanjh',
+                artist: 'Diljit Dosanjh',
+                year: '2024',
+                language: 'punjabi',
+                thumbnailUrl: '',
+                songCount: 10,
+              ),
+            ];
+          }
+          return const [];
+        };
+
+        catalog.onFetchArtistProfiles = (names, _) async {
+          artistProfileCalls.add(names);
+          return [
+            for (final n in names)
+              ArtistModel(
+                id: 'prof_$n',
+                name: n,
+                role: 'Artist',
+                thumbnailUrl: 'https://c.saavncdn.com/$n-500x500.jpg',
+              ),
+          ];
+        };
+
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+        );
+        addTearDown(vm.dispose);
+
+        await vm.loadHomeFeed();
+
+        // 65/35 blended regional featured albums capped at 12
+        expect(vm.mightLikeAlbums.length, equals(12));
+        final teAlbCount = vm.mightLikeAlbums
+            .where((a) => a.id.startsWith('te_alb_'))
+            .length;
+        final taAlbCount = vm.mightLikeAlbums
+            .where((a) => a.id.startsWith('ta_alb_'))
+            .length;
+        expect(teAlbCount, equals(8));
+        expect(taAlbCount, equals(4));
+
+        // Regional artists derived from charts + albums, excluding Various Artists
+        expect(artistProfileCalls, isNotEmpty);
+        expect(
+          vm.frequentArtists.map((a) => a.name),
+          containsAll(['Sid Sriram', 'Anirudh Ravichander', 'Thaman S']),
+        );
+        expect(
+          vm.frequentArtists.where((a) => a.name == 'Various Artists'),
+          isEmpty,
+        );
+
+        // Switching language live on cold start refreshes Albums & Artists too
+        await vm.setPreferredLanguages(['punjabi']);
+        expect(vm.mightLikeAlbums.map((a) => a.id), equals(['pa_alb_0']));
+        expect(
+          vm.frequentArtists.map((a) => a.name),
+          contains('Diljit Dosanjh'),
+        );
+      },
+    );
+
+    test(
+      'Warm user with < 6 artist albums keeps history albums and backfills regional featured albums',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          HomeViewModel.preferredLanguagesPrefKey: ['telugu'],
+        });
+        final repo = _ConfigurableAudioRepository();
+        final catalog = _ConfigurableCatalogRepository();
+
+        catalog.onFetchAlbumsForTopArtists = (_, _) async => const [
+          AlbumModel(
+            id: 'warm_1',
+            title: 'Warm History Album',
+            subtitle: 'Sid Sriram',
+            artist: 'Sid Sriram',
+            year: '2024',
+            language: 'telugu',
+            thumbnailUrl: '',
+            songCount: 4,
+          ),
+        ];
+        catalog.onFetchFeaturedAlbums = (lang, _) async => const [
+          AlbumModel(
+            id: 'reg_1',
+            title: 'Regional Fill 1',
+            subtitle: 'Thaman S',
+            artist: 'Thaman S',
+            year: '2025',
+            language: 'telugu',
+            thumbnailUrl: '',
+            songCount: 5,
+          ),
+          AlbumModel(
+            id: 'reg_2',
+            title: 'Regional Fill 2',
+            subtitle: 'DSP',
+            artist: 'Devi Sri Prasad',
+            year: '2025',
+            language: 'telugu',
+            thumbnailUrl: '',
+            songCount: 5,
+          ),
+        ];
+
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+          telemetryDatasource: _StubTelemetryDatasource([
+            SongPlayStatsModel(
+              songId: 's1',
+              title: 'Hist Track',
+              artist: 'Sid Sriram',
+              language: 'telugu',
+              playCount: 3,
+              completedCount: 2,
+              earlySkipCount: 0,
+              lastPlayedAtMs: 5000,
+            ),
+          ]),
+        );
+        addTearDown(vm.dispose);
+
+        await vm.loadHomeFeed();
+
+        expect(
+          vm.mightLikeAlbums.map((a) => a.id),
+          equals(['warm_1', 'reg_1', 'reg_2']),
+        );
       },
     );
   });

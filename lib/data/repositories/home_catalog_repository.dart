@@ -28,6 +28,12 @@ abstract class HomeCatalogRepository {
     int limit = 8,
   });
 
+  /// Fetches up to [limit] regional featured/soundtrack albums for [language].
+  Future<List<AlbumModel>> fetchFeaturedAlbums({
+    String? language,
+    int limit = 12,
+  });
+
   /// Resolves up to [limit] artist profiles (with portraits) from top-listened artists.
   Future<List<ArtistModel>> fetchArtistProfiles(
     List<String> artistNames, {

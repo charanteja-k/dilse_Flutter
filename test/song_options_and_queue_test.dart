@@ -171,6 +171,11 @@ class _StubCatalogRepo implements HomeCatalogRepository {
     int limit = 8,
   }) async => [];
   @override
+  Future<List<AlbumModel>> fetchFeaturedAlbums({
+    String? language,
+    int limit = 12,
+  }) async => [];
+  @override
   Future<List<ArtistModel>> fetchArtistProfiles(
     List<String> artistNames, {
     int limit = 8,
