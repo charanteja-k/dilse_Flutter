@@ -992,6 +992,130 @@ void main() {
         expect(homeVm.quickResumeSong?.id, equals('played_real_1'));
       },
     );
+
+    testWidgets(
+      'Because You Played hero card remains visible and playable across all mood tabs',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        SharedPreferences.setMockInitialValues({});
+        final driver = _FakeAudioDriver();
+        final audioVm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: _FakeAudioRepository(),
+        );
+        final homeVm = HomeViewModel(
+          audioRepository: _FakeAudioRepository(),
+          homeCatalogRepository: _FakeHomeCatalogRepository(),
+          storageDatasource: _FakeStorageDatasource(
+            history: const [
+              SongModel(
+                id: 'hist_1',
+                title: 'Last Played Song',
+                artist: 'Sid Sriram',
+                album: 'Hist',
+                thumbnailUrl: '',
+                streamUrl: '',
+                duration: Duration(seconds: 210),
+              ),
+            ],
+          ),
+          telemetryDatasource: _FakeTelemetryDatasource(),
+        );
+        final updateVm = UpdateViewModel(
+          updateRepository: _StubUpdateRepository(),
+        );
+        final authVm = AuthViewModel();
+
+        addTearDown(() {
+          audioVm.dispose();
+          homeVm.dispose();
+          updateVm.dispose();
+          authVm.dispose();
+        });
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<AuthViewModel>.value(value: authVm),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: audioVm,
+              ),
+              ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
+              ChangeNotifierProvider<UpdateViewModel>.value(value: updateVm),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const HomeScreen(),
+            ),
+          ),
+        );
+        await tester.pump();
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        // Default 'All' tab shows hero recommendation card
+        expect(homeVm.selectedMoodIndex, equals(0));
+        expect(
+          find.text('BECAUSE YOU PLAYED LAST PLAYED SONG'),
+          findsOneWidget,
+        );
+        expect(find.text('Hero Pick Track'), findsOneWidget);
+        expect(find.text('Play'), findsOneWidget);
+
+        // Switch across non-'All' mood tabs: hero card must stay visible above the fold
+        for (final entry in <(String, int)>[
+          ('Chill', 1),
+          ('Focus', 2),
+          ('Workout', 3),
+          ('Night', 4),
+          ('Party', 5),
+        ]) {
+          final chipFinder = find.text(entry.$1).first;
+          if (tester.getTopRight(chipFinder).dx > 400) {
+            await tester.drag(
+              find
+                  .byWidgetPredicate(
+                    (w) =>
+                        w is ListView && w.scrollDirection == Axis.horizontal,
+                  )
+                  .first,
+              const Offset(-160, 0),
+            );
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(chipFinder);
+          for (int i = 0; i < 6; i++) {
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+          expect(homeVm.selectedMoodIndex, equals(entry.$2));
+          expect(
+            find.text('BECAUSE YOU PLAYED LAST PLAYED SONG'),
+            findsOneWidget,
+            reason: 'Hero banner missing on mood ${entry.$1}',
+          );
+          expect(find.text('Hero Pick Track'), findsOneWidget);
+          expect(find.text('Play'), findsOneWidget);
+        }
+
+        // Hero Play CTA still dispatches heroQueue to AudioPlayerViewModel on non-'All' tabs
+        await tester.tap(find.text('Play'));
+        for (int i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(audioVm.currentSong?.id, equals(homeVm.heroPickSong?.id));
+      },
+    );
   });
 }
 

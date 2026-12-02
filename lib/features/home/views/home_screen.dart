@@ -184,8 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       homeVm,
                                     ),
 
-                                  if (homeVm.heroPickSong != null &&
-                                      homeVm.selectedMoodIndex == 0) ...[
+                                  if (homeVm.heroPickSong != null) ...[
                                     _buildHeroPickCard(context, homeVm),
                                     SizedBox(height: context.spacing.lg),
                                   ],
