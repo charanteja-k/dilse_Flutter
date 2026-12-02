@@ -1,0 +1,879 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:dilse/core/theme/app_theme.dart';
+import 'package:dilse/core/theme/theme_viewmodel.dart';
+import 'package:dilse/data/datasources/local/play_telemetry_datasource.dart';
+import 'package:dilse/data/datasources/local/queue_manager.dart';
+import 'package:dilse/data/datasources/local/soloud_audio_driver.dart';
+import 'package:dilse/data/datasources/local/storage_datasource.dart';
+import 'package:dilse/data/models/album_model.dart';
+import 'package:dilse/data/models/app_update_info.dart';
+import 'package:dilse/data/models/artist_model.dart';
+import 'package:dilse/data/models/dilse_radio_state.dart';
+import 'package:dilse/data/models/mood_category.dart';
+import 'package:dilse/data/models/playlist_model.dart';
+import 'package:dilse/data/models/song_model.dart';
+import 'package:dilse/data/models/song_play_stats_model.dart';
+import 'package:dilse/data/repositories/audio_repository.dart';
+import 'package:dilse/data/repositories/home_catalog_repository.dart';
+import 'package:dilse/data/repositories/update_repository.dart';
+import 'package:dilse/features/app_update/viewmodels/update_viewmodel.dart';
+import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
+import 'package:dilse/features/home/viewmodels/home_viewmodel.dart';
+import 'package:dilse/features/home/views/home_screen.dart';
+
+class _StubAudioDriver implements SoLoudAudioDriver {
+  final _stateCtrl = StreamController<PlaybackState>.broadcast();
+  final _posCtrl = StreamController<Duration>.broadcast();
+  final _durCtrl = StreamController<Duration>.broadcast();
+
+  final List<SongModel> playedSongs = [];
+  PlaybackState _state = PlaybackState.idle;
+  Duration _pos = Duration.zero;
+  Duration _dur = Duration.zero;
+
+  @override
+  PlaybackState get currentState => _state;
+  @override
+  Duration get currentPosition => _pos;
+  @override
+  Duration get currentDuration => _dur;
+  @override
+  Stream<PlaybackState> get stateStream => _stateCtrl.stream;
+  @override
+  Stream<Duration> get positionStream => _posCtrl.stream;
+  @override
+  Stream<Duration> get durationStream => _durCtrl.stream;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> playSong(SongModel song) async {
+    playedSongs.add(song);
+    _dur = song.duration;
+    _durCtrl.add(_dur);
+    _pos = Duration.zero;
+    _posCtrl.add(_pos);
+    _state = PlaybackState.playing;
+    _stateCtrl.add(_state);
+  }
+
+  @override
+  Future<void> pause() async {
+    _state = PlaybackState.paused;
+    _stateCtrl.add(_state);
+  }
+
+  @override
+  Future<void> resume() async {
+    _state = PlaybackState.playing;
+    _stateCtrl.add(_state);
+  }
+
+  @override
+  Future<void> stop() async {
+    _state = PlaybackState.idle;
+    _stateCtrl.add(_state);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    _pos = position;
+    _posCtrl.add(_pos);
+  }
+
+  @override
+  void dispose() {
+    _stateCtrl.close();
+    _posCtrl.close();
+    _durCtrl.close();
+  }
+}
+
+class _StubTelemetryDatasource implements PlayTelemetryDatasource {
+  final List<SongPlayStatsModel> _stats;
+  final _ctrl = StreamController<List<SongPlayStatsModel>>.broadcast();
+
+  _StubTelemetryDatasource([List<SongPlayStatsModel>? initial])
+    : _stats = List<SongPlayStatsModel>.from(initial ?? const []);
+
+  @override
+  Stream<List<SongPlayStatsModel>> get statsStream => _ctrl.stream;
+
+  @override
+  Future<List<SongPlayStatsModel>> getAllStats() async =>
+      List<SongPlayStatsModel>.unmodifiable(_stats);
+
+  @override
+  Future<void> upsertStat(SongPlayStatsModel stat) async {
+    _stats.removeWhere((s) => s.songId == stat.songId);
+    _stats.add(stat);
+    _ctrl.add(List<SongPlayStatsModel>.unmodifiable(_stats));
+  }
+
+  @override
+  Future<void> clearAllStats() async {
+    _stats.clear();
+    _ctrl.add(const []);
+  }
+}
+
+class _StubStorageDatasource implements StorageDatasource {
+  final _likedCtrl = StreamController<List<SongModel>>.broadcast();
+  final List<SongModel> liked;
+  final List<SongModel> history;
+
+  _StubStorageDatasource({this.liked = const [], this.history = const []});
+
+  @override
+  Stream<List<SongModel>> get likedSongsStream => _likedCtrl.stream;
+  @override
+  Future<List<SongModel>> getLikedSongs() async => liked;
+  @override
+  Future<void> saveLikedSongs(List<SongModel> songs) async {}
+  @override
+  Future<bool> toggleLike(SongModel song) async => true;
+  @override
+  Future<List<PlaylistModel>> getPlaylists() async => const [];
+  @override
+  Future<void> savePlaylists(List<PlaylistModel> playlists) async {}
+  @override
+  Future<List<SongModel>> getListeningHistory() async => history;
+  @override
+  Future<void> saveListeningHistory(List<SongModel> songs) async {}
+  @override
+  Future<List<SongModel>> getDownloadedSongs() async => const [];
+  @override
+  Future<void> saveDownloadedSongs(List<SongModel> songs) async {}
+}
+
+class _ConfigurableAudioRepository implements AudioRepository {
+  Future<List<SongModel>> Function(String query, int limit)? onSearchSongs;
+  Future<List<SongModel>> Function(String query, int limit)?
+  onGetRecommendations;
+  Future<List<SongModel>> Function(SongModel seedSong, int limit)?
+  onGenerateAlgorithmicQueue;
+  Future<SongModel?> Function(String title, String? artist)?
+  onResolveSingleTrack;
+
+  final List<String> searchQueries = [];
+
+  @override
+  Future<List<SongModel>> searchSongs(
+    String query, {
+    int limit = 20,
+    int page = 1,
+  }) async {
+    searchQueries.add(query);
+    if (onSearchSongs != null) {
+      return onSearchSongs!(query, limit);
+    }
+    return const [];
+  }
+
+  @override
+  Future<List<SongModel>> getRecommendations({
+    String query = 'telugu',
+    int limit = 15,
+  }) async {
+    if (onGetRecommendations != null) {
+      return onGetRecommendations!(query, limit);
+    }
+    return const [];
+  }
+
+  @override
+  Future<List<SongModel>> generateAlgorithmicQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async {
+    if (onGenerateAlgorithmicQueue != null) {
+      return onGenerateAlgorithmicQueue!(seedSong, limit);
+    }
+    return const [];
+  }
+
+  @override
+  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async {
+    if (onResolveSingleTrack != null) {
+      return onResolveSingleTrack!(title, artist);
+    }
+    return null;
+  }
+
+  @override
+  Future<List<AlbumModel>> searchAlbums(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async => const [];
+
+  @override
+  Future<List<ArtistModel>> searchArtists(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async => const [];
+
+  @override
+  Future<List<SongModel>> getAlbumDetails(String albumId) async => const [];
+
+  @override
+  Future<
+    ({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})
+  >
+  getArtistDetails(String artistId) async => (
+    topSongs: const <SongModel>[],
+    topAlbums: const <AlbumModel>[],
+    followerCount: 0,
+  );
+
+  @override
+  Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async => const [];
+
+  @override
+  Future<List<SongModel>> fetchProportionalWeightedKnownPool({
+    required List<SongPlayStatsModel> topPlayedStats,
+    int targetCount = 15,
+  }) async => const [];
+
+  @override
+  Future<({String? plainLyrics, String? syncedLyrics})> fetchLyrics({
+    required String title,
+    String? artist,
+    Duration? duration,
+    String? videoId,
+  }) async => (plainLyrics: null, syncedLyrics: null);
+}
+
+class _ConfigurableCatalogRepository implements HomeCatalogRepository {
+  Future<List<SongModel>> Function(int limit)? onFetchTopChartSongs;
+
+  @override
+  Future<List<SongModel>> fetchTopChartSongs({int limit = 18}) async {
+    if (onFetchTopChartSongs != null) {
+      return onFetchTopChartSongs!(limit);
+    }
+    return const [];
+  }
+
+  @override
+  Future<({List<SongModel> songs, List<SongPlayStatsModel> updatedStats})>
+  generateNostalgicMix({
+    required List<SongPlayStatsModel> allStats,
+    required List<SongModel> likedSongs,
+    int targetCount = 50,
+  }) async =>
+      (songs: const <SongModel>[], updatedStats: const <SongPlayStatsModel>[]);
+
+  @override
+  Future<List<AlbumModel>> fetchAlbumsForTopArtists(
+    List<String> artistNames, {
+    int limit = 8,
+  }) async => const [];
+
+  @override
+  Future<List<ArtistModel>> fetchArtistProfiles(
+    List<String> artistNames, {
+    int limit = 8,
+  }) async => const [];
+
+  @override
+  Future<DilSeRadioState?> fetchDilSeRadio({
+    int offset = 0,
+    int limit = 50,
+  }) async => null;
+}
+
+class _StubUpdateRepository implements UpdateRepository {
+  @override
+  Future<({String version, String buildNumber})>
+  getInstalledPackageInfo() async => (version: '1.0.23', buildNumber: '24');
+  @override
+  Future<({String owner, String repo})> getTargetRepo() async =>
+      (owner: 'charanteja-k', repo: 'dilse_Flutter');
+  @override
+  Future<void> setTargetRepo({
+    required String owner,
+    required String repo,
+  }) async {}
+  @override
+  Future<AppUpdateInfo?> checkForUpdate({
+    required String owner,
+    required String repo,
+  }) async => null;
+  @override
+  Future<List<GitHubReleaseItem>> fetchAllReleases({
+    required String owner,
+    required String repo,
+    int perPage = 30,
+  }) async => const [];
+  @override
+  Future<AppUpdateInfo?> getCachedPendingUpdate() async => null;
+  @override
+  Future<void> clearPendingUpdate() async {}
+  @override
+  int compareVersion(
+    String remoteTag,
+    String currentVersion, [
+    String currentBuild = '',
+  ]) => 0;
+  @override
+  Stream<OtaDownloadState> startInlineApkInstall({
+    required String downloadUrl,
+    String? filename,
+  }) => const Stream.empty();
+  @override
+  Future<bool> openExternalUrl(String url) async => false;
+}
+
+SongModel _song({
+  required String id,
+  required String title,
+  String artist = 'Arijit Singh',
+  String album = 'DilSe Album',
+  String thumb = 'https://c.saavncdn.com/123/art-150x150.jpg',
+  int seconds = 210,
+  String source = 'jiosaavn',
+}) => SongModel(
+  id: id,
+  title: title,
+  artist: artist,
+  album: album,
+  thumbnailUrl: thumb,
+  streamUrl: 'https://aac.saavncdn.com/$id.mp4',
+  duration: Duration(seconds: seconds),
+  source: source,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('MoodCategory & Thumbnail Helpers', () {
+    test('MoodCategory resolves language-specific editorial queries first', () {
+      const mood = MoodCategory(
+        id: 'chill',
+        label: 'Chill',
+        queryTemplate: '{lang} Acoustic',
+        description: 'Mellow acoustic melodies',
+        languageEditorialQueries: {
+          'telugu': ['Telugu Acoustic Melodies Sid Sriram'],
+        },
+        fallbackEditorialQueries: ['Fallback Chill'],
+      );
+
+      expect(
+        mood.resolveQuery('Telugu'),
+        equals('Telugu Acoustic Melodies Sid Sriram'),
+      );
+      expect(mood.resolveQuery('French'), equals('French Acoustic'));
+      expect(
+        mood.editorialQueriesFor('Telugu'),
+        equals(['Telugu Acoustic Melodies Sid Sriram']),
+      );
+      expect(mood.editorialQueriesFor('Unknown'), equals(['Fallback Chill']));
+    });
+
+    test('upgradeThumbnailUrl upgrades JioSaavn and YouTube low-res URLs', () {
+      expect(
+        HomeViewModel.upgradeThumbnailUrl(
+          'https://c.saavncdn.com/123/cover-50x50.jpg',
+        ),
+        equals('https://c.saavncdn.com/123/cover-500x500.jpg'),
+      );
+      expect(
+        HomeViewModel.upgradeThumbnailUrl(
+          'https://c.saavncdn.com/123/cover-150x150.jpg',
+        ),
+        equals('https://c.saavncdn.com/123/cover-500x500.jpg'),
+      );
+      expect(
+        HomeViewModel.upgradeThumbnailUrl(
+          'https://i.ytimg.com/vi/abc12345678/mqdefault.jpg',
+        ),
+        equals('https://i.ytimg.com/vi/abc12345678/hqdefault.jpg'),
+      );
+      expect(
+        HomeViewModel.upgradeThumbnailUrl(
+          'https://lh3.googleusercontent.com/abc=w60-h60-l90-rj',
+        ),
+        equals('https://lh3.googleusercontent.com/abc=w544-h544-l90-rj'),
+      );
+      expect(HomeViewModel.upgradeThumbnailUrl('   '), isEmpty);
+    });
+
+    test(
+      'isCleanMoodSong rejects spam, speeches, bgm, karaoke, slowed+reverb',
+      () {
+        const badTitles = [
+          'Top Song 1 min mix',
+          'Hit Track (Trending Version)',
+          'Melodies Slowed + Reverb',
+          'Speed Up Workout Beat',
+          'Best Song Ringtone',
+          'Hero Mass BGM',
+          'Romantic WhatsApp Status',
+          'Morning Workout Motivation Speech',
+          'Gym Speech Mix',
+          'Nonstop Megamix 2025',
+          'Retro Hits Jukebox',
+          'Sing Along Karaoke Track',
+          'Chuttamalle 8D Audio',
+        ];
+        for (final title in badTitles) {
+          expect(
+            HomeViewModel.isCleanMoodSong(_song(id: title, title: title)),
+            isFalse,
+            reason: 'Expected "$title" to be filtered as spam',
+          );
+        }
+
+        expect(
+          HomeViewModel.isCleanMoodSong(
+            _song(id: 'clean', title: 'Samajavaragamana', artist: 'Sid Sriram'),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'areDuplicateSongs collapses compilation clutter into canonical release',
+      () {
+        final clean = _song(id: '1', title: 'Kesariya', artist: 'Arijit Singh');
+        final cluttered = _song(
+          id: '2',
+          title: 'Kesariya (From "Brahmastra") [Official Video]',
+          artist: 'Arijit Singh, Pritam',
+        );
+        expect(HomeViewModel.areDuplicateSongs(clean, cluttered), isTrue);
+
+        final different = _song(
+          id: '3',
+          title: 'Channa Mereya',
+          artist: 'Arijit Singh',
+        );
+        expect(HomeViewModel.areDuplicateSongs(clean, different), isFalse);
+      },
+    );
+
+    test(
+      'sequenceWithArtistFatigue limits any primary artist to <= 2 per 4 tracks',
+      () {
+        final pool = [
+          for (int i = 0; i < 6; i++)
+            _song(id: 'a$i', title: 'Arijit Track $i', artist: 'Arijit Singh'),
+          _song(id: 'b1', title: 'Sid Track 1', artist: 'Sid Sriram'),
+          _song(id: 'c1', title: 'Anirudh Track 1', artist: 'Anirudh'),
+          _song(id: 'd1', title: 'Shreya Track 1', artist: 'Shreya Ghoshal'),
+        ];
+
+        final sequenced = HomeViewModel.sequenceWithArtistFatigue(
+          pool,
+          maxPerWindow: 2,
+          windowSize: 4,
+        );
+        expect(sequenced.length, equals(pool.length));
+
+        // First window of 4 must not contain > 2 Arijit Singh tracks
+        final firstFourArijit = sequenced
+            .take(4)
+            .where((s) => s.artist == 'Arijit Singh')
+            .length;
+        expect(firstFourArijit, lessThanOrEqualTo(2));
+      },
+    );
+  });
+
+  group('HomeViewModel Language-Aware 6-Mood Vibe Engine', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test(
+      'selectMood uses telemetry language priority, proportional 60/40 mix, and filters spam/duration',
+      () async {
+        final repo = _ConfigurableAudioRepository();
+        final catalog = _ConfigurableCatalogRepository();
+
+        // Primary: telugu (high affinity), Secondary: hindi (lower affinity)
+        final telemetry = _StubTelemetryDatasource([
+          const SongPlayStatsModel(
+            songId: 't1',
+            title: 'Samajavaragamana',
+            artist: 'Sid Sriram',
+            language: 'telugu',
+            playCount: 15,
+            completedCount: 12,
+          ),
+          const SongPlayStatsModel(
+            songId: 'h1',
+            title: 'Kesariya',
+            artist: 'Arijit Singh',
+            language: 'hindi',
+            playCount: 3,
+            completedCount: 3,
+          ),
+          // Heavily skipped song -> must be penalized below unskipped tracks
+          const SongPlayStatsModel(
+            songId: 'bad_skip',
+            title: 'Skipped Track',
+            artist: 'Skip Artist',
+            language: 'telugu',
+            playCount: 1,
+            completedCount: 0,
+            earlySkipCount: 5,
+          ),
+        ]);
+
+        final storage = _StubStorageDatasource(
+          liked: [
+            _song(id: 't1', title: 'Samajavaragamana', artist: 'Sid Sriram'),
+          ],
+        );
+
+        repo.onGetRecommendations = (query, limit) async {
+          if (query == 'telugu') {
+            return [
+              _song(
+                id: 'rec_t1',
+                title: 'Butta Bomma',
+                artist: 'Armaan Malik',
+                thumb: 'https://c.saavncdn.com/1/b-150x150.jpg',
+              ),
+              _song(
+                id: 'short_t',
+                title: 'Short Intro',
+                artist: 'Sid Sriram',
+                seconds: 40, // below 90s Chill floor
+              ),
+              _song(
+                id: 'bad_skip',
+                title: 'Skipped Track',
+                artist: 'Skip Artist',
+              ),
+            ];
+          }
+          return [_song(id: 'rec_h1', title: 'Shayad', artist: 'Arijit Singh')];
+        };
+
+        repo.onSearchSongs = (query, limit) async {
+          if (query.toLowerCase().contains('telugu')) {
+            return [
+              _song(
+                id: 'ed_t1',
+                title: 'Inkem Inkem Inkem Kaavaale',
+                artist: 'Sid Sriram',
+                thumb: 'https://c.saavncdn.com/2/i-50x50.jpg',
+              ),
+              // Duplicate of Inkem Inkem with movie clutter -> should collapse
+              _song(
+                id: 'ed_t1_dup',
+                title: 'Inkem Inkem Inkem Kaavaale (From "Geetha Govindam")',
+                artist: 'Sid Sriram',
+              ),
+              _song(
+                id: 'spam_1',
+                title: 'Telugu Slowed + Reverb Status',
+                artist: 'Spammer',
+              ),
+            ];
+          }
+          return [
+            _song(id: 'ed_h1', title: 'Tum Hi Ho', artist: 'Arijit Singh'),
+          ];
+        };
+
+        // Simulate Source 1 chart failure to verify fault isolation
+        catalog.onFetchTopChartSongs = (_) => throw Exception('Charts timeout');
+
+        repo.onGenerateAlgorithmicQueue = (seed, limit) async => [
+          _song(id: 'collab_1', title: 'Maate Vinadhuga', artist: 'Sid Sriram'),
+        ];
+
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+          storageDatasource: storage,
+          telemetryDatasource: telemetry,
+        );
+        addTearDown(vm.dispose);
+
+        // Select Chill (index 1)
+        await vm.selectMood(1);
+
+        expect(vm.selectedMoodIndex, equals(1));
+        expect(vm.isLoadingVibe, isFalse);
+        expect(vm.preferredLanguages.first, equals('telugu'));
+        expect(vm.vibeRadioTracks, isNotEmpty);
+
+        final ids = vm.vibeRadioTracks.map((s) => s.id).toList();
+        expect(ids, isNot(contains('short_t')));
+        expect(ids, isNot(contains('spam_1')));
+        expect(ids, isNot(contains('ed_t1_dup')));
+        expect(ids, contains('ed_t1'));
+        expect(ids, contains('collab_1'));
+
+        // Verify hi-res 500x500 upgrade happened
+        final inkem = vm.vibeRadioTracks.firstWhere((s) => s.id == 'ed_t1');
+        expect(inkem.thumbnailUrl, contains('500x500'));
+
+        // Verify skipped song ranks lower than liked/clean Telugu track
+        expect(ids.indexOf('ed_t1'), lessThan(ids.indexOf('bad_skip')));
+      },
+    );
+
+    test(
+      'Focus mood uses minDurationSec=60 (accepts 70s instrumental)',
+      () async {
+        final repo = _ConfigurableAudioRepository();
+        repo.onSearchSongs = (_, _) async => [
+          _song(
+            id: 'f70',
+            title: 'Flute Prelude',
+            artist: 'Rahman',
+            seconds: 70,
+          ),
+          _song(id: 'f40', title: 'Too Short', artist: 'Rahman', seconds: 40),
+        ];
+
+        final vm = HomeViewModel(audioRepository: repo);
+        addTearDown(vm.dispose);
+
+        await vm.selectMood(2); // Focus
+        final ids = vm.vibeRadioTracks.map((s) => s.id).toList();
+        expect(ids, contains('f70'));
+        expect(ids, isNot(contains('f40')));
+      },
+    );
+
+    test('Cache key invalidates when preferred languages change', () async {
+      final repo = _ConfigurableAudioRepository();
+      repo.onSearchSongs = (query, _) async => [
+        _song(
+          id: 'song_${query.hashCode}',
+          title: query.toLowerCase().contains('tamil')
+              ? 'Munbe Vaa'
+              : 'Kesariya',
+          artist: query.toLowerCase().contains('tamil')
+              ? 'A.R. Rahman'
+              : 'Arijit Singh',
+        ),
+      ];
+
+      final vm = HomeViewModel(audioRepository: repo);
+      addTearDown(vm.dispose);
+
+      await vm.setPreferredLanguages(['hindi']);
+      await vm.selectMood(1); // Chill in Hindi
+      expect(vm.vibeRadioTracks.first.title, equals('Kesariya'));
+      final prevCalls = repo.searchQueries.length;
+
+      // Re-selecting same mood while still Hindi hits cache (no extra searches)
+      await vm.selectMood(0);
+      await vm.selectMood(1);
+      expect(repo.searchQueries.length, equals(prevCalls));
+
+      // Changing preferred language invalidates cache and refreshes active mood
+      await vm.setPreferredLanguages(['tamil']);
+      expect(vm.vibeRadioTracks.first.title, equals('Munbe Vaa'));
+    });
+
+    test(
+      'Epoch guard discards stale async response on rapid mood switch',
+      () async {
+        final repo = _ConfigurableAudioRepository();
+        final chillCompleter = Completer<List<SongModel>>();
+
+        repo.onSearchSongs = (query, _) {
+          if (query.toLowerCase().contains('acoustic') ||
+              query.toLowerCase().contains('unplugged')) {
+            return chillCompleter.future;
+          }
+          return Future.value([
+            _song(
+              id: 'workout_1',
+              title: 'Mass Power Track',
+              artist: 'Anirudh',
+            ),
+          ]);
+        };
+
+        final vm = HomeViewModel(audioRepository: repo);
+        addTearDown(vm.dispose);
+
+        // Start Chill (hangs), then immediately switch to Workout
+        final chillFuture = vm.selectMood(1);
+        await vm.selectMood(3); // Workout
+
+        chillCompleter.complete([
+          _song(
+            id: 'stale_chill',
+            title: 'Stale Chill',
+            artist: 'Arijit Singh',
+          ),
+        ]);
+        await chillFuture;
+
+        expect(vm.selectedMoodIndex, equals(3));
+        expect(vm.vibeRadioTracks.map((s) => s.id), contains('workout_1'));
+        expect(
+          vm.vibeRadioTracks.map((s) => s.id),
+          isNot(contains('stale_chill')),
+        );
+      },
+    );
+
+    test(
+      'Tier 2 background enrichment upgrades missing/YouTube artwork without blocking render',
+      () async {
+        final repo = _ConfigurableAudioRepository();
+        repo.onSearchSongs = (_, _) async => [
+          _song(
+            id: 'yt_1',
+            title: 'Neeve',
+            artist: 'G.V. Prakash',
+            thumb: '',
+            source: 'google_automix',
+          ),
+        ];
+        repo.onResolveSingleTrack = (title, artist) async => _song(
+          id: 'yt_1',
+          title: title,
+          artist: artist ?? '',
+          thumb: 'https://c.saavncdn.com/999/neeve-150x150.jpg',
+        );
+
+        final vm = HomeViewModel(audioRepository: repo);
+        addTearDown(vm.dispose);
+
+        await vm.selectMood(1);
+        // Initial render completed immediately
+        expect(vm.isLoadingVibe, isFalse);
+
+        // Allow unawaited Tier 2 background task to complete
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(
+          vm.vibeRadioTracks.first.thumbnailUrl,
+          equals('https://c.saavncdn.com/999/neeve-500x500.jpg'),
+        );
+      },
+    );
+  });
+
+  group('HomeScreen Vibe Chips & Hi-Res Thumbnail Widget Tests', () {
+    testWidgets(
+      'Tapping Chill renders hi-res 52x52 tiles and Shuffle plays via AudioPlayerViewModel',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final driver = _StubAudioDriver();
+        final repo = _ConfigurableAudioRepository();
+        repo.onSearchSongs = (_, _) async => [
+          _song(
+            id: 'chill_1',
+            title: 'Samajavaragamana',
+            artist: 'Sid Sriram',
+            thumb: 'https://c.saavncdn.com/111/cover-150x150.jpg',
+          ),
+          _song(
+            id: 'chill_2',
+            title: 'Empty Art Track',
+            artist: 'Arijit Singh',
+            thumb: '',
+          ),
+        ];
+
+        final audioVm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: repo,
+        );
+        final homeVm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: _StubCatalogRepository(),
+          storageDatasource: _StubStorageDatasource(),
+          telemetryDatasource: _StubTelemetryDatasource(),
+        );
+        final updateVm = UpdateViewModel(
+          updateRepository: _StubUpdateRepository(),
+        );
+        addTearDown(() {
+          audioVm.dispose();
+          homeVm.dispose();
+          updateVm.dispose();
+        });
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: audioVm,
+              ),
+              ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
+              ChangeNotifierProvider<UpdateViewModel>.value(value: updateVm),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const HomeScreen(),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // All 6 mood chips present
+        for (final label in [
+          'All',
+          'Chill',
+          'Focus',
+          'Workout',
+          'Night',
+          'Party',
+        ]) {
+          expect(find.text(label), findsOneWidget);
+        }
+
+        // Tap Chill
+        await tester.tap(find.text('Chill'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.text('Samajavaragamana'), findsOneWidget);
+        expect(find.text('Empty Art Track'), findsOneWidget);
+
+        // Verify upgraded 500x500 Image.network with DPR ResizeImage cacheWidth/cacheHeight and FilterQuality.high
+        final images = tester.widgetList<Image>(find.byType(Image)).toList();
+        final vibeImage = images.firstWhere(
+          (img) =>
+              img.image is ResizeImage &&
+              (img.image as ResizeImage).imageProvider is NetworkImage &&
+              ((img.image as ResizeImage).imageProvider as NetworkImage).url
+                  .contains('500x500'),
+        );
+        final resized = vibeImage.image as ResizeImage;
+        expect(vibeImage.filterQuality, equals(FilterQuality.high));
+        expect(resized.width, isNotNull);
+        expect(resized.height, isNotNull);
+        expect(vibeImage.width, equals(52.0));
+        expect(vibeImage.height, equals(52.0));
+
+        // Tap Shuffle -> plays through AudioPlayerViewModel
+        await tester.tap(find.text('Shuffle'));
+        await tester.pump();
+        expect(driver.playedSongs, isNotEmpty);
+      },
+    );
+  });
+}
+
+class _StubCatalogRepository extends _ConfigurableCatalogRepository {}

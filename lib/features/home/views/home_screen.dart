@@ -146,105 +146,105 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             )
                           : homeVm.errorMessage != null
-                              ? _buildErrorView(context, homeVm)
-                              : RefreshIndicator(
-                                  color: context.colors.textPrimary,
-                                  backgroundColor:
-                                      context.colors.cardDarkSurface,
-                                  onRefresh: () => homeVm.loadHomeFeed(),
-                                  child: ListView(
-                                    physics: const BouncingScrollPhysics(),
-                                    padding: EdgeInsets.only(
-                                      top: context.spacing.xs,
-                                      bottom: context.sizes.miniPlayerHeight +
-                                          context.sizes.navDockHeight +
-                                          context.spacing.xl,
-                                    ),
-                                    children: [
-                                      if (!hasActivePlayback &&
-                                          homeVm.quickResumeSong != null)
-                                        _buildQuickResumeBanner(
-                                          context,
-                                          homeVm.quickResumeSong!,
-                                          homeVm,
-                                        ),
-
-                                      if (homeVm.heroPickSong != null &&
-                                          homeVm.selectedMoodIndex == 0) ...[
-                                        _buildHeroPickCard(context, homeVm),
-                                        SizedBox(height: context.spacing.lg),
-                                      ],
-
-                                      if (homeVm.quickAccessItems.isNotEmpty) ...[
-                                        _buildQuickAccessGrid(context, homeVm),
-                                        SizedBox(height: context.spacing.md),
-                                      ],
-
-                                      _buildMoodChips(context, homeVm),
-                                      SizedBox(height: context.spacing.lg),
-
-                                      if (homeVm.selectedMoodIndex != 0)
-                                        _buildVibeRadioView(context, homeVm)
-                                      else ...[
-                                        if (homeVm.topChartsIndia.isNotEmpty) ...[
-                                          _buildSectionHeader(
-                                            context,
-                                            'Top Charts',
-                                            'Updated daily across India & Global',
-                                          ),
-                                          SizedBox(height: context.spacing.sm),
-                                          _buildTopChartsCarousel(
-                                            context,
-                                            homeVm.topChartsIndia,
-                                          ),
-                                          SizedBox(height: context.spacing.lg),
-                                        ],
-
-                                        if (homeVm.mightLikeAlbums.isNotEmpty) ...[
-                                          _buildSectionHeader(
-                                            context,
-                                            'Albums You Might Like',
-                                            'From your top-listened artists',
-                                          ),
-                                          SizedBox(height: context.spacing.sm),
-                                          _buildMightLikeAlbums(
-                                            context,
-                                            homeVm.mightLikeAlbums,
-                                          ),
-                                          SizedBox(height: context.spacing.lg),
-                                        ],
-
-                                        if (homeVm.frequentArtists.isNotEmpty) ...[
-                                          _buildSectionHeader(
-                                            context,
-                                            'Frequently Visited Artists',
-                                            'Your top voices on rotation',
-                                          ),
-                                          SizedBox(height: context.spacing.sm),
-                                          _buildFrequentArtists(
-                                            context,
-                                            homeVm.frequentArtists,
-                                          ),
-                                          SizedBox(height: context.spacing.lg),
-                                        ],
-
-                                        if (homeVm.dilSeRadio != null) ...[
-                                          _buildSectionHeader(
-                                            context,
-                                            'DilSe Radio',
-                                            'Live 24-hour broadcast • Same for every listener',
-                                          ),
-                                          SizedBox(height: context.spacing.sm),
-                                          _buildDilSeLiveRadioCard(
-                                            context,
-                                            homeVm,
-                                            homeVm.dilSeRadio!,
-                                          ),
-                                        ],
-                                      ],
-                                    ],
-                                  ),
+                          ? _buildErrorView(context, homeVm)
+                          : RefreshIndicator(
+                              color: context.colors.textPrimary,
+                              backgroundColor: context.colors.cardDarkSurface,
+                              onRefresh: () => homeVm.loadHomeFeed(),
+                              child: ListView(
+                                physics: const BouncingScrollPhysics(),
+                                padding: EdgeInsets.only(
+                                  top: context.spacing.xs,
+                                  bottom:
+                                      context.sizes.miniPlayerHeight +
+                                      context.sizes.navDockHeight +
+                                      context.spacing.xl,
                                 ),
+                                children: [
+                                  if (!hasActivePlayback &&
+                                      homeVm.quickResumeSong != null)
+                                    _buildQuickResumeBanner(
+                                      context,
+                                      homeVm.quickResumeSong!,
+                                      homeVm,
+                                    ),
+
+                                  if (homeVm.heroPickSong != null &&
+                                      homeVm.selectedMoodIndex == 0) ...[
+                                    _buildHeroPickCard(context, homeVm),
+                                    SizedBox(height: context.spacing.lg),
+                                  ],
+
+                                  if (homeVm.quickAccessItems.isNotEmpty) ...[
+                                    _buildQuickAccessGrid(context, homeVm),
+                                    SizedBox(height: context.spacing.md),
+                                  ],
+
+                                  _buildMoodChips(context, homeVm),
+                                  SizedBox(height: context.spacing.lg),
+
+                                  if (homeVm.selectedMoodIndex != 0)
+                                    _buildVibeRadioView(context, homeVm)
+                                  else ...[
+                                    if (homeVm.topChartsIndia.isNotEmpty) ...[
+                                      _buildSectionHeader(
+                                        context,
+                                        'Top Charts',
+                                        'Updated daily across India & Global',
+                                      ),
+                                      SizedBox(height: context.spacing.sm),
+                                      _buildTopChartsCarousel(
+                                        context,
+                                        homeVm.topChartsIndia,
+                                      ),
+                                      SizedBox(height: context.spacing.lg),
+                                    ],
+
+                                    if (homeVm.mightLikeAlbums.isNotEmpty) ...[
+                                      _buildSectionHeader(
+                                        context,
+                                        'Albums You Might Like',
+                                        'From your top-listened artists',
+                                      ),
+                                      SizedBox(height: context.spacing.sm),
+                                      _buildMightLikeAlbums(
+                                        context,
+                                        homeVm.mightLikeAlbums,
+                                      ),
+                                      SizedBox(height: context.spacing.lg),
+                                    ],
+
+                                    if (homeVm.frequentArtists.isNotEmpty) ...[
+                                      _buildSectionHeader(
+                                        context,
+                                        'Frequently Visited Artists',
+                                        'Your top voices on rotation',
+                                      ),
+                                      SizedBox(height: context.spacing.sm),
+                                      _buildFrequentArtists(
+                                        context,
+                                        homeVm.frequentArtists,
+                                      ),
+                                      SizedBox(height: context.spacing.lg),
+                                    ],
+
+                                    if (homeVm.dilSeRadio != null) ...[
+                                      _buildSectionHeader(
+                                        context,
+                                        'DilSe Radio',
+                                        'Live 24-hour broadcast • Same for every listener',
+                                      ),
+                                      SizedBox(height: context.spacing.sm),
+                                      _buildDilSeLiveRadioCard(
+                                        context,
+                                        homeVm,
+                                        homeVm.dilSeRadio!,
+                                      ),
+                                    ],
+                                  ],
+                                ],
+                              ),
+                            ),
                     ),
                   ],
                 ),
@@ -309,10 +309,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _getGreeting(),
-                  style: context.typography.eyebrow,
-                ),
+                Text(_getGreeting(), style: context.typography.eyebrow),
                 SizedBox(height: context.spacing.xxs),
                 Text(
                   'Home',
@@ -356,9 +353,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () {
                   HapticFeedback.lightImpact();
                   Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const ProfileScreen(),
-                    ),
+                    MaterialPageRoute(builder: (_) => const ProfileScreen()),
                   );
                 },
                 child: Container(
@@ -428,10 +423,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'RESUME',
-                    style: context.typography.captionMuted,
-                  ),
+                  Text('RESUME', style: context.typography.captionMuted),
                   Text(
                     '${song.title} • ${song.artist}',
                     style: context.typography.titleMedium,
@@ -473,9 +465,10 @@ class _HomeScreenState extends State<HomeScreen> {
       child: GestureDetector(
         onTap: () {
           HapticFeedback.mediumImpact();
-          context
-              .read<AudioPlayerViewModel>()
-              .playFromQueue(homeVm.heroQueue, initialIndex: 0);
+          context.read<AudioPlayerViewModel>().playFromQueue(
+            homeVm.heroQueue,
+            initialIndex: 0,
+          );
         },
         child: Container(
           height: context.sizes.heroCardHeight,
@@ -495,14 +488,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 Image.network(
                   heroSong.thumbnailUrl,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(
-                    color: context.colors.cardDarkSurface,
-                  ),
+                  errorBuilder: (_, _, _) =>
+                      Container(color: context.colors.cardDarkSurface),
                 ),
               // Subtle solid bottom fade overlay for crisp typography contrast
-              Container(
-                color: context.colors.oledBackground.withAlpha(115),
-              ),
+              Container(color: context.colors.oledBackground.withAlpha(115)),
               Padding(
                 padding: EdgeInsets.all(context.spacing.md),
                 child: Column(
@@ -527,9 +517,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: [
                               Text(
                                 heroSong.title,
-                                style: context.typography.headlineMedium.copyWith(
-                                  color: context.colors.textPrimary,
-                                ),
+                                style: context.typography.headlineMedium
+                                    .copyWith(
+                                      color: context.colors.textPrimary,
+                                    ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -537,8 +528,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               Text(
                                 '${homeVm.circadianContext.title} • ${heroSong.artist}',
                                 style: context.typography.bodyMedium.copyWith(
-                                  color: context.colors.textPrimary
-                                      .withAlpha(190),
+                                  color: context.colors.textPrimary.withAlpha(
+                                    190,
+                                  ),
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -617,11 +609,9 @@ class _HomeScreenState extends State<HomeScreen> {
         onTap: () {
           HapticFeedback.lightImpact();
           if (item.id == 'liked_songs') {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const LikedSongsScreen(),
-              ),
-            );
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const LikedSongsScreen()));
             return;
           }
           Navigator.of(context).push(
@@ -728,7 +718,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildVibeRadioView(BuildContext context, HomeViewModel homeVm) {
     final mood =
-        homeVm.moodCategories[homeVm.selectedMoodIndex.clamp(0, homeVm.moodCategories.length - 1)];
+        homeVm.moodCategories[homeVm.selectedMoodIndex.clamp(
+          0,
+          homeVm.moodCategories.length - 1,
+        )];
     if (homeVm.isLoadingVibe) {
       return Padding(
         padding: EdgeInsets.symmetric(vertical: context.spacing.xl),
@@ -753,7 +746,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(mood.label, style: context.typography.headlineMedium),
-                    Text(mood.description, style: context.typography.captionMuted),
+                    Text(
+                      mood.description,
+                      style: context.typography.captionMuted,
+                    ),
                   ],
                 ),
               ),
@@ -762,9 +758,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   onTap: () {
                     HapticFeedback.lightImpact();
                     context.read<AudioPlayerViewModel>().playFromQueue(
-                          homeVm.buildShuffledVibeQueue(),
-                          initialIndex: 0,
-                        );
+                      homeVm.buildShuffledVibeQueue(),
+                      initialIndex: 0,
+                    );
                   },
                   child: Container(
                     padding: EdgeInsets.symmetric(
@@ -786,28 +782,64 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
           SizedBox(height: context.spacing.md),
-          ...List.generate(homeVm.vibeRadioTracks.length, (i) {
-            final song = homeVm.vibeRadioTracks[i];
-            return _buildChartTrackTile(
-              context,
-              rank: i + 1,
-              song: song,
-              onTap: () => context.read<AudioPlayerViewModel>().playFromQueue(
+          if (homeVm.vibeRadioTracks.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.all(context.spacing.lg),
+              decoration: BoxDecoration(
+                color: context.colors.cardDarkSurface,
+                borderRadius: context.radius.asBorderRadiusCard,
+                border: Border.all(
+                  color: context.colors.solidMatteBorder,
+                  width: context.sizes.borderThin,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.music_off_rounded,
+                    color: context.colors.textSecondary,
+                    size: context.sizes.iconLg,
+                  ),
+                  SizedBox(height: context.spacing.sm),
+                  Text(
+                    'No tracks matched this vibe yet',
+                    style: context.typography.titleMedium,
+                  ),
+                  SizedBox(height: context.spacing.xxs),
+                  Text(
+                    'Pull to refresh or try another mood filter',
+                    style: context.typography.captionMuted,
+                  ),
+                ],
+              ),
+            )
+          else
+            ...List.generate(homeVm.vibeRadioTracks.length, (i) {
+              final song = homeVm.vibeRadioTracks[i];
+              return _buildChartTrackTile(
+                context,
+                rank: i + 1,
+                song: song,
+                artworkSize: 52.0,
+                artworkRadius: 10.0,
+                showDivider: i < homeVm.vibeRadioTracks.length - 1,
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  context.read<AudioPlayerViewModel>().playFromQueue(
                     homeVm.vibeRadioTracks,
                     initialIndex: i,
-                  ),
-            );
-          }),
+                  );
+                },
+              );
+            }),
         ],
       ),
     );
   }
 
   /// Signature Apple Music 3-row numbered horizontal paged chart carousel.
-  Widget _buildTopChartsCarousel(
-    BuildContext context,
-    List<SongModel> charts,
-  ) {
+  Widget _buildTopChartsCarousel(BuildContext context, List<SongModel> charts) {
     final pageCount = (charts.length / 3).ceil();
     return SizedBox(
       height: context.sizes.trackShelfHeight,
@@ -834,9 +866,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     showDivider: rowIdx < slice.length - 1,
                     onTap: () {
                       HapticFeedback.lightImpact();
-                      context
-                          .read<AudioPlayerViewModel>()
-                          .playFromQueue(charts, initialIndex: globalIdx);
+                      context.read<AudioPlayerViewModel>().playFromQueue(
+                        charts,
+                        initialIndex: globalIdx,
+                      );
                     },
                   ),
                 );
@@ -854,7 +887,11 @@ class _HomeScreenState extends State<HomeScreen> {
     required SongModel song,
     required VoidCallback onTap,
     bool showDivider = true,
+    double? artworkSize,
+    double? artworkRadius,
   }) {
+    final resolvedSize = artworkSize ?? context.sizes.avatarLg;
+    final resolvedRadius = artworkRadius ?? context.radius.sm;
     return InkWell(
       onTap: onTap,
       borderRadius: context.radius.asBorderRadiusSm,
@@ -874,9 +911,9 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             _buildArtwork(
               context,
-              imageUrl: song.thumbnailUrl,
-              size: context.sizes.avatarLg,
-              radius: context.radius.sm,
+              imageUrl: song.artworkUrl,
+              size: resolvedSize,
+              radius: resolvedRadius,
             ),
             SizedBox(width: context.spacing.sm),
             SizedBox(
@@ -919,10 +956,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildMightLikeAlbums(
-    BuildContext context,
-    List<AlbumModel> albums,
-  ) {
+  Widget _buildMightLikeAlbums(BuildContext context, List<AlbumModel> albums) {
     return SizedBox(
       height: context.sizes.songCardSize + context.spacing.xxl,
       child: ListView.separated(
@@ -1120,8 +1154,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     await audioVm.playFromQueue(
                       latest.queueFromLive,
                       initialIndex: 0,
-                      initialPosition:
-                          Duration(seconds: latest.seekOffsetSeconds),
+                      initialPosition: Duration(
+                        seconds: latest.seekOffsetSeconds,
+                      ),
                       isLiveRadio: true,
                     );
                   },
@@ -1175,6 +1210,21 @@ class _HomeScreenState extends State<HomeScreen> {
     required double radius,
     IconData fallbackIcon = Icons.music_note_rounded,
   }) {
+    final upgradedUrl = HomeViewModel.upgradeThumbnailUrl(imageUrl);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cachePx = (size * dpr).round().clamp(48, 1024);
+
+    Widget buildMattePlaceholder() => ColoredBox(
+      color: context.colors.floatingDockSurface,
+      child: Center(
+        child: Icon(
+          fallbackIcon,
+          color: context.colors.textSecondary,
+          size: context.sizes.iconMd,
+        ),
+      ),
+    );
+
     return Container(
       width: size,
       height: size,
@@ -1188,21 +1238,22 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
-        child: imageUrl.isNotEmpty
+        child: upgradedUrl.isNotEmpty
             ? Image.network(
-                imageUrl,
+                upgradedUrl,
+                width: size,
+                height: size,
+                cacheWidth: cachePx,
+                cacheHeight: cachePx,
+                filterQuality: FilterQuality.high,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Icon(
-                  fallbackIcon,
-                  color: context.colors.textSecondary,
-                  size: context.sizes.iconMd,
-                ),
+                loadingBuilder: (_, child, loadingProgress) {
+                  if (loadingProgress == null) return child;
+                  return buildMattePlaceholder();
+                },
+                errorBuilder: (_, _, _) => buildMattePlaceholder(),
               )
-            : Icon(
-                fallbackIcon,
-                color: context.colors.textSecondary,
-                size: context.sizes.iconMd,
-              ),
+            : buildMattePlaceholder(),
       ),
     );
   }
