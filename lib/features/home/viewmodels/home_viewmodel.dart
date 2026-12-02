@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import '../../../core/storage/sqlite_music_database.dart';
 import '../../../data/models/circadian_context.dart';
 import '../../../data/models/mood_category.dart';
 import '../../../data/models/quick_access_item.dart';
@@ -12,7 +11,6 @@ import '../../../data/repositories/audio_repository.dart';
 /// - Invariant 3: Coordinates data sources and emits state, zero widget references.
 class HomeViewModel extends ChangeNotifier {
   final AudioRepository audioRepository;
-  final SqliteMusicDatabase? sqliteDb;
 
   String _selectedLanguage = 'Telugu';
   int _selectedMoodIndex = 0;
@@ -21,7 +19,6 @@ class HomeViewModel extends ChangeNotifier {
   bool _isDisposed = false;
   bool _isQuickResumeDismissed = false;
   String? _errorMessage;
-  int _likedSongsCount = 0;
 
   int _loadEpoch = 0;
   int _vibeEpoch = 0;
@@ -38,7 +35,7 @@ class HomeViewModel extends ChangeNotifier {
 
   final Map<int, List<SongModel>> _vibeCache = {};
 
-  HomeViewModel({required this.audioRepository, this.sqliteDb})
+  HomeViewModel({required this.audioRepository})
     : _circadianContext = CircadianContext.fromHour(
         DateTime.now().hour,
         primaryLanguage: 'Telugu',
@@ -50,7 +47,6 @@ class HomeViewModel extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get isLoadingVibe => _isLoadingVibe;
   String? get errorMessage => _errorMessage;
-  int get likedSongsCount => _likedSongsCount;
 
   CircadianContext get circadianContext => _circadianContext;
   SongModel? get quickResumeSong =>
@@ -190,19 +186,8 @@ class HomeViewModel extends ChangeNotifier {
       _madeForYou = results[6];
       final trendingSongs = results[7];
 
-      if (sqliteDb != null) {
-        try {
-          _likedSongsCount = await sqliteDb!.getLikedSongsCount();
-          final history = await sqliteDb!.getRecentHistory(limit: 1);
-          if (history.isNotEmpty) {
-            _quickResumeSong = history.first.toSongModel();
-          }
-        } catch (e) {
-          debugPrint('[HomeViewModel] SQLite error: $e');
-        }
-      }
-
       // Synthesize the 2x3 Quick Access Grid items
+      //Note: Liked Songs & Personalized Playlist history parsing will connect in local storage phase.
       _quickAccessItems = [
         QuickAccessItem(
           id: 'daily_mix_1',
@@ -215,9 +200,7 @@ class HomeViewModel extends ChangeNotifier {
         QuickAccessItem(
           id: 'liked_songs',
           title: 'Liked Songs',
-          subtitle: _likedSongsCount > 0
-              ? '$_likedSongsCount Tracks • Hearted'
-              : 'Favorites & Hearted',
+          subtitle: 'Favorites & Hearted',
           iconKey: 'liked_songs',
           imageUrl: null,
           songs: const [],
