@@ -14,6 +14,7 @@ import '../../../data/models/mood_category.dart';
 import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/models/song_play_stats_model.dart';
+import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
 
@@ -41,6 +42,7 @@ class HomeViewModel extends ChangeNotifier {
   static const String preferredLanguagesPrefKey =
       'dilse_preferred_languages_v1';
   static const String preferredCityPrefKey = 'dilse_preferred_city_v1';
+  static const String tasteProfilePrefKey = 'dilse_taste_profile_v1';
 
   static const List<MusicCityOption> availableCities = [
     MusicCityOption(
@@ -131,6 +133,7 @@ class HomeViewModel extends ChangeNotifier {
 
   late List<String> _preferredLanguages;
   String? _selectedCityId;
+  TasteProfile _tasteProfile = TasteProfile.empty;
   List<SongPlayStatsModel> _cachedStats = const [];
   List<SongModel> _cachedLikedSongs = const [];
   final Map<String, List<SongModel>> _vibeCache = {};
@@ -176,6 +179,7 @@ class HomeViewModel extends ChangeNotifier {
   List<ArtistModel> get vibeArtists => List.unmodifiable(_vibeArtists);
   DilSeRadioState? get dilSeRadio => _dilSeRadio;
   List<String> get preferredLanguages => List.unmodifiable(_preferredLanguages);
+  TasteProfile get tasteProfile => _tasteProfile;
   String? get selectedCityId => _selectedCityId;
   String get activeCityId =>
       _selectedCityId ?? inferCityIdForLanguages(_preferredLanguages);
@@ -499,7 +503,23 @@ class HomeViewModel extends ChangeNotifier {
         }
       }
 
-      final topArtists = _rankTopArtists(allStats, likedSongs);
+      final historyArtists = _rankTopArtists(allStats, likedSongs);
+      final seededArtists = <String>[
+        ...historyArtists,
+        if (historyArtists.length < 3) ...[
+          ..._tasteProfile.lovedArtists,
+          ..._tasteProfile.likedArtists,
+        ],
+      ];
+      final topArtists = <String>[];
+      final seenTopArtists = <String>{};
+      for (final a in seededArtists) {
+        final norm = a.trim().toLowerCase();
+        if (norm.isNotEmpty && seenTopArtists.add(norm)) {
+          topArtists.add(a.trim());
+          if (topArtists.length >= 8) break;
+        }
+      }
 
       // Pick highest-affinity / most recent seed for Hero Pick ("Because You Played ...")
       SongModel? heroSeed;
@@ -525,6 +545,11 @@ class HomeViewModel extends ChangeNotifier {
       final primaryLang = _preferredLanguages.isNotEmpty
           ? _preferredLanguages.first
           : 'hindi';
+      final seedArtist = _tasteProfile.lovedArtists.isNotEmpty
+          ? _tasteProfile.lovedArtists.first
+          : (_tasteProfile.likedArtists.isNotEmpty
+                ? _tasteProfile.likedArtists.first
+                : null);
 
       final dailyMixFuture = allStats.isNotEmpty
           ? audioRepository.fetchProportionalWeightedKnownPool(
@@ -532,7 +557,9 @@ class HomeViewModel extends ChangeNotifier {
               targetCount: 25,
             )
           : audioRepository.getRecommendations(
-              query: '$primaryLang hits',
+              query: seedArtist != null
+                  ? '$seedArtist $primaryLang'
+                  : '$primaryLang hits',
               limit: 20,
             );
 
@@ -542,7 +569,9 @@ class HomeViewModel extends ChangeNotifier {
               limit: 20,
             )
           : audioRepository.getRecommendations(
-              query: '$primaryLang hits',
+              query: seedArtist != null
+                  ? '$seedArtist $primaryLang hits'
+                  : '$primaryLang hits',
               limit: 15,
             );
 
@@ -631,7 +660,9 @@ class HomeViewModel extends ChangeNotifier {
           : (_topChartsIndia.isNotEmpty ? _topChartsIndia : dailyMixSongs);
       _heroSubtitle = heroSeed != null
           ? 'Because you played ${heroSeed.title}'
-          : _circadianContext.subtitle;
+          : (seedArtist != null
+                ? 'Picked from your favorite artists'
+                : _circadianContext.subtitle);
 
       final effectiveDailyMix = dailyMixSongs.isNotEmpty
           ? dailyMixSongs
@@ -955,6 +986,12 @@ class HomeViewModel extends ChangeNotifier {
     final explicit = <String>[];
     try {
       final prefs = await SharedPreferences.getInstance();
+      final decodedProfile = TasteProfile.tryDecode(
+        prefs.getString(tasteProfilePrefKey),
+      );
+      if (decodedProfile != null) {
+        _tasteProfile = decodedProfile;
+      }
       final savedCity = prefs.getString(preferredCityPrefKey);
       if (savedCity != null &&
           availableCities.any((c) => c.id == savedCity.trim().toLowerCase())) {
@@ -1021,7 +1058,11 @@ class HomeViewModel extends ChangeNotifier {
     required List<SongPlayStatsModel> stats,
     required List<SongModel> likedSongs,
   }) async {
-    final scorer = TasteMatrixScorer(stats: stats, likedSongs: likedSongs);
+    final scorer = TasteMatrixScorer(
+      stats: stats,
+      likedSongs: likedSongs,
+      tasteProfile: _tasteProfile,
+    );
 
     if (homeCatalogRepository == null) {
       final primary = languages.isNotEmpty ? languages.first : 'hindi';
@@ -1430,6 +1471,53 @@ class HomeViewModel extends ChangeNotifier {
     await setPreferredLanguages(city.languages);
   }
 
+  /// Persists the listener's login onboarding inputs ([TasteProfile]) and
+  /// recalibrates all Home & Mood recommendations live around them.
+  Future<void> applyTasteOnboarding(TasteProfile profile) async {
+    _tasteProfile = profile;
+    if (profile.cityId != null &&
+        availableCities.any((c) => c.id == profile.cityId)) {
+      _selectedCityId = profile.cityId;
+    }
+
+    final normalizedLangs = <String>[];
+    for (final raw in profile.languages) {
+      final clean = raw.trim().toLowerCase();
+      if (clean.isNotEmpty && !normalizedLangs.contains(clean)) {
+        normalizedLangs.add(clean);
+      }
+    }
+    if (normalizedLangs.isNotEmpty) {
+      _preferredLanguages = normalizedLangs;
+    }
+
+    invalidateVibeCache();
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(tasteProfilePrefKey, profile.encode());
+      if (_selectedCityId != null) {
+        await prefs.setString(preferredCityPrefKey, _selectedCityId!);
+      }
+      if (normalizedLangs.isNotEmpty) {
+        await prefs.setStringList(
+          preferredLanguagesPrefKey,
+          _preferredLanguages,
+        );
+      }
+    } catch (_) {}
+
+    await loadHomeFeed();
+
+    if (profile.preferredVibes.isNotEmpty) {
+      final vibeId = profile.preferredVibes.first.trim().toLowerCase();
+      final idx = moodCategories.indexWhere((m) => m.id == vibeId);
+      if (idx > 0) {
+        await selectMood(idx);
+      }
+    }
+  }
+
   /// Updates explicit user language preferences, invalidates stale mood caches,
   /// silently refreshes Top Charts, and reloads the active mood chip if currently open.
   Future<void> setPreferredLanguages(List<String> languages) async {
@@ -1666,7 +1754,11 @@ class HomeViewModel extends ChangeNotifier {
       }
 
       // Score candidates with on-device TasteMatrixScorer
-      final scorer = TasteMatrixScorer(stats: stats, likedSongs: likedSongs);
+      final scorer = TasteMatrixScorer(
+        stats: stats,
+        likedSongs: likedSongs,
+        tasteProfile: _tasteProfile,
+      );
       final scored = deduped.asMap().entries.map((entry) {
         final song = entry.value;
         final posWeight = math.max(0.0, (30 - entry.key) / 30.0) * 1.5;
@@ -1860,22 +1952,49 @@ class HomeViewModel extends ChangeNotifier {
 }
 
 /// On-device personalizer scoring candidates from liked songs, top artist affinity,
-/// and early-skip (<20s) penalties while preserving canonical artist fatigue bounds.
+/// onboarding taste preferences, and early-skip (<20s) penalties while preserving
+/// canonical artist fatigue bounds.
 class TasteMatrixScorer {
   final Set<String> _likedIds;
   final Set<String> _likedTitleKeys;
   final Map<String, SongPlayStatsModel> _statsById;
   final Map<String, double> _artistAffinity;
+  final Set<String> _lovedArtists;
+  final Set<String> _likedArtists;
+  final List<String> _lovedGenreKeywords;
+  final List<String> _likedGenreKeywords;
+  final List<String> _dislikedGenreKeywords;
 
   TasteMatrixScorer({
     List<SongPlayStatsModel> stats = const [],
     List<SongModel> likedSongs = const [],
+    TasteProfile tasteProfile = TasteProfile.empty,
   }) : _likedIds = likedSongs.map((s) => s.id).toSet(),
        _likedTitleKeys = likedSongs
            .map((s) => HomeViewModel.canonicalDedupKey(s.title))
            .toSet(),
        _statsById = {for (final st in stats) st.songId: st},
-       _artistAffinity = _buildArtistAffinity(stats, likedSongs);
+       _artistAffinity = _buildArtistAffinity(stats, likedSongs),
+       _lovedArtists = tasteProfile.lovedArtists
+           .map((a) => HomeViewModel._primaryArtistKey(a))
+           .where((a) => a.isNotEmpty)
+           .toSet(),
+       _likedArtists = tasteProfile.likedArtists
+           .map((a) => HomeViewModel._primaryArtistKey(a))
+           .where((a) => a.isNotEmpty)
+           .toSet(),
+       _lovedGenreKeywords = _keywordsForGenres(tasteProfile.lovedGenres),
+       _likedGenreKeywords = _keywordsForGenres(tasteProfile.likedGenres),
+       _dislikedGenreKeywords = _keywordsForGenres(tasteProfile.dislikedGenres);
+
+  static List<String> _keywordsForGenres(List<String> genreIds) {
+    final ids = genreIds.map((g) => g.trim().toLowerCase()).toSet();
+    final out = <String>[];
+    for (final g in TasteCatalog.genres) {
+      if (ids.contains(g.id)) out.addAll(g.keywords);
+    }
+    return out;
+  }
 
   static Map<String, double> _buildArtistAffinity(
     List<SongPlayStatsModel> stats,
@@ -1895,7 +2014,7 @@ class TasteMatrixScorer {
     return map;
   }
 
-  /// Scores [song] using liked status, top-artist affinity, and <20s skip penalty.
+  /// Scores [song] using liked status, top-artist affinity, onboarding profile, and <20s skip penalty.
   double scoreCandidate(SongModel song, {double baseScore = 0.0}) {
     var score = baseScore;
     if (_likedIds.contains(song.id) ||
@@ -1905,6 +2024,21 @@ class TasteMatrixScorer {
 
     final primaryArtist = HomeViewModel._primaryArtistKey(song.artist);
     score += math.min(4.0, (_artistAffinity[primaryArtist] ?? 0.0) * 0.4);
+    if (_lovedArtists.contains(primaryArtist)) {
+      score += 5.0;
+    } else if (_likedArtists.contains(primaryArtist)) {
+      score += 3.0;
+    }
+
+    if (_lovedGenreKeywords.isNotEmpty ||
+        _likedGenreKeywords.isNotEmpty ||
+        _dislikedGenreKeywords.isNotEmpty) {
+      final haystack = '${song.title} ${song.album} ${song.artist}'
+          .toLowerCase();
+      if (_lovedGenreKeywords.any(haystack.contains)) score += 2.2;
+      if (_likedGenreKeywords.any(haystack.contains)) score += 1.2;
+      if (_dislikedGenreKeywords.any(haystack.contains)) score -= 5.0;
+    }
 
     final stat = _statsById[song.id];
     if (stat != null) {

@@ -2,12 +2,16 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../data/repositories/cloud_sync_repository.dart';
 
 /// Pure business ViewModel managing Google Sign-In, Firebase Auth state,
 /// automatic Cloud Firestore sync on login/launch, and account deletion.
 /// Strictly adheres to AGENTS.md Invariants 1 & 3 (Provider only, zero BuildContext).
 class AuthViewModel extends ChangeNotifier {
+  static const String tasteOnboardingDonePrefix =
+      'dilse_taste_onboarding_done_v1_';
+
   final FirebaseAuth? firebaseAuth;
   final GoogleSignIn? googleSignIn;
   final CloudSyncRepository? cloudSyncRepository;
@@ -17,6 +21,7 @@ class AuthViewModel extends ChangeNotifier {
   bool _isBusy = false;
   bool _isDisposed = false;
   bool _hasDeferredWelcome = false;
+  bool _hasCompletedTasteOnboarding = true;
   String? _errorMessage;
 
   AuthViewModel({
@@ -29,12 +34,17 @@ class AuthViewModel extends ChangeNotifier {
       _authSub = firebaseAuth!.authStateChanges().listen((user) {
         if (_isDisposed) return;
         _user = user;
-        notifyListeners();
-        if (user != null) {
+        if (user == null) {
+          _hasCompletedTasteOnboarding = true;
+          notifyListeners();
+        } else {
+          notifyListeners();
+          unawaited(_checkOnboardingForUser(user.uid));
           unawaited(_syncForUser(user));
         }
       });
       if (_user != null) {
+        unawaited(_checkOnboardingForUser(_user!.uid));
         unawaited(_syncForUser(_user!));
       }
     }
@@ -46,7 +56,37 @@ class AuthViewModel extends ChangeNotifier {
   bool get hasDeferredWelcome => _hasDeferredWelcome;
   bool get shouldShowWelcomeGate =>
       firebaseAuth != null && !isSignedIn && !_hasDeferredWelcome;
+  bool get shouldShowTasteOnboarding =>
+      isSignedIn && !_hasCompletedTasteOnboarding;
   String? get errorMessage => _errorMessage;
+
+  Future<void> _checkOnboardingForUser(String uid) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final done = prefs.getBool('$tasteOnboardingDonePrefix$uid') ?? false;
+      if (_isDisposed || _user?.uid != uid) return;
+      if (_hasCompletedTasteOnboarding != done) {
+        _hasCompletedTasteOnboarding = done;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  /// Persists completion for the currently signed-in account so onboarding
+  /// only runs on first login.
+  Future<void> completeTasteOnboarding() async {
+    final uid = _user?.uid;
+    _hasCompletedTasteOnboarding = true;
+    if (!_isDisposed) {
+      notifyListeners();
+    }
+    if (uid != null && uid.isNotEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('$tasteOnboardingDonePrefix$uid', true);
+      } catch (_) {}
+    }
+  }
 
   /// Allows a signed-out listener to dismiss the welcome intro and browse
   /// the main app ("Login Later").
@@ -56,10 +96,9 @@ class AuthViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  String get displayName =>
-      (_user?.displayName?.trim().isNotEmpty ?? false)
-          ? _user!.displayName!.trim()
-          : 'DilSe Listener';
+  String get displayName => (_user?.displayName?.trim().isNotEmpty ?? false)
+      ? _user!.displayName!.trim()
+      : 'DilSe Listener';
 
   String get email => _user?.email ?? '';
   String get photoUrl => _user?.photoURL ?? '';
@@ -115,6 +154,7 @@ class AuthViewModel extends ChangeNotifier {
 
       _user = cred.user;
       if (_user != null) {
+        await _checkOnboardingForUser(_user!.uid);
         await _syncForUser(_user!);
       }
       return _user != null;
@@ -142,6 +182,7 @@ class AuthViewModel extends ChangeNotifier {
       }
       await firebaseAuth!.signOut();
       _user = null;
+      _hasCompletedTasteOnboarding = true;
     } catch (e) {
       _errorMessage = 'Sign out failed. Please try again.';
     } finally {

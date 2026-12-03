@@ -36,6 +36,7 @@ import 'features/downloads/viewmodels/downloads_viewmodel.dart';
 import 'features/home/viewmodels/home_viewmodel.dart';
 import 'features/home/views/home_screen.dart';
 import 'features/library/viewmodels/library_viewmodel.dart';
+import 'features/onboarding/views/taste_onboarding_screen.dart';
 import 'features/search/viewmodels/search_viewmodel.dart';
 import 'firebase_options.dart';
 
@@ -46,9 +47,7 @@ void main() async {
   PaintingBinding.instance.imageCache.maximumSize = 100;
 
   // Initialize Firebase
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   // Initialize AudioService for lockscreen media controls and background notification
   DilSeAudioHandler? audioHandler;
@@ -103,7 +102,11 @@ class DilseApp extends StatelessWidget {
         ),
 
         // Home Catalog Repository (Charts, Nostalgic 50, Albums, Artists, 24h Live Radio)
-        ProxyProvider2<http.Client, CloudflareEdgeDatasource, HomeCatalogRepository>(
+        ProxyProvider2<
+          http.Client,
+          CloudflareEdgeDatasource,
+          HomeCatalogRepository
+        >(
           update: (context, client, datasource, previous) =>
               previous ??
               HomeCatalogRepositoryImpl(
@@ -126,9 +129,7 @@ class DilseApp extends StatelessWidget {
         ),
 
         // Storage Datasource (Library, Downloads, and Player Liked State)
-        Provider<StorageDatasource>(
-          create: (_) => StorageDatasourceImpl(),
-        ),
+        Provider<StorageDatasource>(create: (_) => StorageDatasourceImpl()),
 
         // Play Telemetry Datasource & Repository (Swap Local -> Firestore cleanly here)
         Provider<PlayTelemetryDatasource>(
@@ -145,8 +146,12 @@ class DilseApp extends StatelessWidget {
             firestore: FirebaseFirestore.instance,
           ),
         ),
-        ProxyProvider3<StorageDatasource, PlayTelemetryDatasource,
-            CloudSyncDatasource, CloudSyncRepository>(
+        ProxyProvider3<
+          StorageDatasource,
+          PlayTelemetryDatasource,
+          CloudSyncDatasource,
+          CloudSyncRepository
+        >(
           update: (_, storage, telemetry, cloud, previous) =>
               previous ??
               CloudSyncRepository(
@@ -157,9 +162,7 @@ class DilseApp extends StatelessWidget {
         ),
 
         // Queue Manager
-        Provider<QueueManager>(
-          create: (_) => QueueManager(),
-        ),
+        Provider<QueueManager>(create: (_) => QueueManager()),
 
         // Auth ViewModel (Google Sign-In + Auto Cloud Sync)
         ChangeNotifierProxyProvider<CloudSyncRepository, AuthViewModel>(
@@ -178,7 +181,14 @@ class DilseApp extends StatelessWidget {
         ),
 
         // ViewModels
-        ChangeNotifierProxyProvider5<SoLoudAudioDriver, QueueManager, AudioRepository, StorageDatasource, TelemetryRepository, AudioPlayerViewModel>(
+        ChangeNotifierProxyProvider5<
+          SoLoudAudioDriver,
+          QueueManager,
+          AudioRepository,
+          StorageDatasource,
+          TelemetryRepository,
+          AudioPlayerViewModel
+        >(
           create: (context) => AudioPlayerViewModel(
             audioDriver: context.read<SoLoudAudioDriver>(),
             queueManager: context.read<QueueManager>(),
@@ -202,8 +212,13 @@ class DilseApp extends StatelessWidget {
               ),
         ),
 
-        ChangeNotifierProxyProvider4<AudioRepository, HomeCatalogRepository,
-            StorageDatasource, PlayTelemetryDatasource, HomeViewModel>(
+        ChangeNotifierProxyProvider4<
+          AudioRepository,
+          HomeCatalogRepository,
+          StorageDatasource,
+          PlayTelemetryDatasource,
+          HomeViewModel
+        >(
           create: (context) => HomeViewModel(
             audioRepository: context.read<AudioRepository>(),
             homeCatalogRepository: context.read<HomeCatalogRepository>(),
@@ -221,16 +236,19 @@ class DilseApp extends StatelessWidget {
         ),
 
         ChangeNotifierProxyProvider<AudioRepository, SearchViewModel>(
-          create: (context) => SearchViewModel(
-            audioRepository: context.read<AudioRepository>(),
-          ),
+          create: (context) =>
+              SearchViewModel(audioRepository: context.read<AudioRepository>()),
           update: (_, repo, previous) =>
               previous ?? SearchViewModel(audioRepository: repo),
         ),
 
         // Library & Downloads ViewModels
-        ChangeNotifierProxyProvider3<StorageDatasource, HomeCatalogRepository,
-            AuthViewModel, LibraryViewModel>(
+        ChangeNotifierProxyProvider3<
+          StorageDatasource,
+          HomeCatalogRepository,
+          AuthViewModel,
+          LibraryViewModel
+        >(
           create: (context) {
             final authVm = context.read<AuthViewModel>();
             return LibraryViewModel(
@@ -248,8 +266,12 @@ class DilseApp extends StatelessWidget {
               ),
         ),
 
-        ChangeNotifierProxyProvider3<StorageDatasource, AudioRepository,
-            http.Client, DownloadsViewModel>(
+        ChangeNotifierProxyProvider3<
+          StorageDatasource,
+          AudioRepository,
+          http.Client,
+          DownloadsViewModel
+        >(
           create: (context) => DownloadsViewModel(
             storageDatasource: context.read<StorageDatasource>(),
             audioRepository: context.read<AudioRepository>(),
@@ -323,6 +345,8 @@ class DilSeAuthGate extends StatelessWidget {
     final authVm = context.watch<AuthViewModel>();
     final Widget destination = authVm.shouldShowWelcomeGate
         ? const WelcomeSignInScreen(key: ValueKey('welcome_gate'))
+        : authVm.shouldShowTasteOnboarding
+        ? const TasteOnboardingScreen(key: ValueKey('taste_onboarding_gate'))
         : const HomeScreen(key: ValueKey('home_main'));
 
     return AnimatedSwitcher(
