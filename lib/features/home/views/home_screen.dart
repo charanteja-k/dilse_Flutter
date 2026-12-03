@@ -27,6 +27,7 @@ import '../../search/views/album_detail_screen.dart';
 import '../../search/views/artist_detail_screen.dart';
 import '../../search/views/search_screen.dart';
 import '../viewmodels/home_viewmodel.dart';
+import 'city_selector_sheet.dart';
 import 'collection_detail_screen.dart';
 import 'floating_nav_dock.dart';
 import 'profile_screen.dart';
@@ -50,12 +51,14 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedNavIndex = 0;
   bool _isNavVisible = true;
   late final PageController _chartsPageController;
+  late final PageController _vibePageController;
   StreamSubscription<SongModel?>? _authPromptSub;
 
   @override
   void initState() {
     super.initState();
     _chartsPageController = PageController(viewportFraction: 0.90);
+    _vibePageController = PageController(viewportFraction: 0.90);
     _authPromptSub = context
         .read<AudioPlayerViewModel>()
         .authRequiredStream
@@ -76,6 +79,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _authPromptSub?.cancel();
     _chartsPageController.dispose();
+    _vibePageController.dispose();
     super.dispose();
   }
 
@@ -312,6 +316,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildTopBar(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final authVm = context.watch<AuthViewModel?>();
+    final activeCityId = context.select<HomeViewModel, String>(
+      (vm) => vm.activeCityId,
+    );
     final showGoogleSignInIcon = authVm != null && !authVm.isSignedIn;
     return Padding(
       padding: EdgeInsets.symmetric(
@@ -339,6 +346,21 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Tooltip(
+                message: 'Choose city',
+                child: GestureDetector(
+                  key: const ValueKey('home_city_button'),
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    CitySelectorSheet.show(context);
+                  },
+                  child: CityLandmarkLogo(
+                    cityId: activeCityId,
+                    size: context.sizes.avatarSm,
+                  ),
+                ),
+              ),
+              SizedBox(width: context.spacing.xs),
               if (showGoogleSignInIcon) ...[
                 Tooltip(
                   message: 'Sign in with Google',
@@ -776,12 +798,12 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+          child: Row(
             children: [
               Expanded(
                 child: Column(
@@ -823,9 +845,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
             ],
           ),
-          SizedBox(height: context.spacing.md),
-          if (homeVm.vibeRadioTracks.isEmpty)
-            Container(
+        ),
+        SizedBox(height: context.spacing.sm),
+        if (homeVm.vibeRadioTracks.isEmpty)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+            child: Container(
               width: double.infinity,
               padding: EdgeInsets.all(context.spacing.lg),
               decoration: BoxDecoration(
@@ -855,44 +880,71 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
-            )
-          else
-            ...List.generate(homeVm.vibeRadioTracks.length, (i) {
-              final song = homeVm.vibeRadioTracks[i];
-              return _buildChartTrackTile(
-                context,
-                rank: i + 1,
-                song: song,
-                artworkSize: 52.0,
-                artworkRadius: 10.0,
-                showDivider: i < homeVm.vibeRadioTracks.length - 1,
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  context.read<AudioPlayerViewModel>().playFromQueue(
-                    homeVm.vibeRadioTracks,
-                    initialIndex: i,
-                  );
-                },
-              );
-            }),
+            ),
+          )
+        else ...[
+          _buildTrackPageCarousel(
+            context,
+            homeVm.vibeRadioTracks,
+            controller: _vibePageController,
+            pageKey: ValueKey('vibe_carousel_${homeVm.selectedMoodIndex}'),
+            artworkSize: 52.0,
+            artworkRadius: 10.0,
+          ),
+          if (homeVm.vibeAlbums.isNotEmpty) ...[
+            SizedBox(height: context.spacing.lg),
+            _buildSectionHeader(
+              context,
+              '${mood.label} Albums',
+              'Soundtracks & releases for this vibe',
+            ),
+            SizedBox(height: context.spacing.sm),
+            _buildMightLikeAlbums(context, homeVm.vibeAlbums),
+          ],
+          if (homeVm.vibeArtists.isNotEmpty) ...[
+            SizedBox(height: context.spacing.lg),
+            _buildSectionHeader(
+              context,
+              '${mood.label} Artists',
+              'Voices shaping this vibe',
+            ),
+            SizedBox(height: context.spacing.sm),
+            _buildFrequentArtists(context, homeVm.vibeArtists),
+          ],
         ],
-      ),
+      ],
     );
   }
 
   /// Signature Apple Music 3-row numbered horizontal paged chart carousel.
   Widget _buildTopChartsCarousel(BuildContext context, List<SongModel> charts) {
-    final pageCount = (charts.length / 3).ceil();
+    return _buildTrackPageCarousel(
+      context,
+      charts,
+      controller: _chartsPageController,
+    );
+  }
+
+  Widget _buildTrackPageCarousel(
+    BuildContext context,
+    List<SongModel> tracks, {
+    required PageController controller,
+    Key? pageKey,
+    double? artworkSize,
+    double? artworkRadius,
+  }) {
+    final pageCount = (tracks.length / 3).ceil();
     return SizedBox(
       height: context.sizes.trackShelfHeight,
       child: PageView.builder(
-        controller: _chartsPageController,
+        key: pageKey,
+        controller: controller,
         physics: const BouncingScrollPhysics(),
         itemCount: pageCount,
         itemBuilder: (context, pageIdx) {
           final start = pageIdx * 3;
-          final end = (start + 3).clamp(0, charts.length);
-          final slice = charts.sublist(start, end);
+          final end = (start + 3).clamp(0, tracks.length);
+          final slice = tracks.sublist(start, end);
 
           return Padding(
             padding: EdgeInsets.only(right: context.spacing.md),
@@ -905,11 +957,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     context,
                     rank: globalIdx + 1,
                     song: song,
+                    artworkSize: artworkSize,
+                    artworkRadius: artworkRadius,
                     showDivider: rowIdx < slice.length - 1,
                     onTap: () {
                       HapticFeedback.lightImpact();
                       context.read<AudioPlayerViewModel>().playFromQueue(
-                        charts,
+                        tracks,
                         initialIndex: globalIdx,
                       );
                     },

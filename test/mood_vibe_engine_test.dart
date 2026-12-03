@@ -28,6 +28,7 @@ import 'package:dilse/data/repositories/update_repository.dart';
 import 'package:dilse/features/app_update/viewmodels/update_viewmodel.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'package:dilse/features/home/viewmodels/home_viewmodel.dart';
+import 'package:dilse/features/home/views/city_selector_sheet.dart';
 import 'package:dilse/features/home/views/home_screen.dart';
 
 class _StubAudioDriver implements SoLoudAudioDriver {
@@ -1578,6 +1579,220 @@ void main() {
           vm.mightLikeAlbums.map((a) => a.id),
           equals(['warm_1', 'reg_1', 'reg_2']),
         );
+      },
+    );
+
+    test(
+      'Workout and Mood spam filter rejects gym/fitness/BPM CD tracks and IST timezone overrides en_US cold start',
+      () {
+        const spamTracks = [
+          (
+            title: 'Vital Energy (Carnival Masks)',
+            artist: 'Extreme Music Workout',
+            album: 'Mix',
+          ),
+          (title: 'Master of Destiny', artist: 'Gym Workout', album: 'Gym'),
+          (
+            title: 'Mascow Discow',
+            artist: 'GroupXremixers!, CardioMixes Fitness',
+            album: 'Club',
+          ),
+          (
+            title: 'The Master',
+            artist: 'Workout Motivation Center, Top 40',
+            album: 'Mix',
+          ),
+          (title: 'Olympic Masters', artist: 'Psyboosters', album: 'Trance'),
+          (
+            title: 'On the Floor (127 BPM)',
+            artist: 'Xtreme Workout Music',
+            album: '127 BPM',
+          ),
+          (
+            title: 'Deep Focus',
+            artist: 'Someone',
+            album: 'Study Music Zone Fitness Album',
+          ),
+        ];
+
+        for (final t in spamTracks) {
+          expect(
+            HomeViewModel.isCleanMoodSong(
+              SongModel(
+                id: t.title,
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                thumbnailUrl: '',
+                streamUrl: '',
+                duration: const Duration(seconds: 180),
+              ),
+            ),
+            isFalse,
+            reason: 'Expected spam rejection for ${t.title} by ${t.artist}',
+          );
+        }
+
+        // Genuine artist song passes cleanly
+        expect(
+          HomeViewModel.isCleanMoodSong(
+            _song(
+              id: 'clean_workout',
+              title: 'Kurchi Madathapetti',
+              artist: 'Thaman S, Sri Krishna',
+            ),
+          ),
+          isTrue,
+        );
+
+        // IST device running en_US OS locale resolves Indian Hindi/English default
+        expect(
+          HomeViewModel.seedLanguagesFromLocale(
+            const Locale('en', 'US'),
+            utcOffset: const Duration(hours: 5, minutes: 30),
+          ),
+          equals(['hindi', 'english']),
+        );
+      },
+    );
+
+    testWidgets(
+      'HomeScreen city logo button switches city & live recommendations, and Workout mood matches All carousel layout',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        SharedPreferences.setMockInitialValues({});
+        final driver = _StubAudioDriver();
+        final repo = _ConfigurableAudioRepository();
+        repo.onGetRecommendations = (q, _) async => [
+          _song(
+            id: 'rec_$q',
+            title: 'City Mix $q',
+            artist: 'Anirudh Ravichander',
+            thumb: 'https://c.saavncdn.com/1/c-150x150.jpg',
+          ),
+        ];
+        repo.onSearchSongs = (q, _) async => [
+          _song(
+            id: 'mood_1',
+            title: 'Mass Track',
+            artist: 'Thaman S',
+            thumb: 'https://c.saavncdn.com/2/m-150x150.jpg',
+          ),
+          _song(
+            id: 'mood_spam',
+            title: 'On the Floor (127 BPM)',
+            artist: 'Xtreme Workout Music',
+          ),
+        ];
+
+        final catalog = _ConfigurableCatalogRepository();
+        catalog.onFetchTopChartSongs = (lang, _) async => [
+          _song(
+            id: 'chart_${lang ?? 'hindi'}',
+            title: 'Chart ${lang ?? 'hindi'}',
+            artist: 'Anirudh Ravichander',
+            thumb: 'https://c.saavncdn.com/3/ch-150x150.jpg',
+          ),
+        ];
+        catalog.onFetchFeaturedAlbums = (lang, _) async => [
+          AlbumModel(
+            id: 'alb_${lang ?? 'hindi'}',
+            title: '${lang ?? 'Hindi'} OST',
+            subtitle: 'Soundtrack',
+            artist: 'Anirudh Ravichander',
+            year: '2025',
+            language: lang ?? 'hindi',
+            thumbnailUrl: '',
+            songCount: 5,
+          ),
+        ];
+        catalog.onFetchArtistProfiles = (names, _) async => [
+          for (final n in names)
+            ArtistModel(
+              id: 'art_$n',
+              name: n,
+              role: 'Artist',
+              thumbnailUrl: '',
+            ),
+        ];
+
+        final audioVm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: repo,
+        );
+        final homeVm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+          storageDatasource: _StubStorageDatasource(),
+          telemetryDatasource: _StubTelemetryDatasource(),
+        );
+        final updateVm = UpdateViewModel(
+          updateRepository: _StubUpdateRepository(),
+        );
+        addTearDown(() {
+          audioVm.dispose();
+          homeVm.dispose();
+          updateVm.dispose();
+        });
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: audioVm,
+              ),
+              ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
+              ChangeNotifierProvider<UpdateViewModel>.value(value: updateVm),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const HomeScreen(),
+            ),
+          ),
+        );
+        await tester.pump();
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        // Open City selector via landmark emblem button (no "Select Region" button)
+        await tester.tap(find.byKey(const ValueKey('home_city_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Choose Your City'), findsOneWidget);
+        expect(find.textContaining('Region'), findsNothing);
+        expect(find.byType(CityLandmarkLogo), findsWidgets);
+        expect(find.text('Hyderabad'), findsOneWidget);
+        expect(find.text('Chennai'), findsOneWidget);
+
+        await tester.tap(find.text('Chennai'));
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(homeVm.activeCityId, equals('chennai'));
+        expect(homeVm.preferredLanguages, equals(['tamil', 'hindi']));
+
+        // Switch to Workout mood -> renders matching 'All' carousel + Workout Albums & Artists, spam blocked
+        await tester.tap(find.text('Workout'));
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        expect(find.text('Mass Track'), findsOneWidget);
+        expect(find.text('On the Floor (127 BPM)'), findsNothing);
+        expect(find.byType(PageView), findsOneWidget);
+        expect(find.text('Workout Albums'), findsOneWidget);
+        expect(find.text('Workout Artists'), findsOneWidget);
       },
     );
   });

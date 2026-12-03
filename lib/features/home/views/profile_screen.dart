@@ -13,6 +13,7 @@ import '../../auth/viewmodels/auth_viewmodel.dart';
 import '../../auth/views/google_sign_in_sheet.dart';
 import '../../library/viewmodels/library_viewmodel.dart';
 import '../viewmodels/home_viewmodel.dart';
+import 'city_selector_sheet.dart';
 
 /// Apple-minimalist monochrome Profile & Listener Stats screen.
 /// Accessed from the top-right Profile circle on the Home Screen.
@@ -94,10 +95,7 @@ class ProfileScreen extends StatelessWidget {
                 ),
                 if (authVm != null && authVm.email.isNotEmpty) ...[
                   SizedBox(height: context.spacing.xxs),
-                  Text(
-                    authVm.email,
-                    style: context.typography.captionMuted,
-                  ),
+                  Text(authVm.email, style: context.typography.captionMuted),
                 ],
                 SizedBox(height: context.spacing.xxs),
                 Text(
@@ -131,8 +129,9 @@ class ProfileScreen extends StatelessWidget {
                           backgroundColor: context.colors.textPrimary,
                           foregroundColor: context.colors.oledBackground,
                           elevation: 0,
-                          padding:
-                              EdgeInsets.symmetric(vertical: context.spacing.sm),
+                          padding: EdgeInsets.symmetric(
+                            vertical: context.spacing.sm,
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: context.radius.asBorderRadiusFull,
                           ),
@@ -144,8 +143,9 @@ class ProfileScreen extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         OutlinedButton(
-                          onPressed:
-                              authVm.isBusy ? null : () => authVm.signOut(),
+                          onPressed: authVm.isBusy
+                              ? null
+                              : () => authVm.signOut(),
                           style: OutlinedButton.styleFrom(
                             side: BorderSide(
                               color: context.colors.solidMatteBorder,
@@ -169,10 +169,7 @@ class ProfileScreen extends StatelessWidget {
           SizedBox(height: context.spacing.lg),
 
           // Vault Snapshot Metrics
-          Text(
-            'YOUR LISTENING SNAPSHOT',
-            style: context.typography.eyebrow,
-          ),
+          Text('YOUR LISTENING SNAPSHOT', style: context.typography.eyebrow),
           SizedBox(height: context.spacing.sm),
           Row(
             children: [
@@ -202,12 +199,30 @@ class ProfileScreen extends StatelessWidget {
             ],
           ),
 
+          if (homeVm != null) ...[
+            SizedBox(height: context.spacing.lg),
+            Text('YOUR MUSIC CITY', style: context.typography.eyebrow),
+            SizedBox(height: context.spacing.sm),
+            Container(
+              padding: EdgeInsets.all(context.spacing.md),
+              decoration: BoxDecoration(
+                color: context.colors.cardDarkSurface,
+                borderRadius: context.radius.asBorderRadiusCard,
+                border: Border.all(
+                  color: context.colors.solidMatteBorder,
+                  width: context.sizes.borderThin,
+                ),
+              ),
+              child: CitySelectorGrid(
+                activeCityId: homeVm.activeCityId,
+                onCitySelected: (city) => homeVm.selectCity(city.id),
+              ),
+            ),
+          ],
+
           if (topArtists.isNotEmpty) ...[
             SizedBox(height: context.spacing.lg),
-            Text(
-              'TOP ROTATION ARTISTS',
-              style: context.typography.eyebrow,
-            ),
+            Text('TOP ROTATION ARTISTS', style: context.typography.eyebrow),
             SizedBox(height: context.spacing.sm),
             Container(
               padding: EdgeInsets.all(context.spacing.md),
@@ -276,19 +291,13 @@ class ProfileScreen extends StatelessWidget {
 
           if (playerVm != null) ...[
             SizedBox(height: context.spacing.lg),
-            Text(
-              'PLAYBACK & STUDIO',
-              style: context.typography.eyebrow,
-            ),
+            Text('PLAYBACK & STUDIO', style: context.typography.eyebrow),
             SizedBox(height: context.spacing.sm),
             _buildPlaybackSettingsSection(context, playerVm),
           ],
 
           SizedBox(height: context.spacing.lg),
-          Text(
-            'PREFERENCES & DATA',
-            style: context.typography.eyebrow,
-          ),
+          Text('PREFERENCES & DATA', style: context.typography.eyebrow),
           SizedBox(height: context.spacing.sm),
 
           _buildActionTile(
@@ -417,8 +426,12 @@ class ProfileScreen extends StatelessWidget {
         _buildActionTile(
           context,
           icon: isVinyl ? Icons.album_rounded : Icons.image_rounded,
-          title: isVinyl ? 'Switch to Card Artwork' : 'Switch to Vinyl Record Mode',
-          subtitle: isVinyl ? 'Current: Rotating Vinyl Disc' : 'Current: Classic Card Art',
+          title: isVinyl
+              ? 'Switch to Card Artwork'
+              : 'Switch to Vinyl Record Mode',
+          subtitle: isVinyl
+              ? 'Current: Rotating Vinyl Disc'
+              : 'Current: Classic Card Art',
           onTap: () {
             HapticFeedback.lightImpact();
             context.read<AudioPlayerViewModel>().toggleArtworkStyle();
@@ -429,7 +442,9 @@ class ProfileScreen extends StatelessWidget {
         // Scrubber Style
         _buildActionTile(
           context,
-          icon: isWaveform ? Icons.linear_scale_rounded : Icons.graphic_eq_rounded,
+          icon: isWaveform
+              ? Icons.linear_scale_rounded
+              : Icons.graphic_eq_rounded,
           title: isWaveform
               ? 'Switch to Minimalist Pill Scrubber'
               : 'Switch to Waveform Scrubber',
@@ -469,8 +484,8 @@ class ProfileScreen extends StatelessWidget {
                 subtitle: Text(
                   player.crossfadeEnabled
                       ? (player.smartCrossfadeEnabled
-                          ? 'AI Sync active • Exact vocal & beat transitions'
-                          : 'Equal-power ${player.crossfadeSeconds}s overlap without gaps')
+                            ? 'AI Sync active • Exact vocal & beat transitions'
+                            : 'Equal-power ${player.crossfadeSeconds}s overlap without gaps')
                       : 'Off • 0ms standby gapless handoff active',
                   style: context.typography.captionMuted,
                 ),
@@ -479,7 +494,9 @@ class ProfileScreen extends StatelessWidget {
                   value: player.crossfadeEnabled,
                   onChanged: (val) {
                     HapticFeedback.lightImpact();
-                    context.read<AudioPlayerViewModel>().setCrossfadeEnabled(val);
+                    context.read<AudioPlayerViewModel>().setCrossfadeEnabled(
+                      val,
+                    );
                   },
                 ),
                 onTap: () {
@@ -505,7 +522,7 @@ class ProfileScreen extends StatelessWidget {
                   subtitle: Text(
                     player.smartCrossfadeEnabled
                         ? (player.currentTransitionPlan?.syncSummary ??
-                            'Locks transitions to vocal exits, intros & beat bars')
+                              'Locks transitions to vocal exits, intros & beat bars')
                         : 'Off • Fixed ${player.crossfadeSeconds}s timer',
                     style: context.typography.captionMuted,
                   ),
@@ -554,8 +571,9 @@ class ProfileScreen extends StatelessWidget {
                           activeTrackColor: context.colors.textPrimary,
                           inactiveTrackColor: context.colors.solidMatteBorder,
                           thumbColor: context.colors.textPrimary,
-                          overlayColor:
-                              context.colors.textPrimary.withAlpha(32),
+                          overlayColor: context.colors.textPrimary.withAlpha(
+                            32,
+                          ),
                           trackHeight: context.sizes.playerProgressTrackThin,
                         ),
                         child: Slider(
@@ -711,15 +729,9 @@ class ProfileScreen extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Text(
-            value,
-            style: context.typography.headlineMedium,
-          ),
+          Text(value, style: context.typography.headlineMedium),
           SizedBox(height: context.spacing.xxs),
-          Text(
-            label,
-            style: context.typography.captionMuted,
-          ),
+          Text(label, style: context.typography.captionMuted),
         ],
       ),
     );

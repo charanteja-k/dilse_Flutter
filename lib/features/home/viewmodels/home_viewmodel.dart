@@ -17,12 +17,87 @@ import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
 
+/// Pure immutable city option mapping a user-selectable music city to its
+/// emblem landmark tag and primary/secondary language profile.
+@immutable
+class MusicCityOption {
+  final String id;
+  final String name;
+  final String landmarkTag;
+  final List<String> languages;
+
+  const MusicCityOption({
+    required this.id,
+    required this.name,
+    required this.landmarkTag,
+    required this.languages,
+  });
+}
+
 /// ViewModel managing the Apple-minimalist telemetry-driven DilSe Home Feed
 /// and the shared 24-hour Live-Synced DilSe Radio station.
 /// Follows AGENTS.md Invariant 1 (Provider only) and Invariant 3 (Strict MVVM).
 class HomeViewModel extends ChangeNotifier {
   static const String preferredLanguagesPrefKey =
       'dilse_preferred_languages_v1';
+  static const String preferredCityPrefKey = 'dilse_preferred_city_v1';
+
+  static const List<MusicCityOption> availableCities = [
+    MusicCityOption(
+      id: 'hyderabad',
+      name: 'Hyderabad',
+      landmarkTag: 'Charminar',
+      languages: ['telugu', 'hindi'],
+    ),
+    MusicCityOption(
+      id: 'mumbai',
+      name: 'Mumbai',
+      landmarkTag: 'Gateway',
+      languages: ['hindi', 'marathi'],
+    ),
+    MusicCityOption(
+      id: 'chennai',
+      name: 'Chennai',
+      landmarkTag: 'Marina',
+      languages: ['tamil', 'hindi'],
+    ),
+    MusicCityOption(
+      id: 'bengaluru',
+      name: 'Bengaluru',
+      landmarkTag: 'Vidhana',
+      languages: ['kannada', 'hindi'],
+    ),
+    MusicCityOption(
+      id: 'kochi',
+      name: 'Kochi',
+      landmarkTag: 'Harbour',
+      languages: ['malayalam', 'hindi'],
+    ),
+    MusicCityOption(
+      id: 'chandigarh',
+      name: 'Chandigarh',
+      landmarkTag: 'Monolith',
+      languages: ['punjabi', 'hindi'],
+    ),
+    MusicCityOption(
+      id: 'kolkata',
+      name: 'Kolkata',
+      landmarkTag: 'Howrah',
+      languages: ['bengali', 'hindi'],
+    ),
+    MusicCityOption(
+      id: 'delhi',
+      name: 'Delhi',
+      landmarkTag: 'India Gate',
+      languages: ['hindi', 'punjabi'],
+    ),
+    MusicCityOption(
+      id: 'global',
+      name: 'Global',
+      landmarkTag: 'Worldwide',
+      languages: ['english', 'hindi'],
+    ),
+  ];
 
   final AudioRepository audioRepository;
   final HomeCatalogRepository? homeCatalogRepository;
@@ -50,12 +125,17 @@ class HomeViewModel extends ChangeNotifier {
   List<AlbumModel> _mightLikeAlbums = [];
   List<ArtistModel> _frequentArtists = [];
   List<SongModel> _vibeRadioTracks = [];
+  List<AlbumModel> _vibeAlbums = [];
+  List<ArtistModel> _vibeArtists = [];
   DilSeRadioState? _dilSeRadio;
 
   late List<String> _preferredLanguages;
+  String? _selectedCityId;
   List<SongPlayStatsModel> _cachedStats = const [];
   List<SongModel> _cachedLikedSongs = const [];
   final Map<String, List<SongModel>> _vibeCache = {};
+  final Map<String, List<AlbumModel>> _vibeAlbumsCache = {};
+  final Map<String, List<ArtistModel>> _vibeArtistsCache = {};
 
   HomeViewModel({
     required this.audioRepository,
@@ -67,7 +147,10 @@ class HomeViewModel extends ChangeNotifier {
          DateTime.now().hour,
          primaryLanguage: 'Mix',
        ) {
-    _preferredLanguages = seedLanguagesFromLocale(_resolveDeviceLocale());
+    _preferredLanguages = seedLanguagesFromLocale(
+      _resolveDeviceLocale(),
+      utcOffset: localeProvider == null ? DateTime.now().timeZoneOffset : null,
+    );
   }
 
   int get selectedMoodIndex => _selectedMoodIndex;
@@ -89,8 +172,26 @@ class HomeViewModel extends ChangeNotifier {
   List<AlbumModel> get mightLikeAlbums => List.unmodifiable(_mightLikeAlbums);
   List<ArtistModel> get frequentArtists => List.unmodifiable(_frequentArtists);
   List<SongModel> get vibeRadioTracks => List.unmodifiable(_vibeRadioTracks);
+  List<AlbumModel> get vibeAlbums => List.unmodifiable(_vibeAlbums);
+  List<ArtistModel> get vibeArtists => List.unmodifiable(_vibeArtists);
   DilSeRadioState? get dilSeRadio => _dilSeRadio;
   List<String> get preferredLanguages => List.unmodifiable(_preferredLanguages);
+  String? get selectedCityId => _selectedCityId;
+  String get activeCityId =>
+      _selectedCityId ?? inferCityIdForLanguages(_preferredLanguages);
+  MusicCityOption get activeCity => availableCities.firstWhere(
+    (c) => c.id == activeCityId,
+    orElse: () => availableCities[1],
+  );
+
+  static String inferCityIdForLanguages(List<String> languages) {
+    if (languages.isEmpty) return 'mumbai';
+    final primary = languages.first.trim().toLowerCase();
+    for (final city in availableCities) {
+      if (city.languages.first == primary) return city.id;
+    }
+    return 'mumbai';
+  }
 
   final List<MoodCategory> moodCategories = const [
     MoodCategory(
@@ -164,12 +265,12 @@ class HomeViewModel extends ChangeNotifier {
           'A.R. Rahman Ilaiyaraaja Instrumental',
         ],
         'punjabi': [
-          'Punjabi Instrumental Acoustic Beats',
-          'Chill Instrumental Beats Study',
+          'Punjabi Instrumental LoFi',
+          'Indian Classical Flute Guitar',
         ],
         'english': [
-          'Ambient Piano Focus Instrumentals',
-          'Instrumental Study Beats Chillhop',
+          'Ludovico Einaudi Max Richter Piano',
+          'Hans Zimmer Calm Instrumental Score',
         ],
         'kannada': [
           'Kannada Instrumental Piano Flute',
@@ -181,8 +282,8 @@ class HomeViewModel extends ChangeNotifier {
         ],
       },
       fallbackEditorialQueries: [
-        'Ambient Piano Focus Instrumentals',
-        'Lofi Chillhop Study Beats',
+        'A.R. Rahman Ilaiyaraaja Instrumental',
+        'Ludovico Einaudi Calm Piano',
       ],
     ),
     MoodCategory(
@@ -210,8 +311,8 @@ class HomeViewModel extends ChangeNotifier {
           'Karan Aujla Diljit Dosanjh Energetic Hits',
         ],
         'english': [
-          'High Tempo Pop Hip Hop Power Hits',
-          'Electronic Dance Cardio Anthems',
+          'The Weeknd Dua Lipa Upbeat Pop Hits',
+          'Imagine Dragons Eminem Power Hits',
         ],
         'kannada': [
           'Kannada Mass Energetic Hits',
@@ -421,19 +522,29 @@ class HomeViewModel extends ChangeNotifier {
         heroSeed = likedSongs.first;
       }
 
+      final primaryLang = _preferredLanguages.isNotEmpty
+          ? _preferredLanguages.first
+          : 'hindi';
+
       final dailyMixFuture = allStats.isNotEmpty
           ? audioRepository.fetchProportionalWeightedKnownPool(
               topPlayedStats: allStats,
               targetCount: 25,
             )
-          : audioRepository.getRecommendations(query: 'telugu', limit: 20);
+          : audioRepository.getRecommendations(
+              query: '$primaryLang hits',
+              limit: 20,
+            );
 
       final heroFuture = heroSeed != null
           ? audioRepository.generateAlgorithmicQueue(
               seedSong: heroSeed,
               limit: 20,
             )
-          : audioRepository.getRecommendations(query: 'hindi', limit: 15);
+          : audioRepository.getRecommendations(
+              query: '$primaryLang hits',
+              limit: 15,
+            );
 
       final chartsFuture = _fetchRegionalTopCharts(
         languages: _preferredLanguages,
@@ -594,7 +705,10 @@ class HomeViewModel extends ChangeNotifier {
   static final RegExp _moodSpamRegex = RegExp(
     r'(\b(1\s*min(\s*mix)?|trending(\s+version)?|slowed(\s*\+\s*reverb)?|reverb|'
     r'(speed|sped)\s*up|ringtone|bgm|status|whatsapp\s*status|'
-    r'workout\s+motivation\s+speech|gym\s+speech|motivation\s+speech|'
+    r'workout\s+motivation(\s+speech|\s+center)?|gym\s+(speech|workout)|motivation\s+speech|'
+    r'extreme\s+music(\s+workout)?|xtreme\s+workout|workout\s+music|power\s+workout|'
+    r'cardio\s*mix(?:es)?|cardio|fitness|psyboosters|groupx\w*|\d{2,3}\s*bpm|'
+    r'sleep\s+sounds|white\s+noise|meditation\s+music|study\s+music\s+zone|'
     r'nonstop\s+megamix|megamix|jukebox|karaoke|8d\s+audio|'
     r'reels?(\s*version)?|viral(\s*version)?|greatest\s+hits|best\s+of|compilation)\b)',
     caseSensitive: false,
@@ -645,12 +759,13 @@ class HomeViewModel extends ChangeNotifier {
         upgraded.endsWith('/hqdefault.jpg');
   }
 
-  /// Rejects SEO cash-grab spam, speeches, ringtones, slowed/reverb, karaoke, and megamixes.
+  /// Rejects SEO cash-grab spam, stock gym/BPM CDs, speeches, ringtones, slowed/reverb, karaoke, and megamixes.
   static bool isCleanMoodSong(SongModel song) {
     final title = song.title.trim();
     if (title.isEmpty) return false;
     return !_moodSpamRegex.hasMatch(title) &&
-        !_moodSpamRegex.hasMatch(song.artist);
+        !_moodSpamRegex.hasMatch(song.artist) &&
+        !_moodSpamRegex.hasMatch(song.album);
   }
 
   static String canonicalDedupKey(String rawTitle) {
@@ -800,7 +915,10 @@ class HomeViewModel extends ChangeNotifier {
   }
 
   /// Zero-permission OS locale seeding for fresh users without saved language preferences.
-  static List<String> seedLanguagesFromLocale(Locale locale) {
+  static List<String> seedLanguagesFromLocale(
+    Locale locale, {
+    Duration? utcOffset,
+  }) {
     final code = locale.languageCode.trim().toLowerCase();
     final country = (locale.countryCode ?? '').trim().toUpperCase();
     switch (code) {
@@ -821,7 +939,8 @@ class HomeViewModel extends ChangeNotifier {
       case 'gu':
         return const ['gujarati', 'hindi'];
       case 'en':
-        return country == 'IN'
+        final isIndiaTz = utcOffset == const Duration(hours: 5, minutes: 30);
+        return (country == 'IN' || isIndiaTz)
             ? const ['hindi', 'english']
             : const ['english', 'hindi'];
       default:
@@ -836,6 +955,11 @@ class HomeViewModel extends ChangeNotifier {
     final explicit = <String>[];
     try {
       final prefs = await SharedPreferences.getInstance();
+      final savedCity = prefs.getString(preferredCityPrefKey);
+      if (savedCity != null &&
+          availableCities.any((c) => c.id == savedCity.trim().toLowerCase())) {
+        _selectedCityId = savedCity.trim().toLowerCase();
+      }
       final saved = prefs.getStringList(preferredLanguagesPrefKey) ?? const [];
       for (final raw in saved) {
         final norm = raw.trim().toLowerCase();
@@ -879,7 +1003,12 @@ class HomeViewModel extends ChangeNotifier {
     }
 
     if (scores.isEmpty) {
-      return seedLanguagesFromLocale(_resolveDeviceLocale());
+      return seedLanguagesFromLocale(
+        _resolveDeviceLocale(),
+        utcOffset: localeProvider == null
+            ? DateTime.now().timeZoneOffset
+            : null,
+      );
     }
 
     final ranked = scores.entries.toList()
@@ -1250,8 +1379,55 @@ class HomeViewModel extends ChangeNotifier {
           songs: charts,
         );
       }
+
+      // Refresh cold-start Daily Mix & Hero fallback when user switches city/languages
+      if (_cachedStats.isEmpty && charts.isNotEmpty) {
+        final primary = _preferredLanguages.isNotEmpty
+            ? _preferredLanguages.first
+            : 'hindi';
+        final dailyTileIdx = _quickAccessItems.indexWhere(
+          (item) => item.id == 'daily_mix_1',
+        );
+        if (dailyTileIdx != -1) {
+          final recs = await audioRepository
+              .getRecommendations(query: '$primary hits', limit: 20)
+              .catchError((_) => const <SongModel>[]);
+          if (_isDisposed || epoch != _loadEpoch) return;
+          final effective = recs.isNotEmpty ? recs : charts;
+          _quickAccessItems[dailyTileIdx] = QuickAccessItem(
+            id: 'daily_mix_1',
+            title: 'Daily Mix',
+            subtitle: 'Personal rotation',
+            iconKey: 'daily_mix_1',
+            imageUrl: effective.isNotEmpty
+                ? effective.first.thumbnailUrl
+                : null,
+            songs: effective,
+          );
+          if (_cachedLikedSongs.isEmpty && _quickResumeSong == null) {
+            _heroQueue = charts;
+          }
+        }
+      }
       _safeNotify();
     } catch (_) {}
+  }
+
+  /// Selects a listener city, persists it cleanly with zero permissions,
+  /// and refreshes all regional Home & Mood recommendations for that city.
+  Future<void> selectCity(String cityId) async {
+    final norm = cityId.trim().toLowerCase();
+    final match = availableCities.where((c) => c.id == norm).toList();
+    if (match.isEmpty) return;
+
+    final city = match.first;
+    _selectedCityId = city.id;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(preferredCityPrefKey, city.id);
+    } catch (_) {}
+
+    await setPreferredLanguages(city.languages);
   }
 
   /// Updates explicit user language preferences, invalidates stale mood caches,
@@ -1267,7 +1443,7 @@ class HomeViewModel extends ChangeNotifier {
     _preferredLanguages = normalized.isNotEmpty
         ? normalized
         : const ['hindi', 'english'];
-    _vibeCache.clear();
+    invalidateVibeCache();
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -1289,6 +1465,8 @@ class HomeViewModel extends ChangeNotifier {
 
   void invalidateVibeCache() {
     _vibeCache.clear();
+    _vibeAlbumsCache.clear();
+    _vibeArtistsCache.clear();
   }
 
   String _vibeCacheKey(int index, List<String> langs) =>
@@ -1310,6 +1488,8 @@ class HomeViewModel extends ChangeNotifier {
     final mood = moodCategories[index];
     _isLoadingVibe = true;
     _vibeRadioTracks = [];
+    _vibeAlbums = [];
+    _vibeArtists = [];
     _safeNotify();
 
     try {
@@ -1343,6 +1523,8 @@ class HomeViewModel extends ChangeNotifier {
       final cached = _vibeCache[cacheKey];
       if (cached != null) {
         _vibeRadioTracks = cached;
+        _vibeAlbums = _vibeAlbumsCache[cacheKey] ?? _mightLikeAlbums;
+        _vibeArtists = _vibeArtistsCache[cacheKey] ?? const [];
         _isLoadingVibe = false;
         _safeNotify();
         unawaited(
@@ -1557,8 +1739,36 @@ class HomeViewModel extends ChangeNotifier {
         windowSize: 4,
       ).take(30).toList();
 
+      // Build matching Mood Albums & Mood Artists shelves so mood layout matches 'All'
+      List<AlbumModel> moodAlbums = _mightLikeAlbums
+          .where(
+            (a) =>
+                a.language.trim().isEmpty ||
+                langs.contains(a.language.trim().toLowerCase()),
+          )
+          .take(8)
+          .toList();
+      if (moodAlbums.isEmpty && homeCatalogRepository != null) {
+        moodAlbums = await homeCatalogRepository!
+            .fetchFeaturedAlbums(language: primaryLang, limit: 8)
+            .catchError((_) => const <AlbumModel>[]);
+      }
+      if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
+
+      final moodArtists = await _resolveRegionalArtists(
+        topArtists: const [],
+        warmArtists: const [],
+        charts: curated,
+        albums: moodAlbums,
+      );
+      if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
+
       _vibeCache[cacheKey] = curated;
+      _vibeAlbumsCache[cacheKey] = moodAlbums;
+      _vibeArtistsCache[cacheKey] = moodArtists;
       _vibeRadioTracks = curated;
+      _vibeAlbums = moodAlbums;
+      _vibeArtists = moodArtists;
       _isLoadingVibe = false;
       _safeNotify();
 
@@ -1572,6 +1782,8 @@ class HomeViewModel extends ChangeNotifier {
     } catch (_) {
       if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
       _vibeRadioTracks = [];
+      _vibeAlbums = [];
+      _vibeArtists = [];
       _isLoadingVibe = false;
       _safeNotify();
     }
