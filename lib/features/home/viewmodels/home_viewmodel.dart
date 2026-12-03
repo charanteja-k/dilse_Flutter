@@ -134,7 +134,9 @@ class HomeViewModel extends ChangeNotifier {
     }
 
     for (final s in stats) {
-      addCredits(s.artist, s.affinityScore > 0 ? s.affinityScore : 1.0);
+      if (s.affinityScore > 0) {
+        addCredits(s.artist, s.affinityScore);
+      }
     }
     for (final song in likedSongs) {
       addCredits(song.artist, 1.5);

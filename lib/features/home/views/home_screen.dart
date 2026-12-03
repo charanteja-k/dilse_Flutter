@@ -394,14 +394,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const UpdateTopBarButton(),
               SizedBox(width: context.spacing.xs),
               GestureDetector(
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const ProfileScreen(),
-                    ),
-                  );
-                },
+                onTap: () => ProfileScreen.showRightPanel(context),
                 child: Container(
                   width: context.sizes.avatarSm,
                   height: context.sizes.avatarSm,

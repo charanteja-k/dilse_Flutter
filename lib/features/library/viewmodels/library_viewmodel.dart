@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../../../core/utils/song_identity.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/playlist_model.dart';
@@ -103,14 +104,31 @@ class LibraryViewModel extends ChangeNotifier {
   bool isLiked(String songId) => _likedSongs.any((s) => s.id == songId);
 
   List<String> get derivedAlbums {
-    final all = [..._likedSongs, ..._history];
-    for (final p in _playlists) {
-      all.addAll(p.songs);
+    final all = SongIdentity.deduplicate([
+      ..._likedSongs,
+      ..._history,
+      for (final p in _playlists) ...p.songs,
+    ]);
+    final counts = <String, int>{};
+    final displayNames = <String, String>{};
+    for (final s in all) {
+      final rawAlbum = s.album.trim();
+      final lower = rawAlbum.toLowerCase();
+      if (rawAlbum.isEmpty ||
+          lower.contains('dilse') ||
+          lower == 'single' ||
+          lower == 'unknown album' ||
+          lower == s.title.trim().toLowerCase()) {
+        continue;
+      }
+      counts[lower] = (counts[lower] ?? 0) + 1;
+      displayNames.putIfAbsent(lower, () => rawAlbum);
     }
-    final albums = all
-        .map((s) => s.album.trim())
-        .where((a) => a.isNotEmpty && !a.toLowerCase().contains('dilse'))
-        .toSet()
+
+    // Only surface true multi-track albums (>= 2 distinct songs) so standalone singles never appear as albums.
+    final albums = counts.entries
+        .where((e) => e.value >= 2)
+        .map((e) => displayNames[e.key]!)
         .toList();
     if (_searchFilter.isEmpty) return albums;
     return albums
@@ -146,18 +164,14 @@ class LibraryViewModel extends ChangeNotifier {
   /// Returns all unique songs in the user's vault belonging to [albumName].
   List<SongModel> songsForVaultAlbum(String albumName) {
     final target = albumName.trim().toLowerCase();
-    final all = [..._likedSongs, ..._history];
-    for (final p in _playlists) {
-      all.addAll(p.songs);
-    }
-    final seenIds = <String>{};
-    final matches = <SongModel>[];
-    for (final s in all) {
-      if (s.album.trim().toLowerCase() == target && seenIds.add(s.id)) {
-        matches.add(s);
-      }
-    }
-    return matches;
+    final all = SongIdentity.deduplicate([
+      ..._likedSongs,
+      ..._history,
+      for (final p in _playlists) ...p.songs,
+    ]);
+    return all
+        .where((s) => s.album.trim().toLowerCase() == target)
+        .toList();
   }
 
   Future<void> _resolveArtistProfiles() async {
@@ -245,7 +259,7 @@ class LibraryViewModel extends ChangeNotifier {
   }
 
   Future<void> addToHistory(SongModel song) async {
-    _history.removeWhere((s) => s.id == song.id);
+    _history.removeWhere((s) => SongIdentity.isSameSong(s, song));
     _history.insert(0, song);
     if (_history.length > 50) {
       _history.removeLast();
@@ -286,12 +300,7 @@ class LibraryViewModel extends ChangeNotifier {
     final cleanTitle = _sanitizePlaylistTitle(title);
     if (cleanTitle.isEmpty) return null;
 
-    final deduped = <SongModel>[];
-    final seen = <String>{};
-    for (final s in songs) {
-      if (deduped.length >= 500) break;
-      if (seen.add(s.id)) deduped.add(s);
-    }
+    final deduped = SongIdentity.deduplicate(songs).take(500).toList();
 
     final firstThumb = _sanitizeThumbnailUrl(
       deduped
@@ -337,7 +346,7 @@ class LibraryViewModel extends ChangeNotifier {
     final idx = _playlists.indexWhere((p) => p.id == playlistId);
     if (idx != -1) {
       final target = _playlists[idx];
-      if (!target.songs.any((s) => s.id == song.id) &&
+      if (!target.songs.any((s) => SongIdentity.isSameSong(s, song)) &&
           target.songs.length < 500) {
         final safeThumb = target.thumbnailUrl.isEmpty
             ? _sanitizeThumbnailUrl(song.thumbnailUrl)

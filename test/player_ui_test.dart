@@ -349,7 +349,7 @@ void main() {
         wrapWithProviders(
           playerVm: vm,
           theme: AppTheme.darkTheme,
-          child: const ProfileScreen(),
+          child: const ProfileScreen(initialTab: 1),
         ),
       );
       await tester.pump();

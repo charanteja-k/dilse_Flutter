@@ -11,6 +11,7 @@ import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/telemetry_repository.dart';
 import '../../../core/services/ai_song_sync_engine.dart';
 import '../../../core/services/queue_calibrator.dart';
+import '../../../core/utils/song_identity.dart';
 
 export '../../../core/services/ai_song_sync_engine.dart' show AiTransitionPlan;
 export '../../../data/datasources/local/queue_manager.dart' show RepeatMode;
@@ -485,7 +486,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     if (ds == null || song.id.trim().isEmpty) return;
     try {
       final history = List<SongModel>.from(await ds.getListeningHistory());
-      history.removeWhere((s) => s.id == song.id);
+      history.removeWhere((s) => SongIdentity.isSameSong(s, song));
       history.insert(0, song);
       if (history.length > 50) {
         history.removeRange(50, history.length);

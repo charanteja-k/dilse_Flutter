@@ -129,13 +129,35 @@ void main() {
       expect(vm.playlists, isEmpty);
     });
 
-    test('Derived albums and artists aggregate from library tracks', () async {
+    test('Derived albums and artists aggregate from multi-track library albums', () async {
       final storage = FakeStorageDatasource();
       final vm = LibraryViewModel(storageDatasource: storage);
       await vm.loadLibrary();
 
       await vm.toggleLike(sampleSong1);
+      await vm.toggleLike(
+        const SongModel(
+          id: 'song_ala_2',
+          title: 'Butta Bomma',
+          artist: 'Armaan Malik',
+          album: 'Ala Vaikunthapurramuloo',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: Duration(seconds: 195),
+        ),
+      );
       await vm.toggleLike(sampleSong2);
+      await vm.toggleLike(
+        const SongModel(
+          id: 'song_brah_2',
+          title: 'Deva Deva',
+          artist: 'Arijit Singh',
+          album: 'Brahmastra',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: Duration(seconds: 220),
+        ),
+      );
 
       expect(vm.derivedAlbums, containsAll(['Ala Vaikunthapurramuloo', 'Brahmastra']));
       expect(vm.derivedArtists, containsAll(['Sid Sriram', 'Arijit Singh']));

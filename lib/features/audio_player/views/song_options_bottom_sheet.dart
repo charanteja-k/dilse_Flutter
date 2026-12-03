@@ -340,7 +340,7 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
             song.album.trim().toLowerCase() != 'dilse vault');
     final artists = actionsVm?.extractArtistNames(song) ??
         (song.artist.trim().isNotEmpty ? [song.artist.trim()] : const []);
-    final isDownloaded = downloadsVm?.isDownloaded(song.id) ?? false;
+    final isDownloaded = downloadsVm?.isSongDownloaded(song) ?? false;
     final isDownloading = downloadsVm?.isDownloading(song.id) ?? false;
     final isResolvingAlbum = actionsVm?.isResolvingAlbum ?? false;
     final isResolvingArtist = actionsVm?.isResolvingArtist ?? false;

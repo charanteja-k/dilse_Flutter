@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import '../../../core/utils/song_identity.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/repositories/audio_repository.dart';
@@ -43,6 +44,9 @@ class DownloadsViewModel extends ChangeNotifier {
 
   bool isDownloaded(String songId) =>
       _downloadedSongs.any((s) => s.id == songId);
+
+  bool isSongDownloaded(SongModel song) =>
+      _downloadedSongs.any((s) => SongIdentity.isSameSong(s, song));
 
   bool isDownloading(String songId) => _downloadingIds.contains(songId);
 
@@ -143,7 +147,7 @@ class DownloadsViewModel extends ChangeNotifier {
   }
 
   Future<void> addDownload(SongModel song, {int fileSizeBytes = 0}) async {
-    if (!_downloadedSongs.any((s) => s.id == song.id)) {
+    if (!isSongDownloaded(song)) {
       _downloadedSongs.insert(0, song);
       if (fileSizeBytes > 0) {
         _songFileSizes[song.id] = fileSizeBytes;
@@ -165,7 +169,7 @@ class DownloadsViewModel extends ChangeNotifier {
         message: 'Offline downloads are supported on Android devices only.',
       );
     }
-    if (isDownloaded(song.id)) {
+    if (isSongDownloaded(song)) {
       return (
         success: true,
         message: '${song.title} is already downloaded offline.',

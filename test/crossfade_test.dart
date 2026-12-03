@@ -555,7 +555,7 @@ void main() {
             ],
             child: MaterialApp(
               theme: theme,
-              home: const ProfileScreen(),
+              home: const ProfileScreen(initialTab: 1),
             ),
           ),
         );

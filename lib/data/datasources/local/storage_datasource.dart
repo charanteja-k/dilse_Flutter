@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/utils/song_identity.dart';
 import '../../models/playlist_model.dart';
 import '../../models/song_model.dart';
 
@@ -37,23 +38,32 @@ class StorageDatasourceImpl implements StorageDatasource {
   Future<List<SongModel>> getLikedSongs() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_likedKey) ?? [];
-    return raw
+    final parsed = raw
         .map((str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
         .toList();
+    final deduped = SongIdentity.deduplicate(parsed);
+    if (deduped.length != parsed.length) {
+      await prefs.setStringList(
+        _likedKey,
+        deduped.map((s) => jsonEncode(s.toJson())).toList(),
+      );
+    }
+    return deduped;
   }
 
   @override
   Future<void> saveLikedSongs(List<SongModel> songs) async {
+    final deduped = SongIdentity.deduplicate(songs);
     final prefs = await SharedPreferences.getInstance();
-    final raw = songs.map((s) => jsonEncode(s.toJson())).toList();
+    final raw = deduped.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(_likedKey, raw);
-    _likedController.add(List.unmodifiable(songs));
+    _likedController.add(List.unmodifiable(deduped));
   }
 
   @override
   Future<bool> toggleLike(SongModel song) async {
-    final songs = await getLikedSongs();
-    final idx = songs.indexWhere((s) => s.id == song.id);
+    final songs = List<SongModel>.from(await getLikedSongs());
+    final idx = songs.indexWhere((s) => SongIdentity.isSameSong(s, song));
     final exists = idx != -1;
     if (exists) {
       songs.removeAt(idx);
@@ -73,9 +83,22 @@ class StorageDatasourceImpl implements StorageDatasource {
         .map((str) =>
             PlaylistModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
         .toList();
-    final filtered =
-        parsed.where((p) => !p.id.startsWith('inbuilt_')).toList();
-    if (filtered.length != parsed.length) {
+    bool changed = false;
+    final filtered = <PlaylistModel>[];
+    for (final p in parsed) {
+      if (p.id.startsWith('inbuilt_')) {
+        changed = true;
+        continue;
+      }
+      final cleanSongs = SongIdentity.deduplicate(p.songs);
+      if (cleanSongs.length != p.songs.length) {
+        changed = true;
+        filtered.add(p.copyWith(songs: cleanSongs));
+      } else {
+        filtered.add(p);
+      }
+    }
+    if (changed) {
       await prefs.setStringList(
         _playlistsKey,
         filtered.map((p) => jsonEncode(p.toJson())).toList(),
@@ -95,15 +118,24 @@ class StorageDatasourceImpl implements StorageDatasource {
   Future<List<SongModel>> getListeningHistory() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_historyKey) ?? [];
-    return raw
+    final parsed = raw
         .map((str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
         .toList();
+    final deduped = SongIdentity.deduplicate(parsed);
+    if (deduped.length != parsed.length) {
+      await prefs.setStringList(
+        _historyKey,
+        deduped.map((s) => jsonEncode(s.toJson())).toList(),
+      );
+    }
+    return deduped;
   }
 
   @override
   Future<void> saveListeningHistory(List<SongModel> songs) async {
+    final deduped = SongIdentity.deduplicate(songs);
     final prefs = await SharedPreferences.getInstance();
-    final raw = songs.map((s) => jsonEncode(s.toJson())).toList();
+    final raw = deduped.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(_historyKey, raw);
   }
 
@@ -111,9 +143,17 @@ class StorageDatasourceImpl implements StorageDatasource {
   Future<List<SongModel>> getDownloadedSongs() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_downloadsKey) ?? [];
-    return raw
+    final parsed = raw
         .map((str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
         .toList();
+    final deduped = SongIdentity.deduplicate(parsed);
+    if (deduped.length != parsed.length) {
+      await prefs.setStringList(
+        _downloadsKey,
+        deduped.map((s) => jsonEncode(s.toJson())).toList(),
+      );
+    }
+    return deduped;
   }
 
   @override
