@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
+import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
+import '../../library/viewmodels/library_viewmodel.dart';
 import '../viewmodels/album_detail_viewmodel.dart';
 
 /// Dedicated screen for an Album.
@@ -46,7 +48,9 @@ class _AlbumDetailView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<AlbumDetailViewModel>();
+    final libraryVm = context.watch<LibraryViewModel?>();
     final album = vm.album;
+    final isFavorited = libraryVm?.isAlbumFavorited(album) ?? false;
 
     return Scaffold(
       backgroundColor: context.colors.oledBackground,
@@ -72,6 +76,42 @@ class _AlbumDetailView extends StatelessWidget {
           ),
         ),
         centerTitle: true,
+        actions: [
+          if (libraryVm != null)
+            IconButton(
+              tooltip: isFavorited ? 'Remove from Albums' : 'Save Album',
+              icon: Icon(
+                isFavorited
+                    ? Icons.favorite_rounded
+                    : Icons.favorite_border_rounded,
+                color: context.colors.textPrimary,
+                size: context.sizes.iconMd,
+              ),
+              onPressed: () async {
+                HapticFeedback.lightImpact();
+                final effectiveCount =
+                    vm.tracks.isNotEmpty ? vm.tracks.length : album.songCount;
+                final normalizedAlbum = AlbumModel(
+                  id: album.id,
+                  title: album.title,
+                  subtitle: album.subtitle,
+                  artist: album.artist,
+                  year: album.year,
+                  language: album.language,
+                  thumbnailUrl: album.thumbnailUrl,
+                  songCount: effectiveCount,
+                );
+                final saved =
+                    await libraryVm.toggleFavoriteAlbum(normalizedAlbum);
+                if (!context.mounted) return;
+                DilSeNotification.info(
+                  context,
+                  saved ? 'Added to Vault Albums' : 'Removed from Vault Albums',
+                  subtitle: album.title,
+                );
+              },
+            ),
+        ],
       ),
       body: vm.isLoading
           ? Center(

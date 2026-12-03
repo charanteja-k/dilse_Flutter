@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../../../core/utils/song_identity.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
+import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/playlist_model.dart';
 import '../../../data/models/song_model.dart';
@@ -44,6 +45,7 @@ class LibraryViewModel extends ChangeNotifier {
   final HomeCatalogRepository? homeCatalogRepository;
   final VoidCallback? onPlaylistsMutated;
   late final StreamSubscription<List<SongModel>> _likedSub;
+  late final StreamSubscription<List<AlbumModel>> _favoriteAlbumsSub;
 
   LibraryViewModel({
     required this.storageDatasource,
@@ -55,18 +57,25 @@ class LibraryViewModel extends ChangeNotifier {
       notifyListeners();
       unawaited(_resolveArtistProfiles());
     });
+    _favoriteAlbumsSub = storageDatasource.favoriteAlbumsStream.listen((albums) {
+      if (_isDisposed) return;
+      _favoriteAlbums = List.from(albums);
+      notifyListeners();
+    });
     loadLibrary();
   }
 
   LibrarySection _currentSection = LibrarySection.all;
   List<PlaylistModel> _playlists = [];
   List<SongModel> _likedSongs = [];
+  List<AlbumModel> _favoriteAlbums = [];
   List<SongModel> _history = [];
   final Map<String, ArtistModel> _artistProfiles = {};
   final Set<String> _resolvedArtistAttempts = {};
   bool _isResolvingArtists = false;
   bool _isDisposed = false;
   bool _isLoading = false;
+  int _favoriteAlbumsEpoch = 0;
   String _searchFilter = '';
 
   LibrarySection get currentSection => _currentSection;
@@ -103,44 +112,52 @@ class LibraryViewModel extends ChangeNotifier {
 
   bool isLiked(String songId) => _likedSongs.any((s) => s.id == songId);
 
-  List<String> get derivedAlbums {
+  List<AlbumModel> get favoriteAlbums {
+    if (_searchFilter.isEmpty) return List.unmodifiable(_favoriteAlbums);
+    final q = _searchFilter.toLowerCase();
+    return _favoriteAlbums
+        .where(
+          (a) =>
+              a.title.toLowerCase().contains(q) ||
+              a.artist.toLowerCase().contains(q),
+        )
+        .toList();
+  }
+
+  bool isAlbumFavorited(AlbumModel album) =>
+      _favoriteAlbums.any((a) => StorageDatasourceImpl.isSameAlbum(a, album));
+
+  Future<bool> toggleFavoriteAlbum(AlbumModel album) async {
+    final opEpoch = ++_favoriteAlbumsEpoch;
+    final added = await storageDatasource.toggleFavoriteAlbum(album);
+    if (!_isDisposed && opEpoch == _favoriteAlbumsEpoch) {
+      final updated = List<AlbumModel>.from(_favoriteAlbums);
+      final idx = updated.indexWhere(
+        (a) => StorageDatasourceImpl.isSameAlbum(a, album),
+      );
+      if (added) {
+        if (idx == -1) {
+          updated.insert(0, album);
+        }
+      } else if (idx != -1) {
+        updated.removeAt(idx);
+      }
+      _favoriteAlbums = updated;
+      notifyListeners();
+    }
+    return added;
+  }
+
+  /// Vault Albums contains strictly user-favourited album titles (never auto-derived singles).
+  List<String> get derivedAlbums =>
+      favoriteAlbums.map((a) => a.title).toList(growable: false);
+
+  List<String> get derivedArtists {
     final all = SongIdentity.deduplicate([
       ..._likedSongs,
       ..._history,
       for (final p in _playlists) ...p.songs,
     ]);
-    final counts = <String, int>{};
-    final displayNames = <String, String>{};
-    for (final s in all) {
-      final rawAlbum = s.album.trim();
-      final lower = rawAlbum.toLowerCase();
-      if (rawAlbum.isEmpty ||
-          lower.contains('dilse') ||
-          lower == 'single' ||
-          lower == 'unknown album' ||
-          lower == s.title.trim().toLowerCase()) {
-        continue;
-      }
-      counts[lower] = (counts[lower] ?? 0) + 1;
-      displayNames.putIfAbsent(lower, () => rawAlbum);
-    }
-
-    // Only surface true multi-track albums (>= 2 distinct songs) so standalone singles never appear as albums.
-    final albums = counts.entries
-        .where((e) => e.value >= 2)
-        .map((e) => displayNames[e.key]!)
-        .toList();
-    if (_searchFilter.isEmpty) return albums;
-    return albums
-        .where((a) => a.toLowerCase().contains(_searchFilter.toLowerCase()))
-        .toList();
-  }
-
-  List<String> get derivedArtists {
-    final all = [..._likedSongs, ..._history];
-    for (final p in _playlists) {
-      all.addAll(p.songs);
-    }
     final seen = <String>{};
     final artists = <String>[];
     for (final s in all) {
@@ -233,6 +250,7 @@ class LibraryViewModel extends ChangeNotifier {
   }
 
   Future<void> loadLibrary() async {
+    final albumsEpochAtStart = _favoriteAlbumsEpoch;
     _isLoading = true;
     notifyListeners();
 
@@ -241,11 +259,15 @@ class LibraryViewModel extends ChangeNotifier {
         storageDatasource.getPlaylists(),
         storageDatasource.getLikedSongs(),
         storageDatasource.getListeningHistory(),
+        storageDatasource.getFavoriteAlbums(),
       ]);
 
       _playlists = results[0] as List<PlaylistModel>;
       _likedSongs = results[1] as List<SongModel>;
       _history = results[2] as List<SongModel>;
+      if (albumsEpochAtStart == _favoriteAlbumsEpoch) {
+        _favoriteAlbums = results[3] as List<AlbumModel>;
+      }
     } catch (_) {
     } finally {
       _isLoading = false;
@@ -381,6 +403,7 @@ class LibraryViewModel extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     _likedSub.cancel();
+    _favoriteAlbumsSub.cancel();
     super.dispose();
   }
 }

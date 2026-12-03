@@ -84,6 +84,19 @@ class ProfileViewModel extends ChangeNotifier {
     return entries.take(5).toList();
   }
 
+  /// Most played songs ranked strictly from real user play telemetry.
+  /// Returns an empty list for new users who have not played any tracks.
+  List<SongPlayStatsModel> get topPlayedSongs {
+    if (!hasPlayHistory) return const [];
+    final ranked = List<SongPlayStatsModel>.from(_playedStats)
+      ..sort((a, b) {
+        final playCmp = b.playCount.compareTo(a.playCount);
+        if (playCmp != 0) return playCmp;
+        return b.affinityScore.compareTo(a.affinityScore);
+      });
+    return ranked.where((s) => s.title.trim().isNotEmpty).take(8).toList();
+  }
+
   Future<void> loadStats() async {
     final ds = telemetryDatasource;
     if (ds == null || _isDisposed) return;

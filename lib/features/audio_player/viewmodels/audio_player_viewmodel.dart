@@ -5,6 +5,7 @@ import '../../../data/datasources/local/audio_handler.dart';
 import '../../../data/datasources/local/queue_manager.dart';
 import '../../../data/datasources/local/soloud_audio_driver.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
+import '../../../data/models/playback_resume_snapshot.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/repositories/audio_repository.dart';
@@ -74,6 +75,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
   // Implicit play telemetry tracking for the active song
   String? _activeTelemetrySongId;
   bool _completionRecordedForActiveSong = false;
+  DateTime? _lastSnapshotSaveAt;
+  String _lastSnapshotSongId = '';
 
   final Set<String> _likedSongIds = {};
 
@@ -149,6 +152,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
       };
       audioHandler.onPause = () async {
         await audioDriver.pause();
+        await persistCurrentPlaybackSnapshot(force: true);
       };
       audioHandler.onTogglePlayPause = togglePlayPause;
       audioHandler.onSeek = seek;
@@ -233,7 +237,53 @@ class AudioPlayerViewModel extends ChangeNotifier {
       }
     }
     _checkContinuousPlaybackSync(pos);
+    unawaited(persistCurrentPlaybackSnapshot());
     notifyListeners();
+  }
+
+  /// Persists the active non-radio song and exact playback timestamp so
+  /// Quick Resume restores from the same timestamp after closing the app.
+  Future<void> persistCurrentPlaybackSnapshot({bool force = false}) async {
+    final ds = storageDatasource;
+    final active = currentSong;
+    if (ds == null ||
+        active == null ||
+        _isLiveRadioMode ||
+        active.id.trim().isEmpty) {
+      return;
+    }
+
+    final now = DateTime.now();
+    if (!force &&
+        active.id == _lastSnapshotSongId &&
+        _lastSnapshotSaveAt != null &&
+        now.difference(_lastSnapshotSaveAt!) < const Duration(seconds: 3)) {
+      return;
+    }
+
+    final durMs = _duration.inMilliseconds > 0
+        ? _duration.inMilliseconds
+        : active.duration.inMilliseconds;
+    int posMs = _position.inMilliseconds;
+    if (posMs < 0) posMs = 0;
+    if (durMs > 0 && posMs > durMs) posMs = durMs;
+    if (durMs > 5000 && posMs >= durMs - 2000) {
+      posMs = 0;
+    }
+
+    _lastSnapshotSaveAt = now;
+    _lastSnapshotSongId = active.id;
+
+    try {
+      await ds.savePlaybackResumeSnapshot(
+        PlaybackResumeSnapshot(
+          song: active,
+          positionMs: posMs,
+          durationMs: durMs,
+          savedAtMs: now.millisecondsSinceEpoch,
+        ),
+      );
+    } catch (_) {}
   }
 
   SongModel? _peekNextTrackCandidate() {
@@ -359,7 +409,10 @@ class AudioPlayerViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> playSong(SongModel song) async {
+  Future<void> playSong(
+    SongModel song, {
+    Duration initialPosition = Duration.zero,
+  }) async {
     if (isAuthenticated != null && !isAuthenticated!()) {
       if (!_authRequiredController.isClosed) {
         _authRequiredController.add(song);
@@ -375,7 +428,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     // Concurrently trigger radio queue generation immediately for active mode
     _triggerBackgroundRadio(song, requestId);
 
-    await _startPlayback(song);
+    await _startPlayback(song, initialPosition: initialPosition);
   }
 
   Future<void> playFromQueue(
@@ -469,6 +522,11 @@ class AudioPlayerViewModel extends ChangeNotifier {
         duration: crossfadeDuration,
         initialPosition: initialPosition,
       );
+    } else if (audioDriver is InitialPositionAudioDriver) {
+      await (audioDriver as InitialPositionAudioDriver).playSongAtPosition(
+        playableSong,
+        initialPosition: initialPosition,
+      );
     } else {
       await audioDriver.playSong(playableSong);
       if (initialPosition > Duration.zero) {
@@ -478,6 +536,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     notifyListeners();
     fetchLyricsForCurrentSong();
 
+    unawaited(persistCurrentPlaybackSnapshot(force: true));
     _prewarmNextTrack();
   }
 
@@ -587,6 +646,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   Future<void> togglePlayPause() async {
     if (isPlaying || _playbackState == PlaybackState.buffering) {
       await audioDriver.pause();
+      await persistCurrentPlaybackSnapshot(force: true);
     } else if (_playbackState == PlaybackState.paused) {
       await audioDriver.resume();
     } else if (currentSong != null) {
@@ -596,7 +656,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   Future<void> seek(Duration targetPosition) async {
     if (_isLiveRadioMode) return;
+    _position = targetPosition;
     await audioDriver.seek(targetPosition);
+    unawaited(persistCurrentPlaybackSnapshot(force: true));
   }
 
   Future<void> seekRelative(Duration delta) async {
@@ -1202,6 +1264,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(persistCurrentPlaybackSnapshot(force: true));
     _isDisposed = true;
     _stateSub.cancel();
     _positionSub.cancel();

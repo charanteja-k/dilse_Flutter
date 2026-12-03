@@ -143,7 +143,7 @@ void main() {
     });
 
     testWidgets(
-        'showRightPanel opens layered Profile & Settings tabs with zero fallback data for new users',
+        'showRightPanel opens layered Profile & Settings navigation pushing full-screen Profile and Settings',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
       final profileVm = ProfileViewModel(telemetryDatasource: _MemTelemetry(const []));
@@ -180,6 +180,7 @@ void main() {
         ),
       );
 
+      // Layer 1: Right-sided layered menu with Profile & Settings tiles
       await tester.tap(find.text('Open Account'));
       await tester.pumpAndSettle();
 
@@ -188,8 +189,16 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
       expect(find.textContaining('No plays recorded yet'), findsOneWidget);
 
-      // Switch to Settings tab -> displays Playback & Studio controls
-      await tester.tap(find.text('Settings'));
+      // Tapping Profile pushes dedicated Full-Screen Profile
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('YOUR LISTENING SNAPSHOT'), findsOneWidget);
+      expect(find.text('TOP ARTISTS'), findsOneWidget);
+      expect(find.textContaining('No plays recorded yet'), findsOneWidget);
+
+      // Quick Settings shortcut in full-screen Profile pushes SettingsScreen
+      await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
 
       expect(find.text('PLAYBACK & STUDIO'), findsOneWidget);

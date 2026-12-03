@@ -30,6 +30,7 @@ class UpdateViewModel extends ChangeNotifier {
 
   bool _isDisposed = false;
   bool _initialized = false;
+  int _activeCheckId = 0;
 
   UpdateViewModel({required this.updateRepository});
 
@@ -97,8 +98,10 @@ class UpdateViewModel extends ChangeNotifier {
   Future<void> checkForUpdate({
     bool silent = false,
     bool includeReleases = false,
+    bool force = false,
   }) async {
-    if (_isChecking) return;
+    if (_isChecking && !force) return;
+    final checkId = ++_activeCheckId;
     _isChecking = true;
     if (!silent) {
       _errorMessage = null;
@@ -107,6 +110,7 @@ class UpdateViewModel extends ChangeNotifier {
 
     try {
       final pkg = await updateRepository.getInstalledPackageInfo();
+      if (_isDisposed || checkId != _activeCheckId) return;
       _currentVersion = pkg.version;
       _currentBuildNumber = pkg.buildNumber;
 
@@ -114,23 +118,23 @@ class UpdateViewModel extends ChangeNotifier {
         owner: _repoOwner,
         repo: _repoName,
       );
-      if (_isDisposed) return;
+      if (_isDisposed || checkId != _activeCheckId) return;
 
       _latestUpdate = info;
       _errorMessage = null;
     } catch (e) {
-      if (_isDisposed) return;
+      if (_isDisposed || checkId != _activeCheckId) return;
       if (!silent) {
         _errorMessage = e.toString();
       }
     } finally {
-      if (!_isDisposed) {
+      if (!_isDisposed && checkId == _activeCheckId) {
         _isChecking = false;
         _safeNotify();
       }
     }
 
-    if (includeReleases && !_isDisposed) {
+    if (includeReleases && !_isDisposed && checkId == _activeCheckId) {
       await loadReleases();
     }
   }

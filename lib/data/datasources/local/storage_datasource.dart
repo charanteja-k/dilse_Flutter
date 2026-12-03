@@ -2,16 +2,23 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/utils/song_identity.dart';
+import '../../models/album_model.dart';
+import '../../models/playback_resume_snapshot.dart';
 import '../../models/playlist_model.dart';
 import '../../models/song_model.dart';
 
-/// Local persistence contract for Library and Downloads.
+/// Local persistence contract for Library, Albums, Downloads, and Resume Snapshot.
 /// Strictly adheres to AGENTS.md Invariant 1 (Provider injected, zero singletons).
 abstract class StorageDatasource {
   Future<List<SongModel>> getLikedSongs();
   Future<void> saveLikedSongs(List<SongModel> songs);
   Future<bool> toggleLike(SongModel song);
   Stream<List<SongModel>> get likedSongsStream;
+
+  Future<List<AlbumModel>> getFavoriteAlbums();
+  Future<void> saveFavoriteAlbums(List<AlbumModel> albums);
+  Future<bool> toggleFavoriteAlbum(AlbumModel album);
+  Stream<List<AlbumModel>> get favoriteAlbumsStream;
 
   Future<List<PlaylistModel>> getPlaylists();
   Future<void> savePlaylists(List<PlaylistModel> playlists);
@@ -21,18 +28,36 @@ abstract class StorageDatasource {
 
   Future<List<SongModel>> getDownloadedSongs();
   Future<void> saveDownloadedSongs(List<SongModel> songs);
+
+  Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot();
+  Future<void> savePlaybackResumeSnapshot(PlaybackResumeSnapshot? snapshot);
+  Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream;
 }
 
 class StorageDatasourceImpl implements StorageDatasource {
   static const _likedKey = 'dilse_liked_songs_v2';
+  static const _favoriteAlbumsKey = 'dilse_favorite_albums_v1';
   static const _playlistsKey = 'dilse_custom_playlists_v2';
   static const _historyKey = 'dilse_listening_history_v2';
   static const _downloadsKey = 'dilse_downloaded_songs_v2';
+  static const _resumeSnapshotKey = 'dilse_playback_resume_snapshot_v1';
 
   final _likedController = StreamController<List<SongModel>>.broadcast();
+  final _favoriteAlbumsController =
+      StreamController<List<AlbumModel>>.broadcast();
+  final _resumeSnapshotController =
+      StreamController<PlaybackResumeSnapshot?>.broadcast();
 
   @override
   Stream<List<SongModel>> get likedSongsStream => _likedController.stream;
+
+  @override
+  Stream<List<AlbumModel>> get favoriteAlbumsStream =>
+      _favoriteAlbumsController.stream;
+
+  @override
+  Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream =>
+      _resumeSnapshotController.stream;
 
   @override
   Future<List<SongModel>> getLikedSongs() async {
@@ -156,11 +181,105 @@ class StorageDatasourceImpl implements StorageDatasource {
     return deduped;
   }
 
+  static bool isSameAlbum(AlbumModel a, AlbumModel b) {
+    if (a.id.isNotEmpty && b.id.isNotEmpty && a.id == b.id) return true;
+    final titleA = a.title.trim().toLowerCase();
+    final titleB = b.title.trim().toLowerCase();
+    if (titleA.isEmpty || titleA != titleB) return false;
+    final artistA = a.artist.trim().toLowerCase();
+    final artistB = b.artist.trim().toLowerCase();
+    if (artistA.isEmpty || artistB.isEmpty) return true;
+    return artistA == artistB ||
+        artistA.contains(artistB) ||
+        artistB.contains(artistA);
+  }
+
+  static List<AlbumModel> _deduplicateAlbums(Iterable<AlbumModel> albums) {
+    final out = <AlbumModel>[];
+    for (final album in albums) {
+      if (album.title.trim().isEmpty) continue;
+      if (out.any((existing) => isSameAlbum(existing, album))) continue;
+      out.add(album);
+    }
+    return out;
+  }
+
+  @override
+  Future<List<AlbumModel>> getFavoriteAlbums() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_favoriteAlbumsKey) ?? [];
+    final parsed = raw
+        .map((str) => AlbumModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
+        .toList();
+    final deduped = _deduplicateAlbums(parsed);
+    if (deduped.length != parsed.length) {
+      await prefs.setStringList(
+        _favoriteAlbumsKey,
+        deduped.map((a) => jsonEncode(a.toJson())).toList(),
+      );
+    }
+    return deduped;
+  }
+
+  @override
+  Future<void> saveFavoriteAlbums(List<AlbumModel> albums) async {
+    final deduped = _deduplicateAlbums(albums);
+    final prefs = await SharedPreferences.getInstance();
+    final raw = deduped.map((a) => jsonEncode(a.toJson())).toList();
+    await prefs.setStringList(_favoriteAlbumsKey, raw);
+    _favoriteAlbumsController.add(List.unmodifiable(deduped));
+  }
+
+  @override
+  Future<bool> toggleFavoriteAlbum(AlbumModel album) async {
+    final albums = List<AlbumModel>.from(await getFavoriteAlbums());
+    final idx = albums.indexWhere((a) => isSameAlbum(a, album));
+    final exists = idx != -1;
+    if (exists) {
+      albums.removeAt(idx);
+    } else {
+      albums.insert(0, album);
+    }
+    await saveFavoriteAlbums(albums);
+    return !exists;
+  }
+
   @override
   Future<void> saveDownloadedSongs(List<SongModel> songs) async {
+    final deduped = SongIdentity.deduplicate(songs);
     final prefs = await SharedPreferences.getInstance();
-    final raw = songs.map((s) => jsonEncode(s.toJson())).toList();
+    final raw = deduped.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(_downloadsKey, raw);
+  }
+
+  @override
+  Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_resumeSnapshotKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final snapshot = PlaybackResumeSnapshot.fromJson(decoded);
+      if (snapshot.song.id.trim().isEmpty) return null;
+      return snapshot;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> savePlaybackResumeSnapshot(
+    PlaybackResumeSnapshot? snapshot,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (snapshot == null || snapshot.song.id.trim().isEmpty) {
+      await prefs.remove(_resumeSnapshotKey);
+      _resumeSnapshotController.add(null);
+      return;
+    }
+    await prefs.setString(_resumeSnapshotKey, jsonEncode(snapshot.toJson()));
+    _resumeSnapshotController.add(snapshot);
   }
 }
 

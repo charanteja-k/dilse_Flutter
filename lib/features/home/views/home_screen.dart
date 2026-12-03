@@ -46,7 +46,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _selectedNavIndex = 0;
   bool _isNavVisible = true;
   late final PageController _chartsPageController;
@@ -55,6 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _chartsPageController = PageController(viewportFraction: 0.90);
     _authPromptSub =
         context.read<AudioPlayerViewModel>().authRequiredStream.listen((song) {
@@ -71,10 +72,38 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      if (mounted) {
+        unawaited(
+          context
+              .read<AudioPlayerViewModel>()
+              .persistCurrentPlaybackSnapshot(force: true),
+        );
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authPromptSub?.cancel();
     _chartsPageController.dispose();
     super.dispose();
+  }
+
+  String _formatDurationMmSs(Duration d) {
+    if (d <= Duration.zero) return '0:00';
+    final minutes = d.inMinutes.remainder(60).toString();
+    final hours = d.inHours;
+    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    if (hours > 0) {
+      return '$hours:${minutes.padLeft(2, '0')}:$seconds';
+    }
+    return '$minutes:$seconds';
   }
 
   String _getGreeting() {
@@ -283,10 +312,15 @@ class _HomeScreenState extends State<HomeScreen> {
                         FloatingNavDock(
                           selectedIndex: _selectedNavIndex,
                           onTabSelected: (index) {
+                            final returningHome =
+                                index == 0 && _selectedNavIndex != 0;
                             setState(() {
                               _selectedNavIndex = index;
                               _isNavVisible = true;
                             });
+                            if (returningHome) {
+                              homeVm.refreshIfStale();
+                            }
                           },
                         ),
                       ],
@@ -425,6 +459,22 @@ class _HomeScreenState extends State<HomeScreen> {
     SongModel song,
     HomeViewModel homeVm,
   ) {
+    final snapshot = homeVm.quickResumeSnapshot;
+    final resumePos = homeVm.quickResumePosition;
+    final hasSavedTimestamp = resumePos > Duration.zero;
+    final progress = snapshot?.progress ?? 0.0;
+    final resumeLabel = hasSavedTimestamp
+        ? 'RESUME FROM ${_formatDurationMmSs(resumePos)}'
+        : 'RESUME';
+
+    void handleResume() {
+      HapticFeedback.lightImpact();
+      context.read<AudioPlayerViewModel>().playSong(
+            song,
+            initialPosition: resumePos,
+          );
+    }
+
     return Container(
       margin: EdgeInsets.only(
         left: context.spacing.md,
@@ -437,63 +487,76 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       decoration: BoxDecoration(
         color: context.colors.cardDarkSurface,
-        borderRadius: context.radius.asBorderRadiusFull,
+        borderRadius: context.radius.asBorderRadiusCard,
         border: Border.all(
           color: context.colors.solidMatteBorder,
           width: context.sizes.borderThin,
         ),
       ),
       child: InkWell(
-        borderRadius: context.radius.asBorderRadiusFull,
-        onTap: () {
-          HapticFeedback.lightImpact();
-          context.read<AudioPlayerViewModel>().playSong(song);
-        },
-        child: Row(
+        borderRadius: context.radius.asBorderRadiusCard,
+        onTap: handleResume,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _buildArtwork(
-              context,
-              imageUrl: song.thumbnailUrl,
-              size: context.sizes.avatarSm,
-              radius: context.radius.full,
-            ),
-            SizedBox(width: context.spacing.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'RESUME',
-                    style: context.typography.captionMuted,
+            Row(
+              children: [
+                _buildArtwork(
+                  context,
+                  imageUrl: song.thumbnailUrl,
+                  size: context.sizes.avatarSm,
+                  radius: context.radius.full,
+                ),
+                SizedBox(width: context.spacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        resumeLabel,
+                        style: context.typography.captionMuted,
+                      ),
+                      Text(
+                        '${song.title} • ${song.artist}',
+                        style: context.typography.titleMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
-                  Text(
-                    '${song.title} • ${song.artist}',
-                    style: context.typography.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                ),
+                IconButton(
+                  icon: Icon(
+                    Icons.play_arrow_rounded,
+                    color: context.colors.textPrimary,
+                    size: context.sizes.iconMd,
                   ),
-                ],
-              ),
+                  onPressed: handleResume,
+                ),
+                IconButton(
+                  icon: Icon(
+                    Icons.close_rounded,
+                    color: context.colors.textSecondary,
+                    size: context.sizes.iconSm,
+                  ),
+                  onPressed: () => homeVm.dismissQuickResume(),
+                ),
+              ],
             ),
-            IconButton(
-              icon: Icon(
-                Icons.play_arrow_rounded,
-                color: context.colors.textPrimary,
-                size: context.sizes.iconMd,
+            if (hasSavedTimestamp && progress > 0) ...[
+              SizedBox(height: context.spacing.xxs),
+              ClipRRect(
+                borderRadius: context.radius.asBorderRadiusFull,
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: context.sizes.playerProgressTrackThin,
+                  backgroundColor: context.colors.solidMatteBorder,
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    context.colors.textPrimary,
+                  ),
+                ),
               ),
-              onPressed: () {
-                HapticFeedback.lightImpact();
-                context.read<AudioPlayerViewModel>().playSong(song);
-              },
-            ),
-            IconButton(
-              icon: Icon(
-                Icons.close_rounded,
-                color: context.colors.textSecondary,
-                size: context.sizes.iconSm,
-              ),
-              onPressed: () => homeVm.dismissQuickResume(),
-            ),
+            ],
           ],
         ),
       ),

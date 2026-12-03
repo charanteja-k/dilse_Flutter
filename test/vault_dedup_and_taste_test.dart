@@ -176,7 +176,42 @@ void main() {
       expect(await storage.getLikedSongs(), isEmpty);
     });
 
-    test('LibraryViewModel.derivedAlbums excludes standalone singles and 1-track albums, showing only >=2-track albums', () async {
+    test('SongIdentity deduplicates (From "Movie") tags and reordered artists while preserving remix versions', () {
+      const cleanTrack = SongModel(
+        id: 'ytm_from_1',
+        title: 'Samajavaragamana (From "Ala Vaikunthapurramuloo")',
+        artist: 'Thaman S, Sid Sriram',
+        album: 'Ala Vaikunthapurramuloo',
+        thumbnailUrl: '',
+        streamUrl: '',
+        duration: Duration(seconds: 210),
+      );
+      const jioOriginal = SongModel(
+        id: 'jio_samaja',
+        title: 'Samajavaragamana',
+        artist: 'Sid Sriram',
+        album: 'Ala Vaikunthapurramuloo',
+        thumbnailUrl: '',
+        streamUrl: '',
+        duration: Duration(seconds: 210),
+      );
+      const lofiRemix = SongModel(
+        id: 'ytm_lofi',
+        title: 'Samajavaragamana (Lofi)',
+        artist: 'Sid Sriram',
+        album: 'Lofi Mix',
+        thumbnailUrl: '',
+        streamUrl: '',
+        duration: Duration(seconds: 185),
+      );
+
+      expect(SongIdentity.isSameSong(cleanTrack, jioOriginal), isTrue);
+      expect(SongIdentity.isSameSong(cleanTrack, lofiRemix), isFalse);
+      final deduped = SongIdentity.deduplicate([jioOriginal, cleanTrack, lofiRemix]);
+      expect(deduped.map((s) => s.id), equals(['jio_samaja', 'ytm_lofi']));
+    });
+
+    test('LibraryViewModel shows strictly user-favourited albums and ignores liked or played songs', () async {
       SharedPreferences.setMockInitialValues({
         'dilse_liked_songs_v2': [
           jsonEncode(jioTrack.toJson()),
@@ -184,15 +219,39 @@ void main() {
           jsonEncode(standaloneSingle.toJson()),
           jsonEncode(oneTrackNamedAlbum.toJson()),
         ],
+        'dilse_listening_history_v2': [
+          jsonEncode(jioTrack.toJson()),
+          jsonEncode(secondAlbumTrack.toJson()),
+        ],
       });
 
       final libVm = LibraryViewModel(storageDatasource: StorageDatasourceImpl());
       addTearDown(libVm.dispose);
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await libVm.loadLibrary();
 
-      expect(libVm.derivedAlbums, equals(['Padi Padi Leche Manasu']));
-      expect(libVm.derivedAlbums, isNot(contains('Midnight Rain')));
-      expect(libVm.derivedAlbums, isNot(contains('Standalone Album Name')));
+      // Neither liked songs nor listening history should auto-populate Albums
+      expect(libVm.favoriteAlbums, isEmpty);
+      expect(libVm.derivedAlbums, isEmpty);
+
+      // Explicitly favouriting an album adds only that album to Vault Albums
+      const album = AlbumModel(
+        id: 'alb_pplm',
+        title: 'Padi Padi Leche Manasu',
+        subtitle: 'Vishal Chandrasekhar',
+        artist: 'Vishal Chandrasekhar',
+        year: '2018',
+        language: 'telugu',
+        thumbnailUrl: 'https://img.example.com/pplm.jpg',
+        songCount: 6,
+      );
+      await libVm.toggleFavoriteAlbum(album);
+      expect(libVm.isAlbumFavorited(album), isTrue);
+      expect(libVm.favoriteAlbums.map((a) => a.title), equals(['Padi Padi Leche Manasu']));
+
+      // Toggling again removes it cleanly
+      await libVm.toggleFavoriteAlbum(album);
+      expect(libVm.favoriteAlbums, isEmpty);
+      expect(libVm.isAlbumFavorited(album), isFalse);
     });
 
     test('HomeViewModel._rankTopArtists skips zero-affinity early-skipped tracks', () async {

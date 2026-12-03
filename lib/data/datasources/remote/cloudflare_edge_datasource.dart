@@ -388,9 +388,17 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     }
   }
 
+  static final RegExp _ytmVideoIdPattern = RegExp(r'^[a-zA-Z0-9_-]{11}$');
+
   Future<String?> _resolveJioSaavnPid(SongModel seed) async {
-    final isJioSource = seed.source == 'jiosaavn' || seed.source == 'jiosaavn_webradio';
-    if (isJioSource && seed.id.isNotEmpty && seed.id.length <= 12) {
+    final isJioSource =
+        seed.source == 'jiosaavn' || seed.source == 'jiosaavn_webradio';
+    final looksLikeYtmId =
+        _ytmVideoIdPattern.hasMatch(seed.id) || seed.id.startsWith('dl_');
+    if (isJioSource &&
+        !looksLikeYtmId &&
+        seed.id.isNotEmpty &&
+        seed.id.length <= 10) {
       return seed.id;
     }
     try {
