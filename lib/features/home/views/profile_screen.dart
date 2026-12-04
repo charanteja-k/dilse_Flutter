@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/theme_viewmodel.dart';
+import '../../../core/widgets/dilse_logo.dart';
 import '../../../data/models/song_model.dart';
 import '../../app_update/viewmodels/update_viewmodel.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
@@ -319,6 +320,8 @@ class _AccountLayeredPanel extends StatelessWidget {
               ),
               child: Row(
                 children: [
+                  DilSeLogo(size: sizes.iconSm),
+                  SizedBox(width: spacing.xs),
                   Expanded(
                     child: Text(
                       (updateVm?.currentVersion.isNotEmpty ?? false)

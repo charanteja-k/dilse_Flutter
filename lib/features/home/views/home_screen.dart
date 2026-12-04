@@ -9,6 +9,7 @@ import '../../auth/views/widgets/google_brand_mark.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/services/notification_permission_service.dart';
 import '../../../core/theme/theme_viewmodel.dart';
+import '../../../core/widgets/dilse_logo.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/dilse_radio_state.dart';
@@ -363,11 +364,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   style: context.typography.eyebrow,
                 ),
                 SizedBox(height: context.spacing.xxs),
-                Text(
-                  'Home',
-                  style: context.typography.displayLarge,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DilSeLogo(size: context.sizes.iconMd),
+                    SizedBox(width: context.spacing.xs),
+                    Flexible(
+                      child: Text(
+                        'Home',
+                        style: context.typography.displayLarge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
