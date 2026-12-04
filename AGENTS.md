@@ -10,8 +10,8 @@ This repository houses the brand-new, tactile, production Flutter UI targeting G
 - **Charan's Upstream Commits:** Charan is developing the core headless engine and initial skeletal structures on his local machine and pushing to this repository.
 - **Merge & Sync Invariant:** Always preserve Charan's commit integrity. Never overwrite or rebase away upstream commit history.
 - **Rule #10 (Remote Git Push Governance):** NEVER run `git push` automatically. Always work locally, write granular commits (`git commit`), and only run `git push` when the user explicitly commands you to push to remote.
-- **Rule #11 (Two-Phase Execution Protocol — Analyze First, Work Only on Command):** When the user presents references, PR data, feature designs, or architectural plans, HOLD YOUR HORSES. STRICTLY DO NOT modify, write, or refactor product code (`lib/`, `android/`, etc.). First perform thorough analysis, check readiness, and produce architectural documentation. ONLY begin implementing code when the user explicitly gives the command to work (e.g., *"Work"*, *"Implement"*, *"Proceed with coding"*).
-- **Rule #12 (Post-Update Improvisation Audit):** After every update, feature implementation, or upstream merge is completed and verified, ALWAYS present a structured breakdown of all possible improvisations, remaining gaps/optimizations in existing code, and next-step feature opportunities (without modifying code until commanded per Rule #11).
+- **Rule #11 (Direct Execution Protocol):** Execute user directives, design specs, and feature instructions directly and immediately without pausing for a separate "Work" confirmation unless a clarifying blocker exists.
+- **Rule #12 (Post-Update Improvisation Audit):** After every update, feature implementation, or upstream merge is completed and verified, ALWAYS present a structured breakdown of all possible improvisations, remaining gaps/optimizations in existing code, and next-step feature opportunities.
 
 ---
 
