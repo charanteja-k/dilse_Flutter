@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
+import '../../../data/models/song_model.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
@@ -8,10 +10,25 @@ import '../../home/viewmodels/home_viewmodel.dart';
 
 enum TasteAffinity { neutral, liked, loved, hidden }
 
+/// Lightweight preview item rendered on Step 4 ("YOUR INITIAL MIX PREVIEW").
+@immutable
+class MixPreviewCard {
+  final String title;
+  final String subtitle;
+  final String imageUrl;
+
+  const MixPreviewCard({
+    required this.title,
+    required this.subtitle,
+    required this.imageUrl,
+  });
+}
+
 /// ViewModel orchestrating the 4-step login Taste Onboarding experience:
-/// 1) City & Music Languages, 2) Blended Genres (tap / double-tap / long-press),
-/// 3) Blended Artists with diligent live 500x500 portraits + "More Artists",
-/// and 4) Quick Vibe calibration.
+/// 1) City & Music Languages
+/// 2) 2-Column Genre Bento Cards with live 500x500 artwork (tap / double-tap / long-press)
+/// 3) Global + Regional Artists (24 initial + Load More + 300ms debounced search + 3-tier portraits)
+/// 4) Vibes & Live Initial Mix Preview
 class TasteOnboardingViewModel extends ChangeNotifier {
   final HomeCatalogRepository? homeCatalogRepository;
   final AudioRepository? audioRepository;
@@ -25,12 +42,28 @@ class TasteOnboardingViewModel extends ChangeNotifier {
   final Map<String, TasteAffinity> _artistAffinity = {};
   final Set<String> _selectedVibes = {};
 
-  final Map<String, String> _portraitCache = {};
-  final Set<String> _resolvedPortraitNames = {};
-  int _artistVisibleCount = 16;
+  final Map<String, String> _resolvedArtistImages = {};
+  final Set<String> _attemptedPortraitNames = {};
+  final Map<String, String> _genreCoverImages = {};
+  bool _hasStartedGenreCovers = false;
+
+  int _artistVisibleCount = 24;
   bool _isLoadingArtists = false;
   bool _isSaving = false;
   bool _isDisposed = false;
+
+  // Live artist search state (Step 3)
+  String _artistSearchQuery = '';
+  bool _isSearchingArtists = false;
+  int _searchEpoch = 0;
+  Timer? _searchDebounce;
+  List<TasteArtistSeed> _searchResults = const [];
+  final List<TasteArtistSeed> _customSelectedArtists = [];
+
+  // Initial Mix Preview state (Step 4)
+  bool _isLoadingPreview = false;
+  int _previewEpoch = 0;
+  List<MixPreviewCard> _previewItems = const [];
 
   TasteOnboardingViewModel({
     this.homeCatalogRepository,
@@ -57,6 +90,14 @@ class TasteOnboardingViewModel extends ChangeNotifier {
   bool get isSaving => _isSaving;
   Set<String> get selectedVibes => Set.unmodifiable(_selectedVibes);
 
+  String get artistSearchQuery => _artistSearchQuery;
+  bool get isSearchingArtists => _isSearchingArtists;
+  List<TasteArtistSeed> get searchArtistResults =>
+      List.unmodifiable(_searchResults);
+
+  bool get isLoadingPreview => _isLoadingPreview;
+  List<MixPreviewCard> get previewItems => List.unmodifiable(_previewItems);
+
   List<TasteGenreOption> get visibleGenres => TasteCatalog.genres
       .where((g) => _genreAffinity[g.id] != TasteAffinity.hidden)
       .toList(growable: false);
@@ -67,9 +108,20 @@ class TasteOnboardingViewModel extends ChangeNotifier {
   TasteAffinity affinityForArtist(String name) =>
       _artistAffinity[name] ?? TasteAffinity.neutral;
 
-  String portraitUrlFor(String artistName) => _portraitCache[artistName] ?? '';
+  String portraitUrlFor(String artistName) =>
+      _resolvedArtistImages[artistName] ?? '';
 
-  /// Ranked artist seeds ordered by language & genre relevance for the user's selections.
+  String genreCoverUrlFor(String genreId) => _genreCoverImages[genreId] ?? '';
+
+  static bool _isValidImageUrl(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower.isEmpty || !lower.startsWith('http')) return false;
+    return !lower.contains('default_artist') &&
+        !lower.contains('default-user') &&
+        !lower.contains('placeholder');
+  }
+
+  /// Blends regional artists matching selected languages/genres with global chart-toppers.
   List<TasteArtistSeed> get rankedArtistPool {
     final activeLangs = _selectedLanguages.toSet();
     final lovedG = _genreAffinity.entries
@@ -81,42 +133,105 @@ class TasteOnboardingViewModel extends ChangeNotifier {
         .map((e) => e.key)
         .toSet();
 
-    final scored = TasteCatalog.artists.map((artist) {
+    final seenNames = <String>{};
+    final customFirst = <TasteArtistSeed>[];
+    for (final a in _customSelectedArtists) {
+      if (seenNames.add(a.name.toLowerCase())) {
+        customFirst.add(a);
+      }
+    }
+
+    final regional = <({TasteArtistSeed artist, int score})>[];
+    final global = <({TasteArtistSeed artist, int score})>[];
+
+    for (final artist in TasteCatalog.artists) {
+      if (!seenNames.add(artist.name.toLowerCase())) continue;
       var score = 0;
+      var matchesSelectedLang = false;
       for (final lang in artist.languages) {
         if (_selectedLanguages.isNotEmpty && lang == _selectedLanguages.first) {
           score += 6;
+          matchesSelectedLang = true;
         } else if (activeLangs.contains(lang)) {
           score += 3;
+          matchesSelectedLang = true;
         }
       }
       for (final g in artist.genreIds) {
         if (lovedG.contains(g)) score += 4;
         if (likedG.contains(g)) score += 2;
       }
-      // Prioritize artists already selected so they never jump out of view
       final st = _artistAffinity[artist.name];
-      if (st == TasteAffinity.loved) score += 10;
-      if (st == TasteAffinity.liked) score += 8;
-      return (artist: artist, score: score);
-    }).toList()..sort((a, b) => b.score.compareTo(a.score));
+      if (st == TasteAffinity.loved) score += 20;
+      if (st == TasteAffinity.liked) score += 16;
 
-    return scored.map((e) => e.artist).toList(growable: false);
+      final entry = (artist: artist, score: score);
+      final isGlobalOnly =
+          artist.languages.length == 1 && artist.languages.first == 'english';
+      if (isGlobalOnly && !matchesSelectedLang) {
+        global.add(entry);
+      } else {
+        regional.add(entry);
+      }
+    }
+
+    regional.sort((a, b) => b.score.compareTo(a.score));
+    global.sort((a, b) => b.score.compareTo(a.score));
+
+    // Blend ~3 regional artists : 1 global chart-topper so the initial 24 grid always stays diverse
+    final blended = <TasteArtistSeed>[...customFirst];
+    var rIdx = 0;
+    var gIdx = 0;
+    while (rIdx < regional.length || gIdx < global.length) {
+      for (var i = 0; i < 3 && rIdx < regional.length; i++) {
+        blended.add(regional[rIdx++].artist);
+      }
+      if (gIdx < global.length) {
+        blended.add(global[gIdx++].artist);
+      }
+    }
+    return blended;
   }
 
-  List<TasteArtistSeed> get visibleArtists =>
-      rankedArtistPool.take(_artistVisibleCount).toList(growable: false);
+  List<TasteArtistSeed> get visibleArtists {
+    if (_artistSearchQuery.trim().isNotEmpty) {
+      return _searchResults;
+    }
+    return rankedArtistPool.take(_artistVisibleCount).toList(growable: false);
+  }
 
-  bool get hasMoreArtists => _artistVisibleCount < rankedArtistPool.length;
+  bool get hasMoreArtists =>
+      _artistSearchQuery.trim().isEmpty &&
+      _artistVisibleCount < rankedArtistPool.length;
 
-  int get totalSelectedSignals {
-    final gCount = _genreAffinity.values
-        .where((v) => v == TasteAffinity.liked || v == TasteAffinity.loved)
-        .length;
-    final aCount = _artistAffinity.values
-        .where((v) => v == TasteAffinity.liked || v == TasteAffinity.loved)
-        .length;
-    return _selectedLanguages.length + gCount + aCount + _selectedVibes.length;
+  int get selectedGenresCount => _genreAffinity.values
+      .where((v) => v == TasteAffinity.liked || v == TasteAffinity.loved)
+      .length;
+
+  int get selectedArtistsCount => _artistAffinity.values
+      .where((v) => v == TasteAffinity.liked || v == TasteAffinity.loved)
+      .length;
+
+  int get totalSelectedSignals =>
+      _selectedLanguages.length +
+      selectedGenresCount +
+      selectedArtistsCount +
+      _selectedVibes.length;
+
+  String get selectionSummaryLabel {
+    final a = selectedArtistsCount;
+    final g = selectedGenresCount;
+    if (a > 0 && g > 0) {
+      return '$a ${a == 1 ? 'Artist' : 'Artists'} • $g ${g == 1 ? 'Genre' : 'Genres'} selected';
+    }
+    if (g > 0) {
+      return '$g ${g == 1 ? 'Genre' : 'Genres'} selected';
+    }
+    if (a > 0) {
+      return '$a ${a == 1 ? 'Artist' : 'Artists'} selected';
+    }
+    final l = _selectedLanguages.length;
+    return '$l ${l == 1 ? 'Language' : 'Languages'} selected';
   }
 
   bool get canAdvanceCurrentStep {
@@ -124,13 +239,9 @@ class TasteOnboardingViewModel extends ChangeNotifier {
       case 0:
         return _selectedLanguages.isNotEmpty;
       case 1:
-        return _genreAffinity.values.any(
-          (v) => v == TasteAffinity.liked || v == TasteAffinity.loved,
-        );
+        return selectedGenresCount > 0;
       case 2:
-        return _artistAffinity.values.any(
-          (v) => v == TasteAffinity.liked || v == TasteAffinity.loved,
-        );
+        return selectedArtistsCount > 0;
       default:
         return true;
     }
@@ -163,8 +274,6 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     final current = affinityForGenre(genreId);
     if (current == TasteAffinity.neutral || current == TasteAffinity.hidden) {
       _genreAffinity[genreId] = TasteAffinity.liked;
-    } else if (current == TasteAffinity.liked) {
-      _genreAffinity[genreId] = TasteAffinity.loved;
     } else {
       _genreAffinity[genreId] = TasteAffinity.neutral;
     }
@@ -184,24 +293,44 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
-  void tapArtist(String artistName) {
+  void tapArtist(String artistName, {TasteArtistSeed? seed}) {
+    _rememberCustomArtistIfNeeded(artistName, seed);
     final current = affinityForArtist(artistName);
     if (current == TasteAffinity.neutral) {
       _artistAffinity[artistName] = TasteAffinity.liked;
-    } else if (current == TasteAffinity.liked) {
-      _artistAffinity[artistName] = TasteAffinity.loved;
     } else {
       _artistAffinity[artistName] = TasteAffinity.neutral;
     }
     _safeNotify();
   }
 
-  void loveArtist(String artistName) {
+  void loveArtist(String artistName, {TasteArtistSeed? seed}) {
+    _rememberCustomArtistIfNeeded(artistName, seed);
     final current = affinityForArtist(artistName);
     _artistAffinity[artistName] = current == TasteAffinity.loved
         ? TasteAffinity.neutral
         : TasteAffinity.loved;
     _safeNotify();
+  }
+
+  void _rememberCustomArtistIfNeeded(String artistName, TasteArtistSeed? seed) {
+    final inCatalog = TasteCatalog.artists.any(
+      (a) => a.name.toLowerCase() == artistName.toLowerCase(),
+    );
+    final alreadyCustom = _customSelectedArtists.any(
+      (a) => a.name.toLowerCase() == artistName.toLowerCase(),
+    );
+    if (!inCatalog && !alreadyCustom) {
+      _customSelectedArtists.insert(
+        0,
+        seed ??
+            TasteArtistSeed(
+              name: artistName,
+              languages: List<String>.from(_selectedLanguages),
+              genreIds: const [],
+            ),
+      );
+    }
   }
 
   void toggleVibe(String vibeId) {
@@ -213,9 +342,122 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  /// Debounced 300ms inline artist search combining artist catalog + song art extraction.
+  void onArtistSearchChanged(String rawQuery) {
+    _artistSearchQuery = rawQuery;
+    _searchDebounce?.cancel();
+    final trimmed = rawQuery.trim();
+    if (trimmed.isEmpty) {
+      _isSearchingArtists = false;
+      _searchResults = const [];
+      _searchEpoch++;
+      _safeNotify();
+      return;
+    }
+
+    _isSearchingArtists = true;
+    _safeNotify();
+    final epoch = ++_searchEpoch;
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      unawaited(_executeArtistSearch(trimmed, epoch));
+    });
+  }
+
+  Future<void> _executeArtistSearch(String query, int epoch) async {
+    if (audioRepository == null) {
+      _isSearchingArtists = false;
+      _searchResults = const [];
+      _safeNotify();
+      return;
+    }
+
+    try {
+      final results = await Future.wait([
+        audioRepository!
+            .searchArtists(query, limit: 8)
+            .catchError((_) => const <ArtistModel>[]),
+        audioRepository!
+            .searchSongs(query, limit: 6)
+            .catchError((_) => const <SongModel>[]),
+      ]);
+      if (_isDisposed || epoch != _searchEpoch) return;
+
+      final artistMatches = results[0] as List<ArtistModel>;
+      final songMatches = results[1] as List<SongModel>;
+
+      final seeds = <TasteArtistSeed>[];
+      final seen = <String>{};
+
+      for (final a in artistMatches) {
+        final name = a.name.trim();
+        final norm = name.toLowerCase();
+        if (name.isEmpty ||
+            norm == 'unknown artist' ||
+            norm == 'various artists' ||
+            !seen.add(norm)) {
+          continue;
+        }
+        final art = HomeViewModel.upgradeThumbnailUrl(a.thumbnailUrl);
+        if (_isValidImageUrl(art) &&
+            (_resolvedArtistImages[name] ?? '').isEmpty) {
+          _resolvedArtistImages[name] = art;
+        }
+        seeds.add(
+          TasteArtistSeed(
+            name: name,
+            languages: List<String>.from(_selectedLanguages),
+            genreIds: const [],
+          ),
+        );
+      }
+
+      for (final s in songMatches) {
+        final primaryName = s.artist
+            .split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false))
+            .first
+            .trim();
+        final norm = primaryName.toLowerCase();
+        if (primaryName.length < 2 ||
+            norm == 'unknown artist' ||
+            norm == 'various artists' ||
+            !seen.add(norm)) {
+          continue;
+        }
+        final art = HomeViewModel.upgradeThumbnailUrl(s.artworkUrl);
+        if (_isValidImageUrl(art) &&
+            (_resolvedArtistImages[primaryName] ?? '').isEmpty) {
+          _resolvedArtistImages[primaryName] = art;
+        }
+        seeds.add(
+          TasteArtistSeed(
+            name: primaryName,
+            languages: List<String>.from(_selectedLanguages),
+            genreIds: const [],
+          ),
+        );
+      }
+
+      _searchResults = seeds;
+      _isSearchingArtists = false;
+      _safeNotify();
+
+      final missingPortraits = seeds
+          .map((s) => s.name)
+          .where((n) => (_resolvedArtistImages[n] ?? '').isEmpty)
+          .toList();
+      if (missingPortraits.isNotEmpty) {
+        unawaited(_resolvePortraitsForNames(missingPortraits));
+      }
+    } catch (_) {
+      if (_isDisposed || epoch != _searchEpoch) return;
+      _isSearchingArtists = false;
+      _safeNotify();
+    }
+  }
+
   Future<void> loadMoreArtists() async {
     if (!hasMoreArtists) return;
-    _artistVisibleCount = (_artistVisibleCount + 12).clamp(
+    _artistVisibleCount = (_artistVisibleCount + 16).clamp(
       0,
       rankedArtistPool.length,
     );
@@ -223,59 +465,131 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     await resolveVisibleArtistPortraits();
   }
 
-  /// Resolves hi-res 500x500 portraits for visible artists via [HomeCatalogRepository]
-  /// (falling back to [AudioRepository.searchArtists]) without blocking UI interaction.
+  /// Resolves hi-res 500x500 covers for Step 2 Genre bento cards once and caches in memory.
+  Future<void> resolveGenreCovers() async {
+    if (_hasStartedGenreCovers || audioRepository == null) return;
+    _hasStartedGenreCovers = true;
+
+    try {
+      final batches = await Future.wait(
+        TasteCatalog.genres.map(
+          (g) => audioRepository!
+              .searchSongs(
+                g.previewQuery.isNotEmpty ? g.previewQuery : g.label,
+                limit: 2,
+              )
+              .catchError((_) => const <SongModel>[]),
+        ),
+      );
+      if (_isDisposed) return;
+
+      var updated = false;
+      for (var i = 0; i < TasteCatalog.genres.length; i++) {
+        final tracks = batches[i];
+        for (final t in tracks) {
+          final art = HomeViewModel.upgradeThumbnailUrl(t.artworkUrl);
+          if (_isValidImageUrl(art)) {
+            _genreCoverImages[TasteCatalog.genres[i].id] = art;
+            updated = true;
+            break;
+          }
+        }
+      }
+      if (updated) _safeNotify();
+    } catch (_) {}
+  }
+
+  /// Bulletproof 3-Tier Artist Portrait Resolution:
+  /// Tier 1: HomeCatalogRepository.fetchArtistProfiles / AudioRepository.searchArtists
+  /// Tier 2: AudioRepository.searchSongs(name, limit: 3) -> top hit 500x500 artwork
+  /// Tier 3: In-memory _resolvedArtistImages cache preventing flicker & duplicate lookups
   Future<void> resolveVisibleArtistPortraits() async {
     final pending = visibleArtists
         .map((a) => a.name)
-        .where((n) => !_resolvedPortraitNames.contains(n))
+        .where(
+          (n) =>
+              !_attemptedPortraitNames.contains(n) &&
+              (_resolvedArtistImages[n] ?? '').isEmpty,
+        )
         .toList();
     if (pending.isEmpty) return;
 
-    _resolvedPortraitNames.addAll(pending);
+    await _resolvePortraitsForNames(pending);
+  }
+
+  Future<void> _resolvePortraitsForNames(List<String> names) async {
+    if (names.isEmpty) return;
+    _attemptedPortraitNames.addAll(names);
     _isLoadingArtists = true;
     _safeNotify();
 
     try {
+      // Tier 1a: Batch catalog profile lookup
       if (homeCatalogRepository != null) {
         final profiles = await homeCatalogRepository!
-            .fetchArtistProfiles(pending, limit: pending.length)
+            .fetchArtistProfiles(names, limit: names.length)
             .catchError((_) => const <ArtistModel>[]);
+        if (_isDisposed) return;
         for (final p in profiles) {
           final url = HomeViewModel.upgradeThumbnailUrl(p.thumbnailUrl);
-          if (url.isNotEmpty) {
-            // Match back carefully to requested artist name
-            final matchName = pending.firstWhere(
+          if (_isValidImageUrl(url)) {
+            final matchName = names.firstWhere(
               (seed) =>
                   p.name.toLowerCase().contains(seed.toLowerCase()) ||
                   seed.toLowerCase().contains(p.name.toLowerCase()),
               orElse: () => p.name,
             );
-            _portraitCache[matchName] = url;
+            _resolvedArtistImages[matchName] = url;
           }
         }
       }
 
       if (audioRepository != null) {
-        final missing = pending
-            .where((n) => (_portraitCache[n] ?? '').isEmpty)
+        // Tier 1b: Direct artist search for remaining missing portraits
+        final missingTier1 = names
+            .where((n) => (_resolvedArtistImages[n] ?? '').isEmpty)
             .toList();
-        if (missing.isNotEmpty) {
+        if (missingTier1.isNotEmpty) {
           final results = await Future.wait(
-            missing.map(
+            missingTier1.map(
               (name) => audioRepository!
-                  .searchArtists(name, limit: 1)
+                  .searchArtists(name, limit: 2)
                   .catchError((_) => const <ArtistModel>[]),
             ),
           );
-          for (var i = 0; i < missing.length; i++) {
-            final list = results[i];
-            if (list.isNotEmpty) {
+          if (_isDisposed) return;
+          for (var i = 0; i < missingTier1.length; i++) {
+            for (final candidate in results[i]) {
               final url = HomeViewModel.upgradeThumbnailUrl(
-                list.first.thumbnailUrl,
+                candidate.thumbnailUrl,
               );
-              if (url.isNotEmpty) {
-                _portraitCache[missing[i]] = url;
+              if (_isValidImageUrl(url)) {
+                _resolvedArtistImages[missingTier1[i]] = url;
+                break;
+              }
+            }
+          }
+        }
+
+        // Tier 2: Top track 500x500 artwork fallback so artists don't collapse into monograms
+        final missingTier2 = names
+            .where((n) => (_resolvedArtistImages[n] ?? '').isEmpty)
+            .toList();
+        if (missingTier2.isNotEmpty) {
+          final songBatches = await Future.wait(
+            missingTier2.map(
+              (name) => audioRepository!
+                  .searchSongs(name, limit: 3)
+                  .catchError((_) => const <SongModel>[]),
+            ),
+          );
+          if (_isDisposed) return;
+          for (var i = 0; i < missingTier2.length; i++) {
+            for (final song in songBatches[i]) {
+              final url = HomeViewModel.upgradeThumbnailUrl(song.artworkUrl);
+              if (_isValidImageUrl(url)) {
+                _resolvedArtistImages[missingTier2[i]] = url;
+                break;
               }
             }
           }
@@ -287,12 +601,102 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     }
   }
 
+  /// Generates 4-6 real 500x500 album/track preview cards on Step 4 from Steps 1-3 inputs.
+  Future<void> loadInitialMixPreview() async {
+    final epoch = ++_previewEpoch;
+    _isLoadingPreview = true;
+    _safeNotify();
+
+    try {
+      final primaryLang = _selectedLanguages.isNotEmpty
+          ? _selectedLanguages.first
+          : 'hindi';
+      final favoriteArtists = _artistAffinity.entries
+          .where(
+            (e) =>
+                e.value == TasteAffinity.loved ||
+                e.value == TasteAffinity.liked,
+          )
+          .map((e) => e.key)
+          .take(2)
+          .toList();
+
+      final futures = <Future<dynamic>>[
+        if (homeCatalogRepository != null)
+          homeCatalogRepository!
+              .fetchFeaturedAlbums(language: primaryLang, limit: 4)
+              .catchError((_) => const <AlbumModel>[])
+        else
+          Future.value(const <AlbumModel>[]),
+        if (audioRepository != null)
+          ...favoriteArtists.map(
+            (a) => audioRepository!
+                .searchSongs('$a $primaryLang', limit: 3)
+                .catchError((_) => const <SongModel>[]),
+          ),
+        if (audioRepository != null && favoriteArtists.isEmpty)
+          audioRepository!
+              .searchSongs('$primaryLang hits', limit: 6)
+              .catchError((_) => const <SongModel>[]),
+      ];
+
+      final raw = await Future.wait(futures);
+      if (_isDisposed || epoch != _previewEpoch) return;
+
+      final cards = <MixPreviewCard>[];
+      final seenTitles = <String>{};
+
+      for (var i = 1; i < raw.length; i++) {
+        final songs = raw[i] as List<SongModel>;
+        for (final s in songs) {
+          final key = s.title.trim().toLowerCase();
+          if (key.isEmpty || !seenTitles.add(key)) continue;
+          cards.add(
+            MixPreviewCard(
+              title: s.title,
+              subtitle: s.artist,
+              imageUrl: HomeViewModel.upgradeThumbnailUrl(s.artworkUrl),
+            ),
+          );
+          if (cards.length >= 4) break;
+        }
+        if (cards.length >= 4) break;
+      }
+
+      final albums = raw.first as List<AlbumModel>;
+      for (final a in albums) {
+        final key = a.title.trim().toLowerCase();
+        if (key.isEmpty || !seenTitles.add(key)) continue;
+        cards.add(
+          MixPreviewCard(
+            title: a.title,
+            subtitle: a.artist,
+            imageUrl: HomeViewModel.upgradeThumbnailUrl(a.thumbnailUrl),
+          ),
+        );
+        if (cards.length >= 6) break;
+      }
+
+      _previewItems = cards.take(6).toList();
+    } catch (_) {
+    } finally {
+      if (!_isDisposed && epoch == _previewEpoch) {
+        _isLoadingPreview = false;
+        _safeNotify();
+      }
+    }
+  }
+
   void nextStep() {
     if (_currentStep < totalSteps - 1) {
       _currentStep++;
       _safeNotify();
-      if (_currentStep == 2) {
+      if (_currentStep == 1) {
+        unawaited(resolveGenreCovers());
+      } else if (_currentStep == 2) {
         unawaited(resolveVisibleArtistPortraits());
+      } else if (_currentStep == 3) {
+        unawaited(loadInitialMixPreview());
       }
     }
   }
@@ -345,6 +749,7 @@ class TasteOnboardingViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _searchDebounce?.cancel();
     super.dispose();
   }
 }

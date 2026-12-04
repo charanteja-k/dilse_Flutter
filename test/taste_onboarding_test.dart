@@ -77,7 +77,8 @@ class _StubAudioRepo implements AudioRepository {
       title: 'Romantic Melody $q',
       artist: 'Sid Sriram',
       album: 'Acoustic',
-      thumbnailUrl: '',
+      thumbnailUrl:
+          'https://c.saavncdn.com/song/${q.replaceAll(' ', '_')}-500x500.jpg',
       streamUrl: '',
       duration: const Duration(seconds: 210),
     ),
@@ -288,38 +289,73 @@ class _StubUpdateRepo implements UpdateRepository {
 }
 
 class _LoginGateFakeAuthViewModel extends AuthViewModel {
-  bool _signedIn;
-  bool _doneOnboarding;
+  bool _authenticated;
+  bool _onboardingFinished;
 
   _LoginGateFakeAuthViewModel({
     required bool signedIn,
     required bool doneOnboarding,
-  }) : _signedIn = signedIn,
-       _doneOnboarding = doneOnboarding;
+  }) : _authenticated = signedIn,
+       _onboardingFinished = doneOnboarding;
 
   @override
-  bool get isSignedIn => _signedIn;
+  bool get isSignedIn => _authenticated;
 
   @override
   bool get shouldShowWelcomeGate => false;
 
   @override
-  bool get shouldShowTasteOnboarding => _signedIn && !_doneOnboarding;
+  bool get shouldShowTasteOnboarding => _authenticated && !_onboardingFinished;
 
   void simulateLogin() {
-    _signedIn = true;
+    _authenticated = true;
     notifyListeners();
   }
 
   @override
   Future<void> completeTasteOnboarding() async {
-    _doneOnboarding = true;
+    _onboardingFinished = true;
     notifyListeners();
   }
 }
 
+class _EmptyArtistSearchAudioRepo extends _StubAudioRepo {
+  @override
+  Future<List<ArtistModel>> searchArtists(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async => const [];
+}
+
+class _EmptyPortraitCatalogRepo extends _StubCatalogRepo {
+  @override
+  Future<List<ArtistModel>> fetchArtistProfiles(
+    List<String> artistNames, {
+    int limit = 8,
+  }) async => const [];
+}
+
 void main() {
   group('Login Taste Onboarding & Personalization Engine', () {
+    test(
+      'Artist portraits fall back to Tier 2 searchSongs 500x500 artwork when artist endpoints are empty',
+      () async {
+        final vm = TasteOnboardingViewModel(
+          homeCatalogRepository: _EmptyPortraitCatalogRepo(),
+          audioRepository: _EmptyArtistSearchAudioRepo(),
+        );
+        addTearDown(vm.dispose);
+
+        await vm.resolveVisibleArtistPortraits();
+        final first = vm.visibleArtists.first;
+        final url = vm.portraitUrlFor(first.name);
+        expect(url, isNotNull);
+        expect(url, contains('/song/'));
+        expect(url, contains('500x500'));
+      },
+    );
+
     test(
       'TasteOnboardingViewModel manages city/languages, 3-state genres/artists, live 500x500 portraits, and JSON round-trip',
       () async {
@@ -338,15 +374,22 @@ void main() {
         expect(vm.selectedCityId, equals('chennai'));
         expect(vm.selectedLanguages, equals(['tamil', 'hindi']));
 
+        // Global + regional expanded pool >= 60 artists with 24 initially visible
+        expect(TasteCatalog.artists.length, greaterThanOrEqualTo(60));
+        expect(vm.visibleArtists.length, equals(24));
+
         // 3-state genres: tap -> liked, loveGenre -> loved, hideGenre -> hidden
         vm.tapGenre('melody');
         expect(vm.affinityForGenre('melody'), equals(TasteAffinity.liked));
         vm.loveGenre('melody');
         expect(vm.affinityForGenre('melody'), equals(TasteAffinity.loved));
-        vm.hideGenre('devotional');
-        expect(vm.visibleGenres.where((g) => g.id == 'devotional'), isEmpty);
+        vm.hideGenre('classical');
+        expect(vm.visibleGenres.where((g) => g.id == 'classical'), isEmpty);
 
-        // Resolve artist portraits (upgraded to 500x500) and expand batch via More Artists
+        // Resolve genre cover thumbnails & artist portraits (upgraded to 500x500)
+        await vm.resolveGenreCovers();
+        expect(vm.genreCoverUrlFor('melody'), contains('500x500'));
+
         await vm.resolveVisibleArtistPortraits();
         final firstVisible = vm.visibleArtists.first;
         expect(vm.portraitUrlFor(firstVisible.name), contains('500x500'));
@@ -354,14 +397,24 @@ void main() {
         await vm.loadMoreArtists();
         expect(vm.visibleArtists.length, greaterThan(initialCount));
 
-        // Love artist & pick vibe -> build & decode TasteProfile
+        // Debounced live artist search & selection prepend
+        vm.onArtistSearchChanged('Seedhe Maut');
+        await Future<void>.delayed(const Duration(milliseconds: 360));
+        expect(vm.searchArtistResults.first.name, equals('Seedhe Maut'));
+        vm.tapArtist('Seedhe Maut', seed: vm.searchArtistResults.first);
+        expect(vm.rankedArtistPool.first.name, equals('Seedhe Maut'));
+
+        // Love artist, pick vibe & build preview -> decode TasteProfile
         vm.loveArtist('Anirudh Ravichander');
         vm.toggleVibe('workout');
+        await vm.loadInitialMixPreview();
+        expect(vm.previewItems, isNotEmpty);
+
         final profile = vm.buildProfile();
         final decoded = TasteProfile.tryDecode(profile.encode())!;
         expect(decoded.cityId, equals('chennai'));
         expect(decoded.lovedGenres, contains('melody'));
-        expect(decoded.dislikedGenres, contains('devotional'));
+        expect(decoded.dislikedGenres, contains('classical'));
         expect(decoded.lovedArtists, contains('Anirudh Ravichander'));
         expect(decoded.preferredVibes, contains('workout'));
       },
@@ -477,32 +530,39 @@ void main() {
         // Step 0: Languages & City landmark buttons
         expect(find.text('LANGUAGES'), findsOneWidget);
         expect(find.byType(CityLandmarkLogo), findsWidgets);
+        await tester.ensureVisible(find.text('Hyderabad'));
         await tester.tap(find.text('Hyderabad'));
         await tester.pump();
-        await tester.tap(find.text('Next'));
+        await tester.tap(find.text('Continue'));
         await pumpFrames(8);
 
-        // Step 1: Blended Genre orbs & pills (wait >300ms double-tap timeout for single tap)
+        // Step 1: 2-column Genre bento cards (wait >300ms double-tap timeout for single tap)
         expect(find.text('GENRES YOU LIKE'), findsOneWidget);
+        await tester.ensureVisible(find.text('Acoustic & Melody'));
         await tester.tap(find.text('Acoustic & Melody'));
         await tester.pump(const Duration(milliseconds: 350));
+        await tester.ensureVisible(find.text('Film OST & Mass'));
         await tester.tap(find.text('Film OST & Mass'));
         await tester.pump(const Duration(milliseconds: 350));
-        await tester.tap(find.text('Next'));
+        await tester.tap(find.text('Continue'));
         await pumpFrames(8);
 
-        // Step 2: Blended Artist portrait circles + More Artists + Finish/Next
+        // Step 2: Artist search capsule, portrait grid + More Artists + Continue
         expect(find.text('ARTISTS'), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
         expect(find.text('More Artists'), findsOneWidget);
         await tester.tap(find.text('More Artists'));
         await pumpFrames(4);
-        await tester.tap(find.textContaining('Sid Sriram').first);
+        await tester.ensureVisible(find.text('Sid Sriram').first);
+        await tester.tap(find.text('Sid Sriram').first);
         await tester.pump(const Duration(milliseconds: 350));
-        await tester.tap(find.text('Next'));
+        await tester.tap(find.text('Continue'));
         await pumpFrames(8);
 
-        // Step 3: Vibes -> Finish transitions back to HomeScreen
+        // Step 3: Vibes + YOUR INITIAL MIX PREVIEW -> Finish transitions back to HomeScreen
         expect(find.text('ALMOST DONE'), findsOneWidget);
+        expect(find.text('YOUR INITIAL MIX PREVIEW'), findsOneWidget);
+        await tester.ensureVisible(find.text('Acoustic & Chill'));
         await tester.tap(find.text('Acoustic & Chill'));
         await tester.pump();
         await tester.tap(find.text('Finish'));

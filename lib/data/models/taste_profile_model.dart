@@ -8,17 +8,19 @@ class TasteGenreOption {
   final String label;
   final String tagline;
   final List<String> keywords;
+  final String previewQuery;
 
   const TasteGenreOption({
     required this.id,
     required this.label,
     required this.tagline,
     required this.keywords,
+    this.previewQuery = '',
   });
 }
 
 /// Curated artist seed tagged with primary languages and genres so onboarding
-/// displays culturally relevant artists whose portraits resolve live via catalog search.
+/// displays culturally relevant + global artists with live portrait resolution.
 @immutable
 class TasteArtistSeed {
   final String name;
@@ -116,7 +118,7 @@ class TasteProfile {
   }
 }
 
-/// Curated multi-regional genre and artist catalog powering the login Taste Onboarding wizard.
+/// Curated multi-regional & global genre and artist catalog powering login Taste Onboarding.
 class TasteCatalog {
   TasteCatalog._();
 
@@ -139,72 +141,84 @@ class TasteCatalog {
       label: 'Acoustic & Melody',
       tagline: 'Warm vocal melodies',
       keywords: ['acoustic', 'unplugged', 'melody', 'love', 'romantic'],
+      previewQuery: 'Sid Sriram Acoustic Melody',
     ),
     TasteGenreOption(
       id: 'film_ost',
       label: 'Film OST & Mass',
       tagline: 'Cinema soundtracks & anthems',
       keywords: ['from', 'soundtrack', 'mass', 'theme', 'title'],
+      previewQuery: 'Anirudh Ravichander Jailer OST',
     ),
     TasteGenreOption(
       id: 'hip_hop',
       label: 'Hip-Hop & Rap',
       tagline: 'Bars, 808s & flow',
       keywords: ['rap', 'hip hop', 'freestyle', 'drill', 'trap'],
+      previewQuery: 'Kendrick Lamar DAMN',
     ),
     TasteGenreOption(
       id: 'indie',
       label: 'Indie & Alt',
       tagline: 'Independent & fresh voices',
       keywords: ['indie', 'alternative', 'singer', 'alt'],
+      previewQuery: 'Anuv Jain Alag Aasmaan',
     ),
     TasteGenreOption(
       id: 'lofi',
       label: 'Lofi & Focus',
       tagline: 'Chillhop & instrumental',
       keywords: ['lofi', 'instrumental', 'piano', 'flute', 'ambient'],
+      previewQuery: 'Ludovico Einaudi Experience',
     ),
     TasteGenreOption(
       id: 'rnb_soul',
       label: 'R&B & Soul',
       tagline: 'Midnight grooves & velvet',
       keywords: ['r&b', 'soul', 'night', 'slow'],
+      previewQuery: 'The Weeknd After Hours',
     ),
     TasteGenreOption(
       id: 'pop',
       label: 'Pop & Synth',
       tagline: 'Hooks & synthwave shine',
       keywords: ['pop', 'synth', 'dance pop', 'hit'],
+      previewQuery: 'Dua Lipa Future Nostalgia',
     ),
     TasteGenreOption(
       id: 'electronic',
       label: 'Electronic & Club',
       tagline: 'Festival bass & synth',
       keywords: ['electronic', 'edm', 'house', 'club', 'dj'],
+      previewQuery: 'Fred again Delilah',
     ),
     TasteGenreOption(
       id: 'bhangra',
       label: 'Punjabi & Bhangra',
       tagline: 'Dhol, urban bass & drive',
       keywords: ['bhangra', 'jatt', 'punjab', 'gabru', 'brown'],
+      previewQuery: 'Diljit Dosanjh Lover',
     ),
     TasteGenreOption(
       id: 'sufi_folk',
       label: 'Sufi & Folk',
       tagline: 'Rooted classics & ghazals',
       keywords: ['sufi', 'folk', 'classical', 'qawwali', 'ghazal'],
+      previewQuery: 'Kun Faya Kun A.R. Rahman',
     ),
     TasteGenreOption(
       id: 'rock',
-      label: 'Rock & Classic',
+      label: 'Rock & Alt',
       tagline: 'Guitars, riffs & legends',
       keywords: ['rock', 'guitar', 'classic', 'band'],
+      previewQuery: 'Coldplay Viva La Vida',
     ),
     TasteGenreOption(
-      id: 'devotional',
-      label: 'Sacred & Calm',
-      tagline: 'Peaceful devotional chants',
-      keywords: ['stotra', 'bhakti', 'devotional', 'mantra', 'chalisa'],
+      id: 'classical',
+      label: 'Classical',
+      tagline: 'Timeless ragas & strings',
+      keywords: ['classical', 'raga', 'flute', 'sitar', 'violin'],
+      previewQuery: 'Ilaiyaraaja How to Name It',
     ),
   ];
 
@@ -221,7 +235,7 @@ class TasteCatalog {
   ];
 
   static const List<TasteArtistSeed> artists = [
-    // Telugu / South India
+    // South India (Telugu, Tamil, Kannada, Malayalam)
     TasteArtistSeed(
       name: 'Sid Sriram',
       languages: ['telugu', 'tamil'],
@@ -231,6 +245,11 @@ class TasteCatalog {
       name: 'Anirudh Ravichander',
       languages: ['tamil', 'telugu', 'hindi'],
       genreIds: ['film_ost', 'electronic', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'A.R. Rahman',
+      languages: ['tamil', 'hindi', 'telugu', 'malayalam'],
+      genreIds: ['film_ost', 'sufi_folk', 'melody', 'classical'],
     ),
     TasteArtistSeed(
       name: 'Devi Sri Prasad',
@@ -245,7 +264,7 @@ class TasteCatalog {
     TasteArtistSeed(
       name: 'M.M. Keeravaani',
       languages: ['telugu', 'hindi'],
-      genreIds: ['film_ost', 'sufi_folk'],
+      genreIds: ['film_ost', 'sufi_folk', 'classical'],
     ),
     TasteArtistSeed(
       name: 'Mickey J Meyer',
@@ -256,11 +275,6 @@ class TasteCatalog {
       name: 'Anurag Kulkarni',
       languages: ['telugu'],
       genreIds: ['melody', 'film_ost'],
-    ),
-    TasteArtistSeed(
-      name: 'A.R. Rahman',
-      languages: ['tamil', 'hindi', 'telugu', 'malayalam'],
-      genreIds: ['film_ost', 'sufi_folk', 'melody'],
     ),
     TasteArtistSeed(
       name: 'Yuvan Shankar Raja',
@@ -278,6 +292,11 @@ class TasteCatalog {
       genreIds: ['melody', 'rock'],
     ),
     TasteArtistSeed(
+      name: 'Santhosh Narayanan',
+      languages: ['tamil', 'telugu'],
+      genreIds: ['indie', 'film_ost', 'hip_hop'],
+    ),
+    TasteArtistSeed(
       name: 'Sushin Shyam',
       languages: ['malayalam'],
       genreIds: ['electronic', 'film_ost', 'indie'],
@@ -286,6 +305,11 @@ class TasteCatalog {
       name: 'Vineeth Sreenivasan',
       languages: ['malayalam'],
       genreIds: ['melody', 'indie'],
+    ),
+    TasteArtistSeed(
+      name: 'K.S. Chithra',
+      languages: ['malayalam', 'telugu', 'tamil'],
+      genreIds: ['melody', 'classical'],
     ),
     TasteArtistSeed(
       name: 'Vijay Prakash',
@@ -297,7 +321,23 @@ class TasteCatalog {
       languages: ['kannada'],
       genreIds: ['indie', 'melody'],
     ),
-    // Hindi / Pan-India
+    TasteArtistSeed(
+      name: 'Armaan Malik',
+      languages: ['telugu', 'hindi', 'kannada'],
+      genreIds: ['melody', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Ilaiyaraaja',
+      languages: ['tamil', 'telugu', 'malayalam'],
+      genreIds: ['classical', 'melody', 'film_ost'],
+    ),
+    TasteArtistSeed(
+      name: 'Ram Miriyala',
+      languages: ['telugu'],
+      genreIds: ['sufi_folk', 'indie'],
+    ),
+
+    // Hindi, Punjabi, Bengali, Marathi
     TasteArtistSeed(
       name: 'Arijit Singh',
       languages: ['hindi', 'bengali'],
@@ -319,7 +359,7 @@ class TasteCatalog {
         'malayalam',
         'marathi',
       ],
-      genreIds: ['melody', 'sufi_folk'],
+      genreIds: ['melody', 'sufi_folk', 'classical'],
     ),
     TasteArtistSeed(
       name: 'Atif Aslam',
@@ -330,6 +370,11 @@ class TasteCatalog {
       name: 'Vishal-Shekhar',
       languages: ['hindi'],
       genreIds: ['pop', 'film_ost', 'electronic'],
+    ),
+    TasteArtistSeed(
+      name: 'Sachin-Jigar',
+      languages: ['hindi'],
+      genreIds: ['film_ost', 'melody', 'pop'],
     ),
     TasteArtistSeed(
       name: 'Amit Trivedi',
@@ -347,6 +392,36 @@ class TasteCatalog {
       genreIds: ['electronic', 'indie', 'pop'],
     ),
     TasteArtistSeed(
+      name: 'Seedhe Maut',
+      languages: ['hindi'],
+      genreIds: ['hip_hop'],
+    ),
+    TasteArtistSeed(
+      name: 'King',
+      languages: ['hindi'],
+      genreIds: ['hip_hop', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Badshah',
+      languages: ['hindi', 'punjabi'],
+      genreIds: ['hip_hop', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Sonu Nigam',
+      languages: ['hindi', 'kannada'],
+      genreIds: ['melody', 'classical'],
+    ),
+    TasteArtistSeed(
+      name: 'Sunidhi Chauhan',
+      languages: ['hindi'],
+      genreIds: ['pop', 'film_ost'],
+    ),
+    TasteArtistSeed(
+      name: 'KK',
+      languages: ['hindi'],
+      genreIds: ['rock', 'melody'],
+    ),
+    TasteArtistSeed(
       name: 'Ajay-Atul',
       languages: ['marathi', 'hindi'],
       genreIds: ['film_ost', 'sufi_folk'],
@@ -356,7 +431,6 @@ class TasteCatalog {
       languages: ['bengali', 'hindi'],
       genreIds: ['indie', 'melody'],
     ),
-    // Punjabi
     TasteArtistSeed(
       name: 'Diljit Dosanjh',
       languages: ['punjabi', 'hindi'],
@@ -377,21 +451,22 @@ class TasteCatalog {
       languages: ['punjabi'],
       genreIds: ['hip_hop', 'bhangra'],
     ),
-    // Global / English
+    TasteArtistSeed(
+      name: 'Guru Randhawa',
+      languages: ['punjabi', 'hindi'],
+      genreIds: ['pop', 'bhangra'],
+    ),
+
+    // Global Chart-Toppers
     TasteArtistSeed(
       name: 'The Weeknd',
       languages: ['english'],
       genreIds: ['rnb_soul', 'pop', 'electronic'],
     ),
     TasteArtistSeed(
-      name: 'Kendrick Lamar',
+      name: 'Taylor Swift',
       languages: ['english'],
-      genreIds: ['hip_hop'],
-    ),
-    TasteArtistSeed(
-      name: 'Frank Ocean',
-      languages: ['english'],
-      genreIds: ['rnb_soul', 'indie'],
+      genreIds: ['pop', 'indie'],
     ),
     TasteArtistSeed(
       name: 'Drake',
@@ -399,9 +474,39 @@ class TasteCatalog {
       genreIds: ['hip_hop', 'rnb_soul'],
     ),
     TasteArtistSeed(
+      name: 'Kendrick Lamar',
+      languages: ['english'],
+      genreIds: ['hip_hop'],
+    ),
+    TasteArtistSeed(
+      name: 'Billie Eilish',
+      languages: ['english'],
+      genreIds: ['indie', 'pop', 'lofi'],
+    ),
+    TasteArtistSeed(
+      name: 'Travis Scott',
+      languages: ['english'],
+      genreIds: ['hip_hop', 'electronic'],
+    ),
+    TasteArtistSeed(
       name: 'Dua Lipa',
       languages: ['english'],
       genreIds: ['pop', 'electronic'],
+    ),
+    TasteArtistSeed(
+      name: 'Post Malone',
+      languages: ['english'],
+      genreIds: ['hip_hop', 'pop', 'rock'],
+    ),
+    TasteArtistSeed(
+      name: 'Sabrina Carpenter',
+      languages: ['english'],
+      genreIds: ['pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Bruno Mars',
+      languages: ['english'],
+      genreIds: ['pop', 'rnb_soul'],
     ),
     TasteArtistSeed(
       name: 'Coldplay',
@@ -409,9 +514,59 @@ class TasteCatalog {
       genreIds: ['rock', 'indie', 'pop'],
     ),
     TasteArtistSeed(
+      name: 'Lana Del Rey',
+      languages: ['english'],
+      genreIds: ['indie', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'SZA',
+      languages: ['english'],
+      genreIds: ['rnb_soul', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Ed Sheeran',
+      languages: ['english'],
+      genreIds: ['melody', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Justin Bieber',
+      languages: ['english'],
+      genreIds: ['pop', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'Metro Boomin',
+      languages: ['english'],
+      genreIds: ['hip_hop', 'electronic'],
+    ),
+    TasteArtistSeed(
+      name: 'Fred again..',
+      languages: ['english'],
+      genreIds: ['electronic', 'lofi'],
+    ),
+    TasteArtistSeed(
+      name: 'Charlie Puth',
+      languages: ['english'],
+      genreIds: ['pop', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'Imagine Dragons',
+      languages: ['english'],
+      genreIds: ['rock', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Ariana Grande',
+      languages: ['english'],
+      genreIds: ['pop', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'Frank Ocean',
+      languages: ['english'],
+      genreIds: ['rnb_soul', 'indie'],
+    ),
+    TasteArtistSeed(
       name: 'Hans Zimmer',
       languages: ['english'],
-      genreIds: ['lofi', 'film_ost'],
+      genreIds: ['lofi', 'classical', 'film_ost'],
     ),
     TasteArtistSeed(
       name: 'Tame Impala',

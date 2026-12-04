@@ -2,7 +2,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import '../../../core/extensions/context_extensions.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
@@ -11,9 +10,18 @@ import '../../home/viewmodels/home_viewmodel.dart';
 import '../../home/views/city_selector_sheet.dart';
 import '../viewmodels/taste_onboarding_viewmodel.dart';
 
-/// Multi-step login Taste Onboarding experience blending interactive tactile pills,
-/// floating genre bubbles, and expanding circular artist portraits strictly in
-/// DilSe's Rule #9 Matte Obsidian design system.
+const Color _kCarbonBg = Color(0xFF000000);
+const Color _kCarbonSurface = Color(0xFF121212);
+const Color _kCarbonCardElevated = Color(0xFF1E1E22);
+const Color _kCarbonRecessed = Color(0xFF0E0E0E);
+const Color _kCarbonShimmer = Color(0xFF1A1A1A);
+const Color _kCarbonBorder = Color(0xFF262626);
+const Color _kEmerald = Color(0xFF1DB954);
+const Color _kInkDark = Color(0xFF050505);
+
+/// Multi-step login Taste Onboarding experience rendered strictly in DilSe's
+/// Carbon Monochrome & Emerald visual language with 3-tier artist portraits,
+/// 300ms debounced live artist search, genre cover artwork, and Step 4 mix preview.
 class TasteOnboardingScreen extends StatelessWidget {
   const TasteOnboardingScreen({super.key});
 
@@ -30,13 +38,16 @@ class TasteOnboardingScreen extends StatelessWidget {
     } catch (_) {}
 
     return ChangeNotifierProvider<TasteOnboardingViewModel>(
-      create: (_) => TasteOnboardingViewModel(
-        homeCatalogRepository: homeCatalog,
-        audioRepository: audioRepo,
-        initialCityId: homeVm?.activeCityId,
-        initialLanguages:
-            homeVm?.preferredLanguages ?? const ['telugu', 'hindi'],
-      )..resolveVisibleArtistPortraits(),
+      create: (_) =>
+          TasteOnboardingViewModel(
+              homeCatalogRepository: homeCatalog,
+              audioRepository: audioRepo,
+              initialCityId: homeVm?.activeCityId,
+              initialLanguages:
+                  homeVm?.preferredLanguages ?? const ['telugu', 'hindi'],
+            )
+            ..resolveGenreCovers()
+            ..resolveVisibleArtistPortraits(),
       child: const _TasteOnboardingBody(),
     );
   }
@@ -51,12 +62,13 @@ class _TasteOnboardingBody extends StatefulWidget {
 
 class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _floatController;
+  late final AnimationController _ambientController;
+  final TextEditingController _artistSearchCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _floatController = AnimationController(
+    _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
     )..repeat();
@@ -64,7 +76,8 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
 
   @override
   void dispose() {
-    _floatController.dispose();
+    _ambientController.dispose();
+    _artistSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -96,120 +109,117 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<TasteOnboardingViewModel>();
-    final authVm = context.watch<AuthViewModel?>();
     final step = vm.currentStep;
 
-    return Scaffold(
-      backgroundColor: context.colors.oledBackground,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildTopBar(context, vm, authVm),
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 320),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0.04, 0),
-                      end: Offset.zero,
-                    ).animate(anim),
-                    child: child,
+    final baseTheme = Theme.of(context);
+    return Theme(
+      data: baseTheme.copyWith(
+        splashColor: Colors.transparent,
+        highlightColor: Colors.white.withValues(alpha: 0.04),
+      ),
+      child: Scaffold(
+        backgroundColor: _kCarbonBg,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildTopBar(context, vm),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 340),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0.05, 0),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  child: KeyedSubtree(
+                    key: ValueKey('onboarding_step_$step'),
+                    child: switch (step) {
+                      0 => _buildLanguagesAndCityStep(context, vm),
+                      1 => _buildGenresBentoStep(context, vm),
+                      2 => _buildArtistsBlendStep(context, vm),
+                      _ => _buildVibesAndPreviewStep(context, vm),
+                    },
                   ),
                 ),
-                child: KeyedSubtree(
-                  key: ValueKey('onboarding_step_$step'),
-                  child: switch (step) {
-                    0 => _buildLanguagesAndCityStep(context, vm),
-                    1 => _buildGenresBlendStep(context, vm),
-                    2 => _buildArtistsBlendStep(context, vm),
-                    _ => _buildVibesStep(context, vm),
-                  },
-                ),
               ),
-            ),
-            _buildBottomBar(context, vm),
-          ],
+              _buildBottomDock(context, vm),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildTopBar(
-    BuildContext context,
-    TasteOnboardingViewModel vm,
-    AuthViewModel? authVm,
-  ) {
+  Widget _buildTopBar(BuildContext context, TasteOnboardingViewModel vm) {
+    final textTheme = Theme.of(context).textTheme;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        context.spacing.md,
-        context.spacing.sm,
-        context.spacing.md,
-        context.spacing.xs,
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
       child: Row(
         children: [
           if (vm.currentStep > 0)
-            GestureDetector(
+            _TactilePressWrapper(
               onTap: () {
                 HapticFeedback.lightImpact();
                 vm.previousStep();
               },
               child: Container(
-                width: context.sizes.avatarSm,
-                height: context.sizes.avatarSm,
+                width: 34,
+                height: 34,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: context.colors.cardDarkSurface,
-                  border: Border.all(
-                    color: context.colors.solidMatteBorder,
-                    width: context.sizes.borderThin,
-                  ),
+                  color: _kCarbonSurface,
+                  border: Border.all(color: _kCarbonBorder, width: 1),
                 ),
-                child: Icon(
-                  Icons.refresh_rounded,
-                  color: context.colors.textPrimary,
-                  size: context.sizes.iconSm,
+                child: const Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  color: Colors.white,
+                  size: 15,
                 ),
               ),
             )
           else
-            SizedBox(width: context.sizes.avatarSm),
-          SizedBox(width: context.spacing.sm),
+            const SizedBox(width: 34),
+          const SizedBox(width: 12),
           Expanded(
             child: Row(
               children: List.generate(TasteOnboardingViewModel.totalSteps, (i) {
-                final isDone = i <= vm.currentStep;
+                final isActive = i <= vm.currentStep;
+                final isCurrent = i == vm.currentStep;
                 return Expanded(
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 240),
-                    margin: EdgeInsets.symmetric(
-                      horizontal: context.spacing.xxs,
-                    ),
-                    height: 3.5,
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    height: isCurrent ? 4.5 : 3.5,
                     decoration: BoxDecoration(
-                      color: isDone
-                          ? context.colors.textPrimary
-                          : context.colors.solidMatteBorder,
-                      borderRadius: context.radius.asBorderRadiusFull,
+                      color: isActive ? Colors.white : _kCarbonBorder,
+                      borderRadius: BorderRadius.circular(99),
                     ),
                   ),
                 );
               }),
             ),
           ),
-          SizedBox(width: context.spacing.sm),
+          const SizedBox(width: 12),
           TextButton(
             onPressed: vm.isSaving
                 ? null
                 : () => _finishOnboarding(context, vm, skipped: true),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF94A3B8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
             child: Text(
               'Skip',
-              style: context.typography.captionMuted.copyWith(
-                color: context.colors.textSecondary,
+              style: textTheme.labelLarge?.copyWith(
+                color: const Color(0xFF94A3B8),
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -219,56 +229,61 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
     );
   }
 
-  // Step 1: City landmark logos + tumbled tactile Language pill stack (Image 4 blend)
+  // Step 1: Symmetrical Language Pill Box + Uniform 3-Column City Landmark Grid
   Widget _buildLanguagesAndCityStep(
     BuildContext context,
     TasteOnboardingViewModel vm,
   ) {
+    final textTheme = Theme.of(context).textTheme;
     const tilts = <double>[
-      -0.045,
-      0.035,
+      -0.035,
+      0.03,
       -0.025,
-      0.045,
+      0.035,
+      -0.03,
+      0.02,
       -0.035,
       0.025,
-      -0.04,
-      0.03,
       -0.02,
     ];
+    final activeCityId =
+        vm.selectedCityId ??
+        HomeViewModel.inferCityIdForLanguages(vm.selectedLanguages);
 
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(height: context.spacing.sm),
-          _buildEditorialHeadline(
+          const SizedBox(height: 8),
+          _buildEditorialHeader(
             context,
-            lines: const ['PICK', 'YOUR SOUND', 'LANGUAGES'],
+            lines: const ['PICK YOUR SOUND', 'LANGUAGES'],
             subtitle:
-                'Tap your primary & secondary languages and choose your city.',
+                'Tap primary & secondary languages, then choose your city.',
           ),
-          SizedBox(height: context.spacing.lg),
-          Text('MUSIC LANGUAGES', style: context.typography.eyebrow),
-          SizedBox(height: context.spacing.sm),
+          const SizedBox(height: 18),
+          Text(
+            'MUSIC LANGUAGES',
+            style: textTheme.labelSmall?.copyWith(
+              color: const Color(0xFF8E8E93),
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 10),
           Container(
             width: double.infinity,
-            padding: EdgeInsets.symmetric(
-              horizontal: context.spacing.sm,
-              vertical: context.spacing.md,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
             decoration: BoxDecoration(
-              color: context.colors.cardDarkSurface,
-              borderRadius: context.radius.asBorderRadiusCard,
-              border: Border.all(
-                color: context.colors.solidMatteBorder,
-                width: context.sizes.borderThin,
-              ),
+              color: _kCarbonSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: _kCarbonBorder, width: 1),
             ),
             child: Wrap(
-              spacing: context.spacing.sm,
-              runSpacing: context.spacing.sm,
+              spacing: 10,
+              runSpacing: 12,
               alignment: WrapAlignment.center,
               children: List.generate(TasteCatalog.languages.length, (i) {
                 final lang = TasteCatalog.languages[i];
@@ -278,63 +293,61 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
 
                 return Transform.rotate(
                   angle: tilt,
-                  child: AnimatedScale(
-                    scale: isSelected ? 1.06 : 1.0,
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutBack,
-                    child: GestureDetector(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        vm.toggleLanguage(lang.id);
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: context.spacing.md,
-                          vertical: context.spacing.sm,
+                  child: _TactilePressWrapper(
+                    selectedScale: isSelected ? 1.04 : 1.0,
+                    onTap: () => vm.toggleLanguage(lang.id),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? Colors.white
+                            : const Color(0xFF1A1A1A),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: isSelected ? Colors.white : _kCarbonBorder,
+                          width: isSelected ? 1.6 : 1,
                         ),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? context.colors.textPrimary
-                              : context.colors.oledBackground,
-                          borderRadius: context.radius.asBorderRadiusFull,
-                          border: Border.all(
-                            color: isSelected
-                                ? context.colors.textPrimary
-                                : context.colors.solidMatteBorder,
-                            width: isSelected ? 1.5 : context.sizes.borderThin,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              lang.label,
-                              style: context.typography.titleMedium.copyWith(
-                                color: isSelected
-                                    ? context.colors.oledBackground
-                                    : context.colors.textPrimary,
-                                fontWeight: FontWeight.w800,
-                              ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            lang.label,
+                            style: textTheme.titleSmall?.copyWith(
+                              color: isSelected ? _kInkDark : Colors.white,
+                              fontWeight: FontWeight.w700,
                             ),
-                            SizedBox(width: context.spacing.xs),
-                            Text(
-                              selectedIndex == 0
-                                  ? '#1'
-                                  : isSelected
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? _kInkDark.withValues(alpha: 0.1)
+                                  : Colors.white.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              isSelected
                                   ? '#${selectedIndex + 1}'
                                   : lang.scriptHint,
-                              style: context.typography.captionMuted.copyWith(
+                              style: textTheme.labelSmall?.copyWith(
                                 color: isSelected
-                                    ? context.colors.oledBackground.withAlpha(
-                                        185,
-                                      )
-                                    : context.colors.textSecondary,
+                                    ? _kInkDark
+                                    : const Color(0xFF8E8E93),
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -342,472 +355,637 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
               }),
             ),
           ),
-          SizedBox(height: context.spacing.lg),
-          Text('YOUR CITY', style: context.typography.eyebrow),
-          SizedBox(height: context.spacing.sm),
-          CitySelectorGrid(
-            activeCityId:
-                vm.selectedCityId ??
-                HomeViewModel.inferCityIdForLanguages(vm.selectedLanguages),
-            onCitySelected: (city) => vm.selectCity(city),
+          const SizedBox(height: 20),
+          Text(
+            'YOUR CITY',
+            style: textTheme.labelSmall?.copyWith(
+              color: const Color(0xFF8E8E93),
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+            ),
           ),
-          SizedBox(height: context.spacing.xl),
+          const SizedBox(height: 10),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: HomeViewModel.availableCities.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+              mainAxisExtent: 82,
+            ),
+            itemBuilder: (context, index) {
+              final city = HomeViewModel.availableCities[index];
+              final isSelected = city.id == activeCityId;
+              return _TactilePressWrapper(
+                selectedScale: isSelected ? 1.03 : 1.0,
+                onTap: () => vm.selectCity(city),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected ? _kCarbonCardElevated : _kCarbonSurface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isSelected ? Colors.white : _kCarbonBorder,
+                      width: isSelected ? 1.8 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      CityLandmarkLogo(
+                        cityId: city.id,
+                        size: 30,
+                        isSelected: isSelected,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        city.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: textTheme.labelMedium?.copyWith(
+                          color: Colors.white,
+                          fontWeight: isSelected
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 24),
         ],
       ),
     );
   }
 
-  // Step 2: Blended Genres (Image 2 floating double-tap/long-press orbs + Image 4 tumbled stack + custom vector emblems)
-  Widget _buildGenresBlendStep(
+  // Step 2: Symmetrical 2-Column Genre Bento Cards with live 500x500 background art + vector glyphs
+  Widget _buildGenresBentoStep(
     BuildContext context,
     TasteOnboardingViewModel vm,
   ) {
     final genres = vm.visibleGenres;
+
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(height: context.spacing.sm),
-          _buildEditorialHeadline(
+          const SizedBox(height: 8),
+          _buildEditorialHeader(
             context,
             lines: const ['TAP ON THE', 'GENRES YOU LIKE'],
-            subtitle:
-                'Tap once to like • Tap twice to love ♥ • Press & hold to hide',
+            subtitle: 'Tap to like • Double-tap to love • Press & hold to hide',
           ),
-          SizedBox(height: context.spacing.lg),
-          AnimatedBuilder(
-            animation: _floatController,
-            builder: (context, _) {
-              final phase = _floatController.value * 2 * math.pi;
-              return Wrap(
-                spacing: context.spacing.sm,
-                runSpacing: context.spacing.md,
-                alignment: WrapAlignment.center,
-                children: List.generate(genres.length, (i) {
-                  final genre = genres[i];
-                  final affinity = vm.affinityForGenre(genre.id);
-                  final isLoved = affinity == TasteAffinity.loved;
-                  final isLiked = affinity == TasteAffinity.liked;
-                  final driftY = math.sin(phase + i * 0.9) * 3.5;
-                  final tilt = ((i % 3) - 1) * 0.025;
-                  final isBubbleStyle = i % 2 == 0;
+          const SizedBox(height: 16),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: genres.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              mainAxisExtent: 108,
+            ),
+            itemBuilder: (context, i) {
+              final genre = genres[i];
+              final affinity = vm.affinityForGenre(genre.id);
+              final isLoved = affinity == TasteAffinity.loved;
+              final isLiked = affinity == TasteAffinity.liked;
+              final coverUrl = vm.genreCoverUrlFor(genre.id);
 
-                  final targetScale = isLoved
-                      ? 1.12
-                      : isLiked
-                      ? 1.05
-                      : 1.0;
+              final borderColor = isLoved
+                  ? _kEmerald
+                  : isLiked
+                  ? Colors.white
+                  : _kCarbonBorder;
+              final borderWidth = isLoved ? 2.2 : (isLiked ? 2.0 : 1.0);
 
-                  const rubyColor = Color(0xFFFA2D48);
-                  final fillColor = isLoved
-                      ? rubyColor.withAlpha(36)
-                      : isLiked
-                      ? context.colors.textPrimary
-                      : context.colors.cardDarkSurface;
-                  final borderColor = isLoved
-                      ? rubyColor
-                      : isLiked
-                      ? context.colors.textPrimary
-                      : context.colors.solidMatteBorder;
-                  final fgColor = isLoved
-                      ? context.colors.textPrimary
-                      : isLiked
-                      ? context.colors.oledBackground
-                      : context.colors.textPrimary;
-
-                  return Transform.translate(
-                    offset: Offset(0, driftY),
-                    child: Transform.rotate(
-                      angle: isBubbleStyle ? 0.0 : tilt,
-                      child: AnimatedScale(
-                        scale: targetScale,
-                        duration: const Duration(milliseconds: 240),
-                        curve: Curves.easeOutBack,
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            vm.tapGenre(genre.id);
-                          },
-                          onDoubleTap: () {
-                            HapticFeedback.mediumImpact();
-                            vm.loveGenre(genre.id);
-                          },
-                          onLongPress: () {
-                            HapticFeedback.heavyImpact();
-                            vm.hideGenre(genre.id);
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            width: isBubbleStyle ? 104 : 152,
-                            height: isBubbleStyle ? 104 : 62,
-                            padding: EdgeInsets.all(context.spacing.xs),
-                            decoration: BoxDecoration(
-                              color: fillColor,
-                              shape: isBubbleStyle
-                                  ? BoxShape.circle
-                                  : BoxShape.rectangle,
-                              borderRadius: isBubbleStyle
-                                  ? null
-                                  : context.radius.asBorderRadiusFull,
-                              border: Border.all(
-                                color: borderColor,
-                                width: isLoved
-                                    ? 2.4
-                                    : (isLiked
-                                          ? 1.8
-                                          : context.sizes.borderThin),
-                              ),
-                            ),
-                            child: isBubbleStyle
-                                ? Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      _GenreVisualBadge(
-                                        genreId: genre.id,
-                                        color: fgColor,
-                                        size: 22,
-                                      ),
-                                      SizedBox(height: context.spacing.xxs),
-                                      Text(
-                                        genre.label,
-                                        textAlign: TextAlign.center,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: context.typography.captionMuted
-                                            .copyWith(
-                                              color: fgColor,
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 10.5,
-                                            ),
-                                      ),
-                                      if (isLoved)
-                                        const Icon(
-                                          Icons.favorite_rounded,
-                                          color: rubyColor,
-                                          size: 12,
-                                        ),
-                                    ],
-                                  )
-                                : Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      _GenreVisualBadge(
-                                        genreId: genre.id,
-                                        color: fgColor,
-                                        size: 18,
-                                      ),
-                                      SizedBox(width: context.spacing.xs),
-                                      Flexible(
-                                        child: Text(
-                                          genre.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: context.typography.titleMedium
-                                              .copyWith(
-                                                color: fgColor,
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 12.5,
-                                              ),
-                                        ),
-                                      ),
-                                      if (isLoved) ...[
-                                        SizedBox(width: context.spacing.xxs),
-                                        const Icon(
-                                          Icons.favorite_rounded,
-                                          color: rubyColor,
-                                          size: 13,
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                          ),
-                        ),
+              return _StaggeredEntrance(
+                index: i,
+                child: _TactilePressWrapper(
+                  selectedScale: isLoved ? 1.04 : (isLiked ? 1.02 : 1.0),
+                  onTap: () => vm.tapGenre(genre.id),
+                  onDoubleTap: () {
+                    HapticFeedback.mediumImpact();
+                    vm.loveGenre(genre.id);
+                  },
+                  onLongPress: () {
+                    HapticFeedback.heavyImpact();
+                    vm.hideGenre(genre.id);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      color: (isLiked || isLoved)
+                          ? _kCarbonCardElevated
+                          : _kCarbonSurface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: borderColor,
+                        width: borderWidth,
                       ),
                     ),
-                  );
-                }),
+                    clipBehavior: Clip.antiAlias,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (coverUrl.isNotEmpty)
+                          Opacity(
+                            opacity: 0.42,
+                            child: Image.network(
+                              coverUrl,
+                              fit: BoxFit.cover,
+                              filterQuality: FilterQuality.high,
+                              errorBuilder: (_, _, _) =>
+                                  const SizedBox.shrink(),
+                            ),
+                          ),
+                        // Moody obsidian bottom scrim for crisp typography contrast
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Color(0x33000000), Color(0xCC0C0C0E)],
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Container(
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.55,
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: _kCarbonBorder,
+                                        width: 1,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: _GenreVectorIcon(
+                                      genreId: genre.id,
+                                      color: isLoved ? _kEmerald : Colors.white,
+                                      size: 18,
+                                    ),
+                                  ),
+                                  AnimatedScale(
+                                    scale: (isLiked || isLoved) ? 1.0 : 0.0,
+                                    duration: const Duration(milliseconds: 200),
+                                    curve: Curves.easeOutBack,
+                                    child: Container(
+                                      width: 24,
+                                      height: 24,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: _kEmerald,
+                                        border: Border.all(
+                                          color: _kCarbonBg,
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        isLoved
+                                            ? Icons.favorite_rounded
+                                            : Icons.check_rounded,
+                                        color: Colors.white,
+                                        size: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    genre.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                  ),
+                                  Text(
+                                    genre.tagline,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: const Color(0xFFB3B3B3),
+                                          fontWeight: FontWeight.w400,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               );
             },
           ),
-          SizedBox(height: context.spacing.xl),
+          const SizedBox(height: 24),
         ],
       ),
     );
   }
 
-  // Step 3: Blended Artists (Image 1 structured circular portrait grid + Image 3 staggered float + spring love halo)
+  // Step 3: Recessed Live Artist Search Bar + 24+ Blended Portrait Circles + Shimmer Skeleton
   Widget _buildArtistsBlendStep(
     BuildContext context,
     TasteOnboardingViewModel vm,
   ) {
+    final textTheme = Theme.of(context).textTheme;
     final artists = vm.visibleArtists;
-    const rubyColor = Color(0xFFFA2D48);
-    const emeraldColor = Color(0xFF1DB954);
 
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(height: context.spacing.sm),
-          _buildEditorialHeadline(
+          const SizedBox(height: 8),
+          _buildEditorialHeader(
             context,
             lines: const ['PICK FAVORITE', 'ARTISTS'],
             subtitle:
-                'Tap to select • Double-tap to love ♥ • Live studio portraits',
+                'Tap to select • Double-tap to love • Search any artist worldwide',
           ),
-          SizedBox(height: context.spacing.md),
-          AnimatedBuilder(
-            animation: _floatController,
-            builder: (context, _) {
-              final phase = _floatController.value * 2 * math.pi;
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  final crossAxisCount = constraints.maxWidth >= 520 ? 4 : 3;
-                  final cellWidth =
-                      (constraints.maxWidth -
-                          context.spacing.sm * (crossAxisCount - 1)) /
-                      crossAxisCount;
-                  final circleSize = (cellWidth - 10).clamp(74.0, 108.0);
+          const SizedBox(height: 14),
+          // Recessed Carbon Live Search Capsule (300ms debounced)
+          Container(
+            height: 46,
+            decoration: BoxDecoration(
+              color: _kCarbonRecessed,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: _kCarbonBorder, width: 1),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.search_rounded,
+                  color: Color(0xFF8E8E93),
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _artistSearchCtrl,
+                    onChanged: vm.onArtistSearchChanged,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    cursorColor: Colors.white,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      hintText:
+                          'Search any artist (e.g. Frank Ocean, Seedhe Maut)...',
+                      hintStyle: textTheme.bodyMedium?.copyWith(
+                        color: const Color(0xFF71717A),
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ),
+                if (vm.isSearchingArtists)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                else if (vm.artistSearchQuery.isNotEmpty)
+                  GestureDetector(
+                    onTap: () {
+                      _artistSearchCtrl.clear();
+                      vm.onArtistSearchChanged('');
+                    },
+                    child: const Icon(
+                      Icons.close_rounded,
+                      color: Color(0xFF8E8E93),
+                      size: 18,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          if (artists.isEmpty && !vm.isSearchingArtists)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: _kCarbonSurface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: _kCarbonBorder, width: 1),
+              ),
+              child: Text(
+                'No matching artists found. Try another name.',
+                textAlign: TextAlign.center,
+                style: textTheme.bodyMedium?.copyWith(
+                  color: const Color(0xFF8E8E93),
+                ),
+              ),
+            )
+          else
+            AnimatedBuilder(
+              animation: _ambientController,
+              builder: (context, _) {
+                final phase = _ambientController.value * 2 * math.pi;
+                return LayoutBuilder(
+                  builder: (context, constraints) {
+                    final crossAxisCount = constraints.maxWidth >= 520 ? 4 : 3;
+                    final cellWidth =
+                        (constraints.maxWidth - 10 * (crossAxisCount - 1)) /
+                        crossAxisCount;
+                    final circleSize = (cellWidth - 10).clamp(76.0, 108.0);
 
-                  return Wrap(
-                    spacing: context.spacing.sm,
-                    runSpacing: context.spacing.md,
-                    children: List.generate(artists.length, (i) {
-                      final artist = artists[i];
-                      final affinity = vm.affinityForArtist(artist.name);
-                      final isLoved = affinity == TasteAffinity.loved;
-                      final isLiked = affinity == TasteAffinity.liked;
-                      final portraitUrl = vm.portraitUrlFor(artist.name);
-                      // Subtle staggered rhythm blending Grid (Image 1) + Constellation (Image 3)
-                      final col = i % crossAxisCount;
-                      final colOffset = col == 1 ? 8.0 : 0.0;
-                      final floatOffset = (isLoved || isLiked)
-                          ? 0.0
-                          : math.sin(phase + i * 0.7) * 2.5;
+                    return Wrap(
+                      spacing: 10,
+                      runSpacing: 16,
+                      children: List.generate(artists.length, (i) {
+                        final artist = artists[i];
+                        final affinity = vm.affinityForArtist(artist.name);
+                        final isLoved = affinity == TasteAffinity.loved;
+                        final isLiked = affinity == TasteAffinity.liked;
+                        final portraitUrl = vm.portraitUrlFor(artist.name);
 
-                      return SizedBox(
-                        width: cellWidth,
-                        child: Transform.translate(
-                          offset: Offset(0, colOffset + floatOffset),
-                          child: GestureDetector(
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              vm.tapArtist(artist.name);
-                            },
-                            onDoubleTap: () {
-                              HapticFeedback.mediumImpact();
-                              vm.loveArtist(artist.name);
-                            },
-                            child: Column(
-                              children: [
-                                AnimatedScale(
-                                  scale: isLoved
-                                      ? 1.12
-                                      : isLiked
-                                      ? 1.05
-                                      : 1.0,
-                                  duration: const Duration(milliseconds: 240),
-                                  curve: Curves.easeOutBack,
-                                  child: Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      AnimatedContainer(
-                                        duration: const Duration(
-                                          milliseconds: 220,
-                                        ),
-                                        width: circleSize,
-                                        height: circleSize,
-                                        padding: const EdgeInsets.all(2.5),
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: context.colors.cardDarkSurface,
-                                          border: Border.all(
-                                            color: isLoved
-                                                ? rubyColor
-                                                : isLiked
-                                                ? context.colors.textPrimary
-                                                : context
-                                                      .colors
-                                                      .solidMatteBorder,
-                                            width: isLoved
-                                                ? 2.8
-                                                : (isLiked
-                                                      ? 2.2
-                                                      : context
-                                                            .sizes
-                                                            .borderThin),
+                        final colOffset = (i % crossAxisCount) == 1 ? 6.0 : 0.0;
+                        final floatOffset = (isLoved || isLiked)
+                            ? 0.0
+                            : math.sin(phase + i * 0.65) * 2.0;
+
+                        final ringColor = isLoved
+                            ? _kEmerald
+                            : isLiked
+                            ? Colors.white
+                            : _kCarbonBorder;
+                        final ringWidth = isLoved ? 2.4 : (isLiked ? 2.0 : 1.0);
+
+                        return _StaggeredEntrance(
+                          index: i,
+                          child: SizedBox(
+                            width: cellWidth,
+                            child: Transform.translate(
+                              offset: Offset(0, colOffset + floatOffset),
+                              child: _TactilePressWrapper(
+                                selectedScale: isLoved
+                                    ? 1.04
+                                    : (isLiked ? 1.02 : 1.0),
+                                onTap: () =>
+                                    vm.tapArtist(artist.name, seed: artist),
+                                onDoubleTap: () {
+                                  HapticFeedback.mediumImpact();
+                                  vm.loveArtist(artist.name, seed: artist);
+                                },
+                                child: Column(
+                                  children: [
+                                    Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        AnimatedContainer(
+                                          duration: const Duration(
+                                            milliseconds: 220,
                                           ),
-                                        ),
-                                        child: ClipOval(
-                                          child: _ArtistPortraitContent(
-                                            artistName: artist.name,
-                                            imageUrl: portraitUrl,
-                                            size: circleSize,
-                                            dimmed:
-                                                !isLoved &&
-                                                !isLiked &&
-                                                vm.totalSelectedSignals > 6,
+                                          curve: Curves.easeOutCubic,
+                                          width: circleSize,
+                                          height: circleSize,
+                                          padding: const EdgeInsets.all(2.5),
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: _kCarbonSurface,
+                                            border: Border.all(
+                                              color: ringColor,
+                                              width: ringWidth,
+                                            ),
                                           ),
-                                        ),
-                                      ),
-                                      if (isLoved || isLiked)
-                                        Positioned(
-                                          right: 0,
-                                          bottom: 0,
-                                          child: Container(
-                                            width: 22,
-                                            height: 22,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: isLoved
-                                                  ? rubyColor
-                                                  : emeraldColor,
-                                              border: Border.all(
-                                                color: context
-                                                    .colors
-                                                    .oledBackground,
-                                                width: 2,
+                                          child: ClipOval(
+                                            child: AnimatedScale(
+                                              scale: (isLiked || isLoved)
+                                                  ? 1.06
+                                                  : 1.0,
+                                              duration: const Duration(
+                                                milliseconds: 220,
+                                              ),
+                                              curve: Curves.easeOutCubic,
+                                              child: _ArtistPortraitAvatar(
+                                                artistName: artist.name,
+                                                imageUrl: portraitUrl,
+                                                size: circleSize,
+                                                isLoadingPortraits:
+                                                    vm.isLoadingArtists,
                                               ),
                                             ),
-                                            child: Icon(
-                                              isLoved
-                                                  ? Icons.favorite_rounded
-                                                  : Icons.check_rounded,
-                                              color: Colors.white,
-                                              size: 12,
+                                          ),
+                                        ),
+                                        Positioned(
+                                          right: 0,
+                                          top: 0,
+                                          child: AnimatedScale(
+                                            scale: (isLoved || isLiked)
+                                                ? 1.0
+                                                : 0.0,
+                                            duration: const Duration(
+                                              milliseconds: 200,
+                                            ),
+                                            curve: Curves.easeOutBack,
+                                            child: Container(
+                                              width: 24,
+                                              height: 24,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: _kEmerald,
+                                                border: Border.all(
+                                                  color: _kCarbonBg,
+                                                  width: 2,
+                                                ),
+                                              ),
+                                              child: Icon(
+                                                isLoved
+                                                    ? Icons.favorite_rounded
+                                                    : Icons.check_rounded,
+                                                color: Colors.white,
+                                                size: 13,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                    ],
-                                  ),
-                                ),
-                                SizedBox(height: context.spacing.xs),
-                                Text(
-                                  '${i + 1}. ${artist.name}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: context.typography.captionMuted
-                                      .copyWith(
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      artist.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: textTheme.bodySmall?.copyWith(
                                         color: (isLoved || isLiked)
-                                            ? context.colors.textPrimary
-                                            : context.colors.textSecondary,
+                                            ? Colors.white
+                                            : const Color(0xFFA1A1AA),
                                         fontWeight: (isLoved || isLiked)
                                             ? FontWeight.w700
                                             : FontWeight.w500,
                                       ),
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
-                        ),
-                      );
-                    }),
-                  );
-                },
-              );
-            },
-          ),
-          SizedBox(height: context.spacing.xl),
+                        );
+                      }),
+                    );
+                  },
+                );
+              },
+            ),
+          const SizedBox(height: 24),
         ],
       ),
     );
   }
 
-  // Step 4: Quick Vibe Calibration
-  Widget _buildVibesStep(BuildContext context, TasteOnboardingViewModel vm) {
+  // Step 4: Animated Vibes Cards + Live Personalized "YOUR INITIAL MIX PREVIEW" Strip
+  Widget _buildVibesAndPreviewStep(
+    BuildContext context,
+    TasteOnboardingViewModel vm,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(height: context.spacing.sm),
-          _buildEditorialHeadline(
+          const SizedBox(height: 8),
+          _buildEditorialHeader(
             context,
             lines: const ['AND YOU\'RE', 'ALMOST DONE'],
             subtitle: 'Select the vibes you want front-and-center on Home.',
           ),
-          SizedBox(height: context.spacing.lg),
-          ...TasteCatalog.vibes.map((vibe) {
+          const SizedBox(height: 16),
+          ...List.generate(TasteCatalog.vibes.length, (i) {
+            final vibe = TasteCatalog.vibes[i];
             final isSelected = vm.selectedVibes.contains(vibe.id);
-            return Padding(
-              padding: EdgeInsets.only(bottom: context.spacing.sm),
-              child: Material(
-                color: isSelected
-                    ? context.colors.textPrimary
-                    : context.colors.cardDarkSurface,
-                borderRadius: context.radius.asBorderRadiusCard,
-                child: InkWell(
-                  borderRadius: context.radius.asBorderRadiusCard,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    vm.toggleVibe(vibe.id);
-                  },
-                  child: Container(
-                    padding: EdgeInsets.all(context.spacing.md),
+            return _StaggeredEntrance(
+              index: i,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _TactilePressWrapper(
+                  selectedScale: isSelected ? 1.015 : 1.0,
+                  onTap: () => vm.toggleVibe(vibe.id),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      borderRadius: context.radius.asBorderRadiusCard,
+                      color: isSelected
+                          ? _kCarbonCardElevated
+                          : _kCarbonSurface,
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: isSelected
-                            ? context.colors.textPrimary
-                            : context.colors.solidMatteBorder,
-                        width: context.sizes.borderThin,
+                        color: isSelected ? _kEmerald : _kCarbonBorder,
+                        width: isSelected ? 1.8 : 1,
                       ),
                     ),
                     child: Row(
                       children: [
-                        _GenreVisualBadge(
-                          genreId: switch (vibe.id) {
-                            'chill' => 'melody',
-                            'focus' => 'lofi',
-                            'workout' => 'electronic',
-                            'night' => 'rnb_soul',
-                            _ => 'pop',
-                          },
-                          color: isSelected
-                              ? context.colors.oledBackground
-                              : context.colors.textPrimary,
-                          size: 24,
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? _kEmerald.withValues(alpha: 0.16)
+                                : _kCarbonRecessed,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: isSelected ? _kEmerald : _kCarbonBorder,
+                              width: 1,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: _GenreVectorIcon(
+                            genreId: switch (vibe.id) {
+                              'chill' => 'melody',
+                              'focus' => 'lofi',
+                              'workout' => 'electronic',
+                              'night' => 'rnb_soul',
+                              _ => 'pop',
+                            },
+                            color: isSelected ? _kEmerald : Colors.white,
+                            size: 20,
+                          ),
                         ),
-                        SizedBox(width: context.spacing.md),
+                        const SizedBox(width: 14),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 vibe.label,
-                                style: context.typography.titleMedium.copyWith(
-                                  color: isSelected
-                                      ? context.colors.oledBackground
-                                      : context.colors.textPrimary,
-                                  fontWeight: FontWeight.w800,
+                                style: textTheme.titleSmall?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                               Text(
                                 vibe.subtitle,
-                                style: context.typography.captionMuted.copyWith(
-                                  color: isSelected
-                                      ? context.colors.oledBackground.withAlpha(
-                                          185,
-                                        )
-                                      : context.colors.textSecondary,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: const Color(0xFF8E8E93),
+                                  fontWeight: FontWeight.w400,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        Icon(
-                          isSelected
-                              ? Icons.check_circle_rounded
-                              : Icons.add_circle_outline_rounded,
-                          color: isSelected
-                              ? context.colors.oledBackground
-                              : context.colors.textSecondary,
+                        AnimatedScale(
+                          scale: isSelected ? 1.1 : 1.0,
+                          duration: const Duration(milliseconds: 200),
+                          child: Icon(
+                            isSelected
+                                ? Icons.check_circle_rounded
+                                : Icons.add_circle_outline_rounded,
+                            color: isSelected
+                                ? _kEmerald
+                                : const Color(0xFF71717A),
+                          ),
                         ),
                       ],
                     ),
@@ -816,17 +994,162 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
               ),
             );
           }),
-          SizedBox(height: context.spacing.xl),
+          const SizedBox(height: 14),
+          Text(
+            'YOUR INITIAL MIX PREVIEW',
+            style: textTheme.labelSmall?.copyWith(
+              color: const Color(0xFF8E8E93),
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 10),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            child: vm.isLoadingPreview
+                ? SizedBox(
+                    key: const ValueKey('preview_loading'),
+                    height: 148,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: 4,
+                      separatorBuilder: (_, _) => const SizedBox(width: 12),
+                      itemBuilder: (_, _) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 108,
+                            height: 108,
+                            decoration: BoxDecoration(
+                              color: _kCarbonShimmer,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: _kCarbonBorder),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            width: 82,
+                            height: 10,
+                            color: _kCarbonShimmer,
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : vm.previewItems.isEmpty
+                ? Container(
+                    key: const ValueKey('preview_empty'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: _kCarbonSurface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: _kCarbonBorder),
+                    ),
+                    child: Text(
+                      'Calibrated from ${vm.selectionSummaryLabel}',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: const Color(0xFF94A3B8),
+                      ),
+                    ),
+                  )
+                : SizedBox(
+                    key: const ValueKey('preview_loaded'),
+                    height: 152,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: vm.previewItems.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 12),
+                      itemBuilder: (context, idx) {
+                        final item = vm.previewItems[idx];
+                        return _StaggeredEntrance(
+                          index: idx,
+                          child: SizedBox(
+                            width: 110,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 110,
+                                  height: 110,
+                                  decoration: BoxDecoration(
+                                    color: _kCarbonShimmer,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: _kCarbonBorder,
+                                      width: 1,
+                                    ),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: item.imageUrl.isNotEmpty
+                                      ? Image.network(
+                                          item.imageUrl,
+                                          fit: BoxFit.cover,
+                                          filterQuality: FilterQuality.high,
+                                          errorBuilder: (_, _, _) => const Icon(
+                                            Icons.music_note_rounded,
+                                            color: Color(0xFF71717A),
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.album_rounded,
+                                          color: Color(0xFF71717A),
+                                        ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.labelMedium?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  item.subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.labelSmall?.copyWith(
+                                    color: const Color(0xFF8E8E93),
+                                    fontWeight: FontWeight.w400,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 24),
         ],
       ),
     );
   }
 
-  Widget _buildEditorialHeadline(
+  Widget _buildEditorialHeader(
     BuildContext context, {
     required List<String> lines,
     required String subtitle,
   }) {
+    final textTheme = Theme.of(context).textTheme;
+    final headerStyle =
+        (textTheme.headlineLarge ?? textTheme.headlineMedium)?.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.4,
+          height: 1.08,
+        ) ??
+        const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.4,
+          height: 1.08,
+        );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -839,177 +1162,157 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
                   lines[i],
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: context.typography.displayLarge.copyWith(
-                    fontSize: 28,
-                    height: 1.08,
-                    letterSpacing: -0.6,
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: headerStyle,
                 ),
               ),
               if (i == lines.length - 1) ...[
-                SizedBox(width: context.spacing.sm),
+                const SizedBox(width: 8),
                 Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
+                  width: 24,
+                  height: 24,
+                  decoration: const BoxDecoration(
                     shape: BoxShape.circle,
-                    color: context.colors.textPrimary,
+                    color: Colors.white,
                   ),
-                  child: Icon(
+                  child: const Icon(
                     Icons.arrow_downward_rounded,
-                    color: context.colors.oledBackground,
-                    size: 16,
+                    color: _kInkDark,
+                    size: 14,
                   ),
                 ),
               ],
             ],
           ),
-        SizedBox(height: context.spacing.xs),
+        const SizedBox(height: 6),
         Text(
           subtitle,
-          style: context.typography.bodyMedium.copyWith(
-            color: context.colors.textSecondary,
+          style: textTheme.bodyMedium?.copyWith(
+            color: const Color(0xFF8E8E93),
+            fontWeight: FontWeight.w400,
           ),
         ),
       ],
     );
   }
 
-  // Bottom Anchor inspired by Image 2 & Image 3: "More Artists" + Animated "YOU" Orb + "Next / Finish"
-  Widget _buildBottomBar(BuildContext context, TasteOnboardingViewModel vm) {
+  // Sticky Bottom Dock: Selection Counter Pill + "More Artists" (Step 3) + Continue/Finish
+  Widget _buildBottomDock(BuildContext context, TasteOnboardingViewModel vm) {
+    final textTheme = Theme.of(context).textTheme;
     final isArtistsStep = vm.currentStep == 2;
     final isLastStep =
         vm.currentStep == TasteOnboardingViewModel.totalSteps - 1;
     final canProceed = vm.canAdvanceCurrentStep;
-    const rubyColor = Color(0xFFFA2D48);
 
     return Container(
-      padding: EdgeInsets.fromLTRB(
-        context.spacing.md,
-        context.spacing.sm,
-        context.spacing.md,
-        context.spacing.md,
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      decoration: const BoxDecoration(
+        color: _kCarbonBg,
+        border: Border(top: BorderSide(color: _kCarbonBorder, width: 1)),
       ),
-      decoration: BoxDecoration(
-        color: context.colors.oledBackground,
-        border: Border(
-          top: BorderSide(
-            color: context.colors.solidMatteBorder,
-            width: context.sizes.borderThin,
-          ),
-        ),
-      ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: isArtistsStep && vm.hasMoreArtists
-                ? OutlinedButton(
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: _kCarbonSurface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: _kCarbonBorder, width: 1),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: canProceed ? _kEmerald : const Color(0xFF71717A),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  vm.selectionSummaryLabel,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              if (isArtistsStep && vm.hasMoreArtists) ...[
+                Expanded(
+                  child: OutlinedButton(
                     onPressed: vm.isLoadingArtists ? null : vm.loadMoreArtists,
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: context.colors.textPrimary,
-                      side: BorderSide(
-                        color: context.colors.solidMatteBorder,
-                        width: context.sizes.borderThin,
-                      ),
-                      padding: EdgeInsets.symmetric(
-                        vertical: context.spacing.sm,
-                      ),
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: _kCarbonBorder, width: 1),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(
-                        borderRadius: context.radius.asBorderRadiusFull,
+                        borderRadius: BorderRadius.circular(999),
                       ),
                     ),
                     child: Text(
                       vm.isLoadingArtists ? 'Loading...' : 'More Artists',
-                      style: context.typography.titleMedium,
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-          SizedBox(width: context.spacing.sm),
-          // Live "YOU" summary orb (Image 2 & Image 3)
-          AnimatedScale(
-            scale: vm.totalSelectedSignals > 0 ? 1.04 : 0.96,
-            duration: const Duration(milliseconds: 220),
-            child: Container(
-              width: 58,
-              height: 58,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: context.colors.cardDarkSurface,
-                border: Border.all(
-                  color: vm.totalSelectedSignals > 0
-                      ? rubyColor
-                      : context.colors.solidMatteBorder,
-                  width: 2.2,
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    'YOU',
-                    style: context.typography.captionMuted.copyWith(
-                      color: context.colors.textPrimary,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 10,
-                    ),
-                  ),
-                  Text(
-                    '${vm.totalSelectedSignals}',
-                    style: context.typography.captionMuted.copyWith(
-                      color: rubyColor,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          SizedBox(width: context.spacing.sm),
-          Expanded(
-            child: ElevatedButton(
-              onPressed: vm.isSaving || !canProceed
-                  ? null
-                  : () {
-                      HapticFeedback.lightImpact();
-                      if (isLastStep) {
-                        _finishOnboarding(context, vm);
-                      } else {
-                        vm.nextStep();
-                      }
-                    },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: context.colors.textPrimary,
-                foregroundColor: context.colors.oledBackground,
-                disabledBackgroundColor: context.colors.cardDarkSurface,
-                disabledForegroundColor: context.colors.textSecondary,
-                elevation: 0,
-                padding: EdgeInsets.symmetric(vertical: context.spacing.sm),
-                shape: RoundedRectangleBorder(
-                  borderRadius: context.radius.asBorderRadiusFull,
-                ),
-              ),
-              child: vm.isSaving
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: context.colors.oledBackground,
-                      ),
-                    )
-                  : Text(
-                      isLastStep ? 'Finish' : 'Next',
-                      style: context.typography.titleMedium.copyWith(
-                        color: canProceed
-                            ? context.colors.oledBackground
-                            : context.colors.textSecondary,
-                        fontWeight: FontWeight.w800,
+                      style: textTheme.labelLarge?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-            ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                flex: isArtistsStep && vm.hasMoreArtists ? 1 : 2,
+                child: _TactilePressWrapper(
+                  onTap: vm.isSaving || !canProceed
+                      ? null
+                      : () {
+                          if (isLastStep) {
+                            _finishOnboarding(context, vm);
+                          } else {
+                            vm.nextStep();
+                          }
+                        },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    decoration: BoxDecoration(
+                      color: canProceed ? Colors.white : _kCarbonSurface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: canProceed ? Colors.white : _kCarbonBorder,
+                        width: 1,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: vm.isSaving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: _kInkDark,
+                            ),
+                          )
+                        : Text(
+                            isLastStep ? 'Finish' : 'Continue',
+                            style: textTheme.labelLarge?.copyWith(
+                              color: canProceed
+                                  ? _kInkDark
+                                  : const Color(0xFF71717A),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1017,17 +1320,96 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
   }
 }
 
-class _ArtistPortraitContent extends StatelessWidget {
+/// Press-down scale (0.94) + spring rebound (Curves.easeOutBack) with haptics.
+class _TactilePressWrapper extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onDoubleTap;
+  final VoidCallback? onLongPress;
+  final double selectedScale;
+
+  const _TactilePressWrapper({
+    required this.child,
+    this.onTap,
+    this.onDoubleTap,
+    this.onLongPress,
+    this.selectedScale = 1.0,
+  });
+
+  @override
+  State<_TactilePressWrapper> createState() => _TactilePressWrapperState();
+}
+
+class _TactilePressWrapperState extends State<_TactilePressWrapper> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = _pressed ? 0.94 : widget.selectedScale;
+    return AnimatedScale(
+      scale: scale,
+      duration: const Duration(milliseconds: 210),
+      curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: widget.onTap != null
+            ? (_) => setState(() => _pressed = true)
+            : null,
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTap: widget.onTap == null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                widget.onTap!.call();
+              },
+        onDoubleTap: widget.onDoubleTap,
+        onLongPress: widget.onLongPress,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Staggered entrance fade + vertical slide animation bounded smoothly per index.
+class _StaggeredEntrance extends StatelessWidget {
+  final int index;
+  final Widget child;
+
+  const _StaggeredEntrance({required this.index, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final delayMs = (index.clamp(0, 14)) * 24;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: Duration(milliseconds: 280 + delayMs),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, childWidget) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, (1.0 - t) * 12.0),
+          child: childWidget,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Artist portrait inside circular frame with #1A1A1A loading skeleton and
+/// clean initials fallback ONLY if image resolution yields nothing offline.
+class _ArtistPortraitAvatar extends StatelessWidget {
   final String artistName;
   final String imageUrl;
   final double size;
-  final bool dimmed;
+  final bool isLoadingPortraits;
 
-  const _ArtistPortraitContent({
+  const _ArtistPortraitAvatar({
     required this.artistName,
     required this.imageUrl,
     required this.size,
-    required this.dimmed,
+    required this.isLoadingPortraits,
   });
 
   String _initials(String raw) {
@@ -1047,50 +1429,48 @@ class _ArtistPortraitContent extends StatelessWidget {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cachePx = (size * dpr).round().clamp(64, 512);
 
-    Widget fallbackMonogram() => ColoredBox(
-      color: context.colors.floatingDockSurface,
+    Widget shimmerSkeleton() =>
+        const ColoredBox(color: _kCarbonShimmer, child: SizedBox.expand());
+
+    Widget offlineMonogram() => ColoredBox(
+      color: _kCarbonShimmer,
       child: Center(
         child: Text(
           _initials(artistName),
-          style: context.typography.headlineMedium.copyWith(
-            color: context.colors.textPrimary,
-            fontWeight: FontWeight.w800,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
           ),
         ),
       ),
     );
 
-    final Widget visual = upgraded.isNotEmpty
-        ? Image.network(
-            upgraded,
-            width: size,
-            height: size,
-            cacheWidth: cachePx,
-            cacheHeight: cachePx,
-            filterQuality: FilterQuality.high,
-            fit: BoxFit.cover,
-            loadingBuilder: (_, child, progress) =>
-                progress == null ? child : fallbackMonogram(),
-            errorBuilder: (_, _, _) => fallbackMonogram(),
-          )
-        : fallbackMonogram();
+    if (upgraded.isNotEmpty) {
+      return Image.network(
+        upgraded,
+        width: size,
+        height: size,
+        cacheWidth: cachePx,
+        cacheHeight: cachePx,
+        filterQuality: FilterQuality.high,
+        fit: BoxFit.cover,
+        loadingBuilder: (_, child, progress) =>
+            progress == null ? child : shimmerSkeleton(),
+        errorBuilder: (_, _, _) => offlineMonogram(),
+      );
+    }
 
-    return AnimatedOpacity(
-      opacity: dimmed ? 0.58 : 1.0,
-      duration: const Duration(milliseconds: 220),
-      child: visual,
-    );
+    return isLoadingPortraits ? shimmerSkeleton() : offlineMonogram();
   }
 }
 
-/// Custom-painted genre visual emblem ensuring razor-sharp, consistent
-/// artwork across every genre orb and vibe tile.
-class _GenreVisualBadge extends StatelessWidget {
+/// Bespoke crisp monochrome vector glyphs tailored for each genre & vibe card.
+class _GenreVectorIcon extends StatelessWidget {
   final String genreId;
   final Color color;
   final double size;
 
-  const _GenreVisualBadge({
+  const _GenreVectorIcon({
     required this.genreId,
     required this.color,
     required this.size,
@@ -1098,163 +1478,22 @@ class _GenreVisualBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size(size, size),
-      painter: _GenreEmblemPainter(genreId: genreId, color: color),
-    );
+    final iconData = switch (genreId) {
+      'melody' => Icons.spatial_audio_off_rounded,
+      'film_ost' => Icons.local_movies_rounded,
+      'hip_hop' => Icons.graphic_eq_rounded,
+      'indie' => Icons.explore_rounded,
+      'lofi' => Icons.headphones_rounded,
+      'rnb_soul' => Icons.nightlife_rounded,
+      'pop' => Icons.auto_awesome_rounded,
+      'electronic' => Icons.bolt_rounded,
+      'bhangra' => Icons.speaker_rounded,
+      'sufi_folk' => Icons.mosque_rounded,
+      'rock' => Icons.music_note_rounded,
+      'classical' => Icons.piano_rounded,
+      _ => Icons.music_note_rounded,
+    };
+
+    return Icon(iconData, color: color, size: size);
   }
-}
-
-class _GenreEmblemPainter extends CustomPainter {
-  final String genreId;
-  final Color color;
-
-  const _GenreEmblemPainter({required this.genreId, required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = (size.width * 0.095).clamp(1.4, 2.4)
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final w = size.width;
-    final h = size.height;
-
-    switch (genreId) {
-      case 'melody':
-        // Acoustic soundwave + heart-like string curve
-        final wave = Path()
-          ..moveTo(w * 0.12, h * 0.52)
-          ..quadraticBezierTo(w * 0.30, h * 0.20, w * 0.50, h * 0.52)
-          ..quadraticBezierTo(w * 0.70, h * 0.84, w * 0.88, h * 0.52);
-        canvas.drawPath(wave, p);
-        break;
-      case 'film_ost':
-        // Film clapper / spotlight frame
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(w * 0.16, h * 0.24, w * 0.68, h * 0.54),
-            Radius.circular(w * 0.12),
-          ),
-          p,
-        );
-        canvas.drawCircle(Offset(w * 0.50, h * 0.51), w * 0.14, p);
-        break;
-      case 'hip_hop':
-        // 808 Equalizer bars
-        canvas.drawLine(
-          Offset(w * 0.24, h * 0.80),
-          Offset(w * 0.24, h * 0.36),
-          p,
-        );
-        canvas.drawLine(
-          Offset(w * 0.50, h * 0.80),
-          Offset(w * 0.50, h * 0.18),
-          p,
-        );
-        canvas.drawLine(
-          Offset(w * 0.76, h * 0.80),
-          Offset(w * 0.76, h * 0.44),
-          p,
-        );
-        break;
-      case 'lofi':
-        // Crescent night moon + dot
-        final moon = Path()
-          ..moveTo(w * 0.62, h * 0.18)
-          ..arcToPoint(
-            Offset(w * 0.62, h * 0.82),
-            radius: Radius.circular(w * 0.34),
-            clockwise: false,
-          )
-          ..arcToPoint(
-            Offset(w * 0.62, h * 0.18),
-            radius: Radius.circular(w * 0.24),
-            clockwise: true,
-          );
-        canvas.drawPath(moon, p);
-        break;
-      case 'rnb_soul':
-        // Double concentric vinyl grooves
-        canvas.drawCircle(Offset(w * 0.50, h * 0.50), w * 0.36, p);
-        canvas.drawCircle(Offset(w * 0.50, h * 0.50), w * 0.13, p);
-        break;
-      case 'electronic':
-        // Bolt pulse
-        final bolt = Path()
-          ..moveTo(w * 0.56, h * 0.14)
-          ..lineTo(w * 0.26, h * 0.54)
-          ..lineTo(w * 0.50, h * 0.54)
-          ..lineTo(w * 0.44, h * 0.86)
-          ..lineTo(w * 0.74, h * 0.46)
-          ..lineTo(w * 0.50, h * 0.46)
-          ..close();
-        canvas.drawPath(bolt, p);
-        break;
-      case 'pop':
-        // Synth diamond star
-        final star = Path()
-          ..moveTo(w * 0.50, h * 0.14)
-          ..lineTo(w * 0.64, h * 0.38)
-          ..lineTo(w * 0.86, h * 0.50)
-          ..lineTo(w * 0.64, h * 0.62)
-          ..lineTo(w * 0.50, h * 0.86)
-          ..lineTo(w * 0.36, h * 0.62)
-          ..lineTo(w * 0.14, h * 0.50)
-          ..lineTo(w * 0.36, h * 0.38)
-          ..close();
-        canvas.drawPath(star, p);
-        break;
-      case 'bhangra':
-        // Dual dhol / rhythm drums
-        canvas.drawOval(
-          Rect.fromLTWH(w * 0.18, h * 0.26, w * 0.64, h * 0.48),
-          p,
-        );
-        canvas.drawLine(
-          Offset(w * 0.32, h * 0.26),
-          Offset(w * 0.68, h * 0.74),
-          p,
-        );
-        canvas.drawLine(
-          Offset(w * 0.68, h * 0.26),
-          Offset(w * 0.32, h * 0.74),
-          p,
-        );
-        break;
-      case 'sufi_folk':
-      case 'devotional':
-        // Lotus / petal halo
-        canvas.drawOval(
-          Rect.fromLTWH(w * 0.36, h * 0.18, w * 0.28, h * 0.64),
-          p,
-        );
-        canvas.drawOval(
-          Rect.fromLTWH(w * 0.16, h * 0.34, w * 0.68, h * 0.32),
-          p,
-        );
-        break;
-      default:
-        // Classic eighth note / indie pick
-        canvas.drawCircle(Offset(w * 0.36, h * 0.70), w * 0.14, p);
-        canvas.drawLine(
-          Offset(w * 0.50, h * 0.70),
-          Offset(w * 0.50, h * 0.22),
-          p,
-        );
-        canvas.drawLine(
-          Offset(w * 0.50, h * 0.22),
-          Offset(w * 0.74, h * 0.32),
-          p,
-        );
-        break;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _GenreEmblemPainter oldDelegate) =>
-      oldDelegate.genreId != genreId || oldDelegate.color != color;
 }
