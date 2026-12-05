@@ -221,6 +221,15 @@ class TasteOnboardingViewModel extends ChangeNotifier {
   String get selectionSummaryLabel {
     final a = selectedArtistsCount;
     final g = selectedGenresCount;
+    if (_currentStep == 1 && g == 0) {
+      return 'Pick 1+ genre';
+    }
+    if (_currentStep == 2 && a == 0) {
+      return 'Pick 1+ artist';
+    }
+    if (_currentStep == 3 && _selectedVibes.isEmpty) {
+      return 'Select 1+ vibe to finish';
+    }
     if (a > 0 && g > 0) {
       return '$a ${a == 1 ? 'Artist' : 'Artists'} • $g ${g == 1 ? 'Genre' : 'Genres'} selected';
     }
@@ -242,6 +251,8 @@ class TasteOnboardingViewModel extends ChangeNotifier {
         return selectedGenresCount > 0;
       case 2:
         return selectedArtistsCount > 0;
+      case 3:
+        return _selectedVibes.isNotEmpty;
       default:
         return true;
     }

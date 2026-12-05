@@ -1,20 +1,27 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dilse/core/theme/app_theme.dart';
 import 'package:dilse/core/theme/theme_viewmodel.dart';
+import 'package:dilse/data/datasources/local/play_telemetry_datasource.dart';
 import 'package:dilse/data/datasources/local/queue_manager.dart';
 import 'package:dilse/data/datasources/local/soloud_audio_driver.dart';
+import 'package:dilse/data/datasources/local/storage_datasource.dart';
+import 'package:dilse/data/datasources/remote/firestore_sync_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/app_update_info.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/dilse_radio_state.dart';
+import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
+import 'package:dilse/data/models/sync_models.dart';
 import 'package:dilse/data/models/taste_profile_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
+import 'package:dilse/data/repositories/cloud_sync_repository.dart';
 import 'package:dilse/data/repositories/home_catalog_repository.dart';
 import 'package:dilse/data/repositories/update_repository.dart';
 import 'package:dilse/features/app_update/viewmodels/update_viewmodel.dart';
@@ -313,10 +320,164 @@ class _LoginGateFakeAuthViewModel extends AuthViewModel {
   }
 
   @override
-  Future<void> completeTasteOnboarding() async {
+  Future<void> completeTasteOnboarding({TasteProfile? profile}) async {
     _onboardingFinished = true;
     notifyListeners();
   }
+}
+
+class _FakeFirebaseUser implements User {
+  @override
+  final String uid;
+
+  @override
+  final String? email = 'listener@dilse.app';
+
+  @override
+  final String? displayName = 'DilSe Listener';
+
+  @override
+  final String? photoURL = '';
+
+  _FakeFirebaseUser(this.uid);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeFirebaseAuth implements FirebaseAuth {
+  final StreamController<User?> _ctrl = StreamController<User?>.broadcast();
+  User? _current;
+
+  _FakeFirebaseAuth({User? initialUser}) : _current = initialUser;
+
+  @override
+  User? get currentUser => _current;
+
+  @override
+  Stream<User?> authStateChanges() => _ctrl.stream;
+
+  void emitUser(User? user) {
+    _current = user;
+    _ctrl.add(user);
+  }
+
+  @override
+  Future<void> signOut() async {
+    _current = null;
+    _ctrl.add(null);
+  }
+
+  void dispose() => _ctrl.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _InMemoryCloudSyncDatasource implements CloudSyncDatasource {
+  final Map<String, ({bool completed, Map<String, dynamic>? tasteProfile})>
+  onboardingByUid = {};
+
+  @override
+  Future<({bool completed, Map<String, dynamic>? tasteProfile})>
+  fetchTasteOnboardingStatus(String uid) async =>
+      onboardingByUid[uid] ?? (completed: false, tasteProfile: null);
+
+  @override
+  Future<void> saveTasteOnboardingStatus(
+    String uid, {
+    required bool completed,
+    Map<String, dynamic>? tasteProfile,
+    required int updatedAtMs,
+  }) async {
+    onboardingByUid[uid] = (completed: completed, tasteProfile: tasteProfile);
+  }
+
+  @override
+  Future<void> upsertUserProfile({
+    required String uid,
+    required String email,
+    required String displayName,
+    required String photoUrl,
+    required int lastSyncedAtMs,
+    bool ageVerified13Plus = true,
+  }) async {}
+
+  @override
+  Future<List<SyncedLikedSong>> fetchLikedSongDeltas(
+    String uid, {
+    required int sinceMs,
+  }) async => const [];
+
+  @override
+  Future<void> pushLikedSongDeltas(
+    String uid,
+    List<SyncedLikedSong> items,
+  ) async {}
+
+  @override
+  Future<List<SyncedPlaylist>> fetchPlaylistDeltas(
+    String uid, {
+    required int sinceMs,
+  }) async => const [];
+
+  @override
+  Future<void> pushPlaylistDeltas(
+    String uid,
+    List<SyncedPlaylist> items,
+  ) async {}
+
+  @override
+  Future<List<SongPlayStatsModel>> fetchTelemetryDeltas(
+    String uid, {
+    required int sinceMs,
+  }) async => const [];
+
+  @override
+  Future<void> pushTelemetryDeltas(
+    String uid,
+    List<SongPlayStatsModel> stats, {
+    required int nowMs,
+  }) async {}
+
+  @override
+  Future<void> purgeUserData(String uid) async {
+    onboardingByUid.remove(uid);
+  }
+}
+
+class _NoopStorageDatasource implements StorageDatasource {
+  @override
+  Stream<List<SongModel>> get likedSongsStream => const Stream.empty();
+  @override
+  Future<List<SongModel>> getLikedSongs() async => const [];
+  @override
+  Future<void> saveLikedSongs(List<SongModel> songs) async {}
+  @override
+  Future<bool> toggleLike(SongModel song) async => false;
+  @override
+  Future<List<PlaylistModel>> getPlaylists() async => const [];
+  @override
+  Future<void> savePlaylists(List<PlaylistModel> playlists) async {}
+  @override
+  Future<List<SongModel>> getDownloadedSongs() async => const [];
+  @override
+  Future<void> saveDownloadedSongs(List<SongModel> songs) async {}
+  @override
+  Future<List<SongModel>> getListeningHistory() async => const [];
+  @override
+  Future<void> saveListeningHistory(List<SongModel> songs) async {}
+}
+
+class _NoopTelemetryDatasource implements PlayTelemetryDatasource {
+  @override
+  Stream<List<SongPlayStatsModel>> get statsStream => const Stream.empty();
+  @override
+  Future<List<SongPlayStatsModel>> getAllStats() async => const [];
+  @override
+  Future<void> upsertStat(SongPlayStatsModel stat) async {}
+  @override
+  Future<void> clearAllStats() async {}
 }
 
 class _EmptyArtistSearchAudioRepo extends _StubAudioRepo {
@@ -527,7 +688,9 @@ void main() {
         await pumpFrames(10);
         expect(find.byType(TasteOnboardingScreen), findsOneWidget);
 
-        // Step 0: Languages & City landmark buttons
+        // Step 0: Languages & City landmark buttons (compulsory: no Skip button)
+        expect(find.text('Skip'), findsNothing);
+        expect(find.text('1/4'), findsOneWidget);
         expect(find.text('LANGUAGES'), findsOneWidget);
         expect(find.byType(CityLandmarkLogo), findsWidgets);
         await tester.ensureVisible(find.text('Hyderabad'));
@@ -538,6 +701,7 @@ void main() {
 
         // Step 1: 2-column Genre bento cards (wait >300ms double-tap timeout for single tap)
         expect(find.text('GENRES YOU LIKE'), findsOneWidget);
+        expect(find.text('Skip'), findsNothing);
         await tester.ensureVisible(find.text('Acoustic & Melody'));
         await tester.tap(find.text('Acoustic & Melody'));
         await tester.pump(const Duration(milliseconds: 350));
@@ -559,9 +723,14 @@ void main() {
         await tester.tap(find.text('Continue'));
         await pumpFrames(8);
 
-        // Step 3: Vibes + YOUR INITIAL MIX PREVIEW -> Finish transitions back to HomeScreen
+        // Step 3: Vibes + YOUR INITIAL MIX PREVIEW -> Finish requires at least 1 vibe
         expect(find.text('ALMOST DONE'), findsOneWidget);
         expect(find.text('YOUR INITIAL MIX PREVIEW'), findsOneWidget);
+        expect(find.text('Select 1+ vibe to finish'), findsOneWidget);
+        await tester.tap(find.text('Finish'));
+        await pumpFrames(3);
+        expect(find.byType(TasteOnboardingScreen), findsOneWidget);
+
         await tester.ensureVisible(find.text('Acoustic & Chill'));
         await tester.tap(find.text('Acoustic & Chill'));
         await tester.pump();
@@ -571,6 +740,125 @@ void main() {
         expect(authVm.shouldShowTasteOnboarding, isFalse);
         expect(find.byType(HomeScreen), findsOneWidget);
         expect(homeVm.tasteProfile.likedArtists, contains('Sid Sriram'));
+      },
+    );
+  });
+
+  group('Compulsory Onboarding Account Gate', () {
+    const completeProfile = TasteProfile(
+      cityId: 'hyderabad',
+      languages: ['telugu', 'hindi'],
+      lovedGenres: ['melody'],
+      likedArtists: ['Sid Sriram'],
+      preferredVibes: ['chill'],
+    );
+
+    CloudSyncRepository buildCloudRepo(_InMemoryCloudSyncDatasource ds) =>
+        CloudSyncRepository(
+          storageDatasource: _NoopStorageDatasource(),
+          telemetryDatasource: _NoopTelemetryDatasource(),
+          cloudDatasource: ds,
+        );
+
+    test(
+      'Forces onboarding for existing signed-in user who has not completed it yet (no Home flash) and persists completion to local + cloud',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final fakeAuth = _FakeFirebaseAuth(
+          initialUser: _FakeFirebaseUser('existing_uid_1'),
+        );
+        final cloudDs = _InMemoryCloudSyncDatasource();
+        final authVm = AuthViewModel(
+          firebaseAuth: fakeAuth,
+          cloudSyncRepository: buildCloudRepo(cloudDs),
+        );
+        addTearDown(() {
+          authVm.dispose();
+          fakeAuth.dispose();
+        });
+
+        // Immediately checking before async prefs/cloud finishes -> must NOT expose HomeScreen
+        expect(authVm.isCheckingTasteOnboarding, isTrue);
+        expect(authVm.shouldShowTasteOnboarding, isFalse);
+
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(authVm.isCheckingTasteOnboarding, isFalse);
+        expect(authVm.shouldShowTasteOnboarding, isTrue);
+
+        // Complete onboarding with full profile -> persists locally and remotely
+        await authVm.completeTasteOnboarding(profile: completeProfile);
+        expect(authVm.shouldShowTasteOnboarding, isFalse);
+
+        final prefs = await SharedPreferences.getInstance();
+        expect(
+          prefs.getBool(
+            '${AuthViewModel.tasteOnboardingDonePrefix}existing_uid_1',
+          ),
+          isTrue,
+        );
+        expect(cloudDs.onboardingByUid['existing_uid_1']?.completed, isTrue);
+      },
+    );
+
+    test(
+      'Legacy skipped accounts (v1 flag true without complete TasteProfile) still require compulsory onboarding',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'dilse_taste_onboarding_done_v1_skipped_uid': true,
+        });
+        final fakeAuth = _FakeFirebaseAuth(
+          initialUser: _FakeFirebaseUser('skipped_uid'),
+        );
+        final authVm = AuthViewModel(firebaseAuth: fakeAuth);
+        addTearDown(() {
+          authVm.dispose();
+          fakeAuth.dispose();
+        });
+
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(authVm.shouldShowTasteOnboarding, isTrue);
+      },
+    );
+
+    test(
+      'Switching to another account requires onboarding for new UID even if device already has a saved profile, whereas remote-completed account skips re-onboarding and restores profile',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          '${AuthViewModel.tasteOnboardingDonePrefix}uid_a': true,
+          AuthViewModel.tasteProfilePrefKey: completeProfile.encode(),
+        });
+        final cloudDs = _InMemoryCloudSyncDatasource();
+        cloudDs.onboardingByUid['uid_remote_done'] = (
+          completed: true,
+          tasteProfile: completeProfile.toJson(),
+        );
+        final fakeAuth = _FakeFirebaseAuth();
+        final authVm = AuthViewModel(
+          firebaseAuth: fakeAuth,
+          cloudSyncRepository: buildCloudRepo(cloudDs),
+        );
+        addTearDown(() {
+          authVm.dispose();
+          fakeAuth.dispose();
+        });
+
+        // New account UID_B on same device -> must complete onboarding
+        fakeAuth.emitUser(_FakeFirebaseUser('uid_b'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(authVm.shouldShowTasteOnboarding, isTrue);
+
+        // Existing account with completed cloud onboarding -> restored cleanly
+        fakeAuth.emitUser(_FakeFirebaseUser('uid_remote_done'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(authVm.shouldShowTasteOnboarding, isFalse);
+
+        final prefs = await SharedPreferences.getInstance();
+        expect(
+          prefs.getBool(
+            '${AuthViewModel.tasteOnboardingDonePrefix}uid_remote_done',
+          ),
+          isTrue,
+        );
       },
     );
   });

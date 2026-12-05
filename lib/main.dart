@@ -345,6 +345,8 @@ class DilSeAuthGate extends StatelessWidget {
     final authVm = context.watch<AuthViewModel>();
     final Widget destination = authVm.shouldShowWelcomeGate
         ? const WelcomeSignInScreen(key: ValueKey('welcome_gate'))
+        : authVm.isCheckingTasteOnboarding
+        ? const _OnboardingCheckSplash(key: ValueKey('onboarding_check_gate'))
         : authVm.shouldShowTasteOnboarding
         ? const TasteOnboardingScreen(key: ValueKey('taste_onboarding_gate'))
         : const HomeScreen(key: ValueKey('home_main'));
@@ -354,6 +356,27 @@ class DilSeAuthGate extends StatelessWidget {
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       child: destination,
+    );
+  }
+}
+
+class _OnboardingCheckSplash extends StatelessWidget {
+  const _OnboardingCheckSplash({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: Color(0xFF000000),
+      body: Center(
+        child: SizedBox(
+          width: 24,
+          height: 24,
+          child: CircularProgressIndicator(
+            strokeWidth: 2.2,
+            color: Colors.white,
+          ),
+        ),
+      ),
     );
   }
 }

@@ -61,6 +61,18 @@ class TasteProfile {
 
   static const TasteProfile empty = TasteProfile();
 
+  bool get hasGenreSelection =>
+      lovedGenres.isNotEmpty || likedGenres.isNotEmpty;
+
+  bool get hasArtistSelection =>
+      lovedArtists.isNotEmpty || likedArtists.isNotEmpty;
+
+  bool get isComplete =>
+      languages.isNotEmpty &&
+      hasGenreSelection &&
+      hasArtistSelection &&
+      preferredVibes.isNotEmpty;
+
   bool get isEmpty =>
       languages.isEmpty &&
       lovedGenres.isEmpty &&

@@ -83,23 +83,21 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
 
   Future<void> _finishOnboarding(
     BuildContext context,
-    TasteOnboardingViewModel vm, {
-    bool skipped = false,
-  }) async {
-    if (vm.isSaving) return;
+    TasteOnboardingViewModel vm,
+  ) async {
+    if (vm.isSaving || !vm.canAdvanceCurrentStep) return;
     HapticFeedback.mediumImpact();
     vm.setSaving(true);
 
     try {
       final homeVm = context.read<HomeViewModel?>();
       final authVm = context.read<AuthViewModel?>();
-      if (!skipped && homeVm != null) {
-        await homeVm.applyTasteOnboarding(vm.buildProfile());
-      } else if (homeVm != null) {
-        await homeVm.loadHomeFeed();
+      final profile = vm.buildProfile();
+      if (homeVm != null) {
+        await homeVm.applyTasteOnboarding(profile);
       }
       if (authVm != null) {
-        await authVm.completeTasteOnboarding();
+        await authVm.completeTasteOnboarding(profile: profile);
       }
     } finally {
       vm.setSaving(false);
@@ -117,40 +115,50 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
         splashColor: Colors.transparent,
         highlightColor: Colors.white.withValues(alpha: 0.04),
       ),
-      child: Scaffold(
-        backgroundColor: _kCarbonBg,
-        body: SafeArea(
-          child: Column(
-            children: [
-              _buildTopBar(context, vm),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 340),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0.05, 0),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (vm.currentStep > 0 && !vm.isSaving) {
+            HapticFeedback.lightImpact();
+            vm.previousStep();
+          }
+        },
+        child: Scaffold(
+          backgroundColor: _kCarbonBg,
+          body: SafeArea(
+            child: Column(
+              children: [
+                _buildTopBar(context, vm),
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 340),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0.05, 0),
+                          end: Offset.zero,
+                        ).animate(anim),
+                        child: child,
+                      ),
+                    ),
+                    child: KeyedSubtree(
+                      key: ValueKey('onboarding_step_$step'),
+                      child: switch (step) {
+                        0 => _buildLanguagesAndCityStep(context, vm),
+                        1 => _buildGenresBentoStep(context, vm),
+                        2 => _buildArtistsBlendStep(context, vm),
+                        _ => _buildVibesAndPreviewStep(context, vm),
+                      },
                     ),
                   ),
-                  child: KeyedSubtree(
-                    key: ValueKey('onboarding_step_$step'),
-                    child: switch (step) {
-                      0 => _buildLanguagesAndCityStep(context, vm),
-                      1 => _buildGenresBentoStep(context, vm),
-                      2 => _buildArtistsBlendStep(context, vm),
-                      _ => _buildVibesAndPreviewStep(context, vm),
-                    },
-                  ),
                 ),
-              ),
-              _buildBottomDock(context, vm),
-            ],
+                _buildBottomDock(context, vm),
+              ],
+            ),
           ),
         ),
       ),
@@ -208,19 +216,18 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
             ),
           ),
           const SizedBox(width: 12),
-          TextButton(
-            onPressed: vm.isSaving
-                ? null
-                : () => _finishOnboarding(context, vm, skipped: true),
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFF94A3B8),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: _kCarbonSurface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: _kCarbonBorder, width: 1),
             ),
             child: Text(
-              'Skip',
-              style: textTheme.labelLarge?.copyWith(
+              '${vm.currentStep + 1}/${TasteOnboardingViewModel.totalSteps}',
+              style: textTheme.labelSmall?.copyWith(
                 color: const Color(0xFF94A3B8),
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
@@ -1231,11 +1238,15 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  vm.selectionSummaryLabel,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    vm.selectionSummaryLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelSmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],

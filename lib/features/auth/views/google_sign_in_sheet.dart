@@ -47,8 +47,9 @@ class GoogleSignInSheet extends StatelessWidget {
     final typography = context.typography;
 
     final song = requestedSong;
-    final title =
-        song != null ? 'Sign in with Google to Play' : 'Sign in with Google';
+    final title = song != null
+        ? 'Sign in with Google to Play'
+        : 'Sign in with Google';
     final subtitle = song != null
         ? 'Requested: ${song.title} • ${song.artist}'
         : 'Sync your liked songs & playlists across devices';
@@ -62,9 +63,7 @@ class GoogleSignInSheet extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: colors.oledBackground,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(radius.sheet),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(radius.sheet)),
         border: Border.all(
           color: colors.solidMatteBorder,
           width: sizes.borderThin,
@@ -172,7 +171,15 @@ class GoogleSignInSheet extends StatelessWidget {
                           .read<AuthViewModel>()
                           .signInWithGoogle();
                       if (ok && context.mounted) {
-                        Navigator.of(context).pop(true);
+                        final nav = Navigator.of(context);
+                        final auth = context.read<AuthViewModel>();
+                        final needsOnboardingGate =
+                            auth.shouldShowTasteOnboarding ||
+                            auth.isCheckingTasteOnboarding;
+                        nav.pop(true);
+                        if (needsOnboardingGate) {
+                          nav.popUntil((route) => route.isFirst);
+                        }
                       }
                     },
               icon: authVm.isBusy
@@ -195,8 +202,9 @@ class GoogleSignInSheet extends StatelessWidget {
               style: ElevatedButton.styleFrom(
                 backgroundColor: colors.textPrimary,
                 foregroundColor: colors.oledBackground,
-                disabledBackgroundColor:
-                    colors.textPrimary.withValues(alpha: 0.7),
+                disabledBackgroundColor: colors.textPrimary.withValues(
+                  alpha: 0.7,
+                ),
                 elevation: 0,
                 padding: EdgeInsets.symmetric(vertical: spacing.md),
                 shape: RoundedRectangleBorder(
@@ -207,8 +215,9 @@ class GoogleSignInSheet extends StatelessWidget {
           ),
           SizedBox(height: spacing.xs),
           TextButton(
-            onPressed:
-                authVm.isBusy ? null : () => Navigator.of(context).pop(false),
+            onPressed: authVm.isBusy
+                ? null
+                : () => Navigator.of(context).pop(false),
             child: Text(
               'Not now',
               style: typography.titleMedium.copyWith(

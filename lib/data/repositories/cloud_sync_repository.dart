@@ -7,6 +7,7 @@ import '../datasources/local/storage_datasource.dart';
 import '../datasources/remote/firestore_sync_datasource.dart';
 import '../models/playlist_model.dart';
 import '../models/song_model.dart';
+import '../models/taste_profile_model.dart';
 
 /// Coordinates incremental delta sync between local [StorageDatasource] /
 /// [PlayTelemetryDatasource] and Firestore [CloudSyncDatasource].
@@ -56,7 +57,8 @@ class CloudSyncRepository {
   /// - Detects local unlikes and deleted playlists since the last snapshot.
   /// - Merges cloud & local data using Last-Write-Wins + tombstones.
   /// - Pushes only local changes/tombstones back to Firestore.
-  Future<({bool likedUpdated, bool playlistsUpdated, int pushedCount})> syncUser({
+  Future<({bool likedUpdated, bool playlistsUpdated, int pushedCount})>
+  syncUser({
     required String uid,
     String email = '',
     String displayName = '',
@@ -161,7 +163,9 @@ class CloudSyncRepository {
         await storageDatasource.saveLikedSongs(likedMerge.mergedLocalSongs);
       }
       if (playlistMerge.localChanged) {
-        await storageDatasource.savePlaylists(playlistMerge.mergedLocalPlaylists);
+        await storageDatasource.savePlaylists(
+          playlistMerge.mergedLocalPlaylists,
+        );
       }
       if (telemetryMerge.localChanged) {
         for (final st in telemetryMerge.mergedStats) {
@@ -204,7 +208,8 @@ class CloudSyncRepository {
       );
       await prefs.setInt('$_lastSyncPrefix$uid', nowMs);
 
-      final pushed = likedMerge.toPushToCloud.length +
+      final pushed =
+          likedMerge.toPushToCloud.length +
           playlistMerge.toPushToCloud.length +
           telemetryMerge.toPushToCloud.length;
       return (
@@ -215,6 +220,42 @@ class CloudSyncRepository {
     } finally {
       _isSyncing = false;
     }
+  }
+
+  /// Reads the remote onboarding completion state and taste profile for [uid].
+  Future<({bool completed, TasteProfile? tasteProfile})>
+  fetchTasteOnboardingStatus(String uid) async {
+    if (uid.trim().isEmpty) {
+      return (completed: false, tasteProfile: null);
+    }
+    try {
+      final remote = await cloudDatasource.fetchTasteOnboardingStatus(uid);
+      final parsed = remote.tasteProfile != null
+          ? TasteProfile.fromJson(remote.tasteProfile!)
+          : null;
+      return (
+        completed: remote.completed && (parsed?.isComplete ?? false),
+        tasteProfile: parsed,
+      );
+    } catch (_) {
+      return (completed: false, tasteProfile: null);
+    }
+  }
+
+  /// Persists onboarding completion and the user's [TasteProfile] to Firestore
+  /// so existing accounts never repeat onboarding across devices or reinstalls.
+  Future<void> saveTasteOnboardingStatus(
+    String uid, {
+    required bool completed,
+    TasteProfile? profile,
+  }) async {
+    if (uid.trim().isEmpty) return;
+    await cloudDatasource.saveTasteOnboardingStatus(
+      uid,
+      completed: completed,
+      tasteProfile: profile?.toJson(),
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
   }
 
   /// Purges all cloud documents for [uid] and clears local sync watermarks.

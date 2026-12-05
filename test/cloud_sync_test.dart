@@ -21,6 +21,8 @@ class _FakeCloudSyncDatasource implements CloudSyncDatasource {
   final Map<String, SyncedLikedSong> liked = {};
   final Map<String, SyncedPlaylist> playlists = {};
   final Map<String, SongPlayStatsModel> telemetry = {};
+  final Map<String, ({bool completed, Map<String, dynamic>? tasteProfile})>
+  onboardingByUid = {};
   Map<String, dynamic>? lastProfile;
   int? lastSinceMs;
 
@@ -66,8 +68,7 @@ class _FakeCloudSyncDatasource implements CloudSyncDatasource {
   Future<List<SyncedPlaylist>> fetchPlaylistDeltas(
     String uid, {
     required int sinceMs,
-  }) async =>
-      playlists.values.where((p) => p.updatedAtMs > sinceMs).toList();
+  }) async => playlists.values.where((p) => p.updatedAtMs > sinceMs).toList();
 
   @override
   Future<void> pushPlaylistDeltas(
@@ -83,8 +84,7 @@ class _FakeCloudSyncDatasource implements CloudSyncDatasource {
   Future<List<SongPlayStatsModel>> fetchTelemetryDeltas(
     String uid, {
     required int sinceMs,
-  }) async =>
-      telemetry.values.toList();
+  }) async => telemetry.values.toList();
 
   @override
   Future<void> pushTelemetryDeltas(
@@ -98,10 +98,26 @@ class _FakeCloudSyncDatasource implements CloudSyncDatasource {
   }
 
   @override
+  Future<({bool completed, Map<String, dynamic>? tasteProfile})>
+  fetchTasteOnboardingStatus(String uid) async =>
+      onboardingByUid[uid] ?? (completed: false, tasteProfile: null);
+
+  @override
+  Future<void> saveTasteOnboardingStatus(
+    String uid, {
+    required bool completed,
+    Map<String, dynamic>? tasteProfile,
+    required int updatedAtMs,
+  }) async {
+    onboardingByUid[uid] = (completed: completed, tasteProfile: tasteProfile);
+  }
+
+  @override
   Future<void> purgeUserData(String uid) async {
     liked.clear();
     playlists.clear();
     telemetry.clear();
+    onboardingByUid.remove(uid);
     lastProfile = null;
   }
 }
@@ -127,145 +143,163 @@ void main() {
   );
 
   group('CloudSyncEngine & CloudSyncRepository Tests', () {
-    test('SyncedLikedSong omits ephemeral streamUrl from Firestore payload', () {
-      const item = SyncedLikedSong(
-        song: songA,
-        likedAtMs: 1000,
-        updatedAtMs: 1000,
-      );
-      final map = item.toFirestore();
-      expect(map.containsKey('streamUrl'), isFalse);
-      expect(map['durationSeconds'], equals(210));
-      expect(map['deleted'], isFalse);
-    });
+    test(
+      'SyncedLikedSong omits ephemeral streamUrl from Firestore payload',
+      () {
+        const item = SyncedLikedSong(
+          song: songA,
+          likedAtMs: 1000,
+          updatedAtMs: 1000,
+        );
+        final map = item.toFirestore();
+        expect(map.containsKey('streamUrl'), isFalse);
+        expect(map['durationSeconds'], equals(210));
+        expect(map['deleted'], isFalse);
+      },
+    );
 
-    test('SyncedPlaylist.toFirestore clamps long titles and strips invalid non-http thumbnailUrls', () {
-      final longTitle = 'A' * 160;
-      final pl = PlaylistModel(
-        id: 'pl_test',
-        title: longTitle,
-        description: 'B' * 600,
-        thumbnailUrl: '/data/user/0/local_cover.jpg',
-        songs: const [songA],
-        createdAt: DateTime(2026, 12, 3),
-      );
-      final map = SyncedPlaylist(playlist: pl, updatedAtMs: 5000).toFirestore();
-      expect((map['title'] as String).length, equals(120));
-      expect((map['description'] as String).length, equals(500));
-      expect(map['thumbnailUrl'], equals(''));
-      final syncedSongs = map['songs'] as List<dynamic>;
-      expect((syncedSongs.first as Map)['streamUrl'], isNull);
-    });
+    test(
+      'SyncedPlaylist.toFirestore clamps long titles and strips invalid non-http thumbnailUrls',
+      () {
+        final longTitle = 'A' * 160;
+        final pl = PlaylistModel(
+          id: 'pl_test',
+          title: longTitle,
+          description: 'B' * 600,
+          thumbnailUrl: '/data/user/0/local_cover.jpg',
+          songs: const [songA],
+          createdAt: DateTime(2026, 12, 3),
+        );
+        final map = SyncedPlaylist(
+          playlist: pl,
+          updatedAtMs: 5000,
+        ).toFirestore();
+        expect((map['title'] as String).length, equals(120));
+        expect((map['description'] as String).length, equals(500));
+        expect(map['thumbnailUrl'], equals(''));
+        final syncedSongs = map['songs'] as List<dynamic>;
+        expect((syncedSongs.first as Map)['streamUrl'], isNull);
+      },
+    );
 
-    test('mergeLikedSongs merges unique local+cloud and honors unlike tombstones', () {
-      final res = CloudSyncEngine.mergeLikedSongs(
-        localSongs: const [songA],
-        localUpdatedAtMs: const {'song_a': 2000},
-        localTombstonesMs: const {'song_b': 3000},
-        cloudDeltas: const [
-          SyncedLikedSong(song: songB, likedAtMs: 1000, updatedAtMs: 1500),
-        ],
-        nowMs: 4000,
-        isFullInitialSync: true,
-      );
+    test(
+      'mergeLikedSongs merges unique local+cloud and honors unlike tombstones',
+      () {
+        final res = CloudSyncEngine.mergeLikedSongs(
+          localSongs: const [songA],
+          localUpdatedAtMs: const {'song_a': 2000},
+          localTombstonesMs: const {'song_b': 3000},
+          cloudDeltas: const [
+            SyncedLikedSong(song: songB, likedAtMs: 1000, updatedAtMs: 1500),
+          ],
+          nowMs: 4000,
+          isFullInitialSync: true,
+        );
 
-      // song_b was unliked locally at 3000 (> cloud 1500), so it must NOT resurrect!
-      expect(res.mergedLocalSongs.map((s) => s.id), equals(['song_a']));
-      expect(res.toPushToCloud.length, equals(2));
-      final pushedB =
-          res.toPushToCloud.firstWhere((e) => e.song.id == 'song_b');
-      expect(pushedB.deleted, isTrue);
-    });
+        // song_b was unliked locally at 3000 (> cloud 1500), so it must NOT resurrect!
+        expect(res.mergedLocalSongs.map((s) => s.id), equals(['song_a']));
+        expect(res.toPushToCloud.length, equals(2));
+        final pushedB = res.toPushToCloud.firstWhere(
+          (e) => e.song.id == 'song_b',
+        );
+        expect(pushedB.deleted, isTrue);
+      },
+    );
 
-    test('CloudSyncRepository syncs incremental deltas and tombstones end-to-end', () async {
-      SharedPreferences.setMockInitialValues({});
-      final storage = StorageDatasourceImpl();
-      final telemetry = LocalPlayTelemetryDatasourceImpl();
-      final cloud = _FakeCloudSyncDatasource();
+    test(
+      'CloudSyncRepository syncs incremental deltas and tombstones end-to-end',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = StorageDatasourceImpl();
+        final telemetry = LocalPlayTelemetryDatasourceImpl();
+        final cloud = _FakeCloudSyncDatasource();
 
-      // Cloud already has songB from another device
-      cloud.liked['song_b'] = const SyncedLikedSong(
-        song: songB,
-        likedAtMs: 1000,
-        updatedAtMs: 1000,
-      );
-      cloud.playlists['pl_cloud'] = SyncedPlaylist(
-        playlist: PlaylistModel(
-          id: 'pl_cloud',
-          title: 'Cloud Mix',
-          songs: const [songB],
-          createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
-        ),
-        updatedAtMs: 1000,
-      );
+        // Cloud already has songB from another device
+        cloud.liked['song_b'] = const SyncedLikedSong(
+          song: songB,
+          likedAtMs: 1000,
+          updatedAtMs: 1000,
+        );
+        cloud.playlists['pl_cloud'] = SyncedPlaylist(
+          playlist: PlaylistModel(
+            id: 'pl_cloud',
+            title: 'Cloud Mix',
+            songs: const [songB],
+            createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
+          ),
+          updatedAtMs: 1000,
+        );
 
-      // Local device has songA
-      await storage.saveLikedSongs(const [songA]);
+        // Local device has songA
+        await storage.saveLikedSongs(const [songA]);
 
-      final repo = CloudSyncRepository(
-        storageDatasource: storage,
-        telemetryDatasource: telemetry,
-        cloudDatasource: cloud,
-      );
+        final repo = CloudSyncRepository(
+          storageDatasource: storage,
+          telemetryDatasource: telemetry,
+          cloudDatasource: cloud,
+        );
 
-      // 1st sync: local gets songB + pl_cloud; cloud gets songA
-      final first = await repo.syncUser(
-        uid: 'uid_123',
-        email: 'user@example.com',
-        displayName: 'Charan',
-      );
-      expect(first.likedUpdated, isTrue);
-      expect(first.playlistsUpdated, isTrue);
-      expect(cloud.liked.containsKey('song_a'), isTrue);
+        // 1st sync: local gets songB + pl_cloud; cloud gets songA
+        final first = await repo.syncUser(
+          uid: 'uid_123',
+          email: 'user@example.com',
+          displayName: 'Charan',
+        );
+        expect(first.likedUpdated, isTrue);
+        expect(first.playlistsUpdated, isTrue);
+        expect(cloud.liked.containsKey('song_a'), isTrue);
 
-      final localLikedAfter1 = await storage.getLikedSongs();
-      expect(
-        localLikedAfter1.map((s) => s.id).toSet(),
-        equals({'song_a', 'song_b'}),
-      );
+        final localLikedAfter1 = await storage.getLikedSongs();
+        expect(
+          localLikedAfter1.map((s) => s.id).toSet(),
+          equals({'song_a', 'song_b'}),
+        );
 
-      // Now unlike songB locally and re-sync -> cloud should mark songB deleted!
-      await storage.toggleLike(songB);
-      await repo.syncUser(uid: 'uid_123', email: 'user@example.com');
-      expect(cloud.liked['song_b']?.deleted, isTrue);
+        // Now unlike songB locally and re-sync -> cloud should mark songB deleted!
+        await storage.toggleLike(songB);
+        await repo.syncUser(uid: 'uid_123', email: 'user@example.com');
+        expect(cloud.liked['song_b']?.deleted, isTrue);
 
-      final localLikedAfter2 = await storage.getLikedSongs();
-      expect(localLikedAfter2.map((s) => s.id), equals(['song_a']));
-    });
+        final localLikedAfter2 = await storage.getLikedSongs();
+        expect(localLikedAfter2.map((s) => s.id), equals(['song_a']));
+      },
+    );
 
-    test('AudioPlayerViewModel blocks playback and emits authRequiredStream when signed out',
-        () async {
-      SharedPreferences.setMockInitialValues({});
-      bool signedIn = false;
-      final driver = _GateTestDriver();
-      final vm = AudioPlayerViewModel(
-        audioDriver: driver,
-        queueManager: QueueManager(),
-        audioRepository: _GateStubRepo(),
-        isAuthenticated: () => signedIn,
-      );
-      addTearDown(vm.dispose);
+    test(
+      'AudioPlayerViewModel blocks playback and emits authRequiredStream when signed out',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        bool signedIn = false;
+        final driver = _GateTestDriver();
+        final vm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: _GateStubRepo(),
+          isAuthenticated: () => signedIn,
+        );
+        addTearDown(vm.dispose);
 
-      int promptCount = 0;
-      final List<String?> promptedSongIds = [];
-      final sub = vm.authRequiredStream.listen((song) {
-        promptCount++;
-        promptedSongIds.add(song?.id);
-      });
-      addTearDown(sub.cancel);
+        int promptCount = 0;
+        final List<String?> promptedSongIds = [];
+        final sub = vm.authRequiredStream.listen((song) {
+          promptCount++;
+          promptedSongIds.add(song?.id);
+        });
+        addTearDown(sub.cancel);
 
-      await vm.playSong(songA);
-      await vm.playFromQueue([songB]);
-      await Future.microtask(() {});
+        await vm.playSong(songA);
+        await vm.playFromQueue([songB]);
+        await Future.microtask(() {});
 
-      expect(promptCount, equals(2));
-      expect(promptedSongIds, equals(['song_a', 'song_b']));
-      expect(driver.playedIds, isEmpty);
+        expect(promptCount, equals(2));
+        expect(promptedSongIds, equals(['song_a', 'song_b']));
+        expect(driver.playedIds, isEmpty);
 
-      signedIn = true;
-      await vm.playFromQueue([songB]);
-      expect(driver.playedIds, equals(['song_b']));
-    });
+        signedIn = true;
+        await vm.playFromQueue([songB]);
+        expect(driver.playedIds, equals(['song_b']));
+      },
+    );
   });
 }
 
@@ -314,27 +348,57 @@ class _GateStubRepo implements AudioRepository {
     String? artist,
     Duration? duration,
     String? videoId,
-  }) async =>
-      (plainLyrics: null, syncedLyrics: null);
+  }) async => (plainLyrics: null, syncedLyrics: null);
   @override
-  Future<List<SongModel>> generateAlgorithmicQueue({required SongModel seedSong, int limit = 50}) async => [];
+  Future<List<SongModel>> generateAlgorithmicQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async => [];
   @override
-  Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({required SongModel seedSong, int limit = 50}) async => [];
+  Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async => [];
   @override
-  Future<List<SongModel>> fetchProportionalWeightedKnownPool({required List<SongPlayStatsModel> topPlayedStats, int targetCount = 15}) async => [];
+  Future<List<SongModel>> fetchProportionalWeightedKnownPool({
+    required List<SongPlayStatsModel> topPlayedStats,
+    int targetCount = 15,
+  }) async => [];
   @override
-  Future<List<SongModel>> getRecommendations({String query = 'telugu', int limit = 15}) async => [];
+  Future<List<SongModel>> getRecommendations({
+    String query = 'telugu',
+    int limit = 15,
+  }) async => [];
   @override
-  Future<List<SongModel>> searchSongs(String query, {int limit = 20, int page = 1}) async => [];
+  Future<List<SongModel>> searchSongs(
+    String query, {
+    int limit = 20,
+    int page = 1,
+  }) async => [];
   @override
-  Future<List<AlbumModel>> searchAlbums(String query, {int limit = 15, int page = 1}) async => [];
+  Future<List<AlbumModel>> searchAlbums(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async => [];
   @override
-  Future<List<ArtistModel>> searchArtists(String query, {int limit = 15, int page = 1}) async => [];
+  Future<List<ArtistModel>> searchArtists(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async => [];
   @override
   Future<List<SongModel>> getAlbumDetails(String albumId) async => [];
   @override
-  Future<({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})> getArtistDetails(String artistId) async =>
-      (topSongs: const <SongModel>[], topAlbums: const <AlbumModel>[], followerCount: 0);
+  Future<
+    ({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})
+  >
+  getArtistDetails(String artistId) async => (
+    topSongs: const <SongModel>[],
+    topAlbums: const <AlbumModel>[],
+    followerCount: 0,
+  );
   @override
-  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async => null;
+  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async =>
+      null;
 }

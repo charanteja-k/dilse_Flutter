@@ -39,6 +39,16 @@ abstract class CloudSyncDatasource {
     required int nowMs,
   });
 
+  Future<({bool completed, Map<String, dynamic>? tasteProfile})>
+  fetchTasteOnboardingStatus(String uid);
+
+  Future<void> saveTasteOnboardingStatus(
+    String uid, {
+    required bool completed,
+    Map<String, dynamic>? tasteProfile,
+    required int updatedAtMs,
+  });
+
   Future<void> purgeUserData(String uid);
 }
 
@@ -85,9 +95,9 @@ class FirestoreSyncDatasourceImpl implements CloudSyncDatasource {
     required int sinceMs,
   }) async {
     final QuerySnapshot<Map<String, dynamic>> snap = sinceMs > 0
-        ? await _likedCol(uid)
-            .where('updatedAtMs', isGreaterThan: sinceMs)
-            .get()
+        ? await _likedCol(
+            uid,
+          ).where('updatedAtMs', isGreaterThan: sinceMs).get()
         : await _likedCol(uid).get();
 
     return snap.docs
@@ -123,9 +133,9 @@ class FirestoreSyncDatasourceImpl implements CloudSyncDatasource {
     required int sinceMs,
   }) async {
     final QuerySnapshot<Map<String, dynamic>> snap = sinceMs > 0
-        ? await _playlistsCol(uid)
-            .where('updatedAtMs', isGreaterThan: sinceMs)
-            .get()
+        ? await _playlistsCol(
+            uid,
+          ).where('updatedAtMs', isGreaterThan: sinceMs).get()
         : await _playlistsCol(uid).get();
 
     return snap.docs
@@ -161,9 +171,9 @@ class FirestoreSyncDatasourceImpl implements CloudSyncDatasource {
     required int sinceMs,
   }) async {
     final QuerySnapshot<Map<String, dynamic>> snap = sinceMs > 0
-        ? await _telemetryCol(uid)
-            .where('updatedAtMs', isGreaterThan: sinceMs)
-            .get()
+        ? await _telemetryCol(
+            uid,
+          ).where('updatedAtMs', isGreaterThan: sinceMs).get()
         : await _telemetryCol(uid).get();
 
     return snap.docs
@@ -196,14 +206,50 @@ class FirestoreSyncDatasourceImpl implements CloudSyncDatasource {
   }
 
   @override
+  Future<({bool completed, Map<String, dynamic>? tasteProfile})>
+  fetchTasteOnboardingStatus(String uid) async {
+    final snap = await _userDoc(uid).get();
+    final data = snap.data();
+    if (data == null) {
+      return (completed: false, tasteProfile: null);
+    }
+    final completed = data['tasteOnboardingCompleted'] == true;
+    final rawProfile = data['tasteProfile'];
+    final profile = rawProfile is Map
+        ? Map<String, dynamic>.from(rawProfile)
+        : null;
+    return (completed: completed, tasteProfile: profile);
+  }
+
+  @override
+  Future<void> saveTasteOnboardingStatus(
+    String uid, {
+    required bool completed,
+    Map<String, dynamic>? tasteProfile,
+    required int updatedAtMs,
+  }) async {
+    await _userDoc(uid).set({
+      'tasteOnboardingCompleted': completed,
+      'tasteProfile': ?tasteProfile,
+      'tasteUpdatedAtMs': updatedAtMs,
+      'updatedAtMs': updatedAtMs,
+    }, SetOptions(merge: true));
+  }
+
+  @override
   Future<void> purgeUserData(String uid) async {
-    for (final col in [_likedCol(uid), _playlistsCol(uid), _telemetryCol(uid)]) {
+    for (final col in [
+      _likedCol(uid),
+      _playlistsCol(uid),
+      _telemetryCol(uid),
+    ]) {
       final snap = await col.get();
       const chunkSize = 400;
       for (int i = 0; i < snap.docs.length; i += chunkSize) {
         final batch = firestore.batch();
-        final end =
-            (i + chunkSize < snap.docs.length) ? i + chunkSize : snap.docs.length;
+        final end = (i + chunkSize < snap.docs.length)
+            ? i + chunkSize
+            : snap.docs.length;
         for (final doc in snap.docs.sublist(i, end)) {
           batch.delete(doc.reference);
         }
