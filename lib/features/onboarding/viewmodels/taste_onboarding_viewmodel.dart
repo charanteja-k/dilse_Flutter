@@ -7,6 +7,7 @@ import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
 import '../../home/viewmodels/home_viewmodel.dart';
+import '../../search/data/datasources/curated_artists_catalog.dart';
 
 enum TasteAffinity { neutral, liked, loved, hidden }
 
@@ -535,16 +536,28 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     _safeNotify();
 
     try {
-      // Tier 1a: Batch catalog profile lookup
-      if (homeCatalogRepository != null) {
+      // Tier 0: Verified curated artist portraits (real 500x500 headshots)
+      for (final name in names) {
+        final verified = CuratedArtistsCatalog.verifiedImageUrlFor(name);
+        if (verified != null && verified.isNotEmpty) {
+          _resolvedArtistImages[name] = verified;
+        }
+      }
+
+      // Tier 1a: Batch catalog profile lookup for remaining artists
+      final pendingTier1 = names
+          .where((n) => (_resolvedArtistImages[n] ?? '').isEmpty)
+          .toList();
+      if (homeCatalogRepository != null && pendingTier1.isNotEmpty) {
         final profiles = await homeCatalogRepository!
-            .fetchArtistProfiles(names, limit: names.length)
+            .fetchArtistProfiles(pendingTier1, limit: pendingTier1.length)
             .catchError((_) => const <ArtistModel>[]);
         if (_isDisposed) return;
         for (final p in profiles) {
           final url = HomeViewModel.upgradeThumbnailUrl(p.thumbnailUrl);
-          if (_isValidImageUrl(url)) {
-            final matchName = names.firstWhere(
+          if (_isValidImageUrl(url) &&
+              PlaylistArtistFilter.isLegitimateArtistImage(url)) {
+            final matchName = pendingTier1.firstWhere(
               (seed) =>
                   p.name.toLowerCase().contains(seed.toLowerCase()) ||
                   seed.toLowerCase().contains(p.name.toLowerCase()),

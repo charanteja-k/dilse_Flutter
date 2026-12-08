@@ -1151,6 +1151,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     size: avatarDiameter,
                     radius: context.radius.full,
                     fallbackIcon: Icons.person_rounded,
+                    alignment: Alignment.topCenter,
                   ),
                   SizedBox(height: context.spacing.xs),
                   Text(
@@ -1316,6 +1317,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required double size,
     required double radius,
     IconData fallbackIcon = Icons.music_note_rounded,
+    AlignmentGeometry alignment = Alignment.center,
   }) {
     final upgradedUrl = HomeViewModel.upgradeThumbnailUrl(imageUrl);
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -1354,6 +1356,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 cacheHeight: cachePx,
                 filterQuality: FilterQuality.high,
                 fit: BoxFit.cover,
+                alignment: alignment,
                 loadingBuilder: (_, child, loadingProgress) {
                   if (loadingProgress == null) return child;
                   return buildMattePlaceholder();

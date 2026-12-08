@@ -500,7 +500,7 @@ class _EmptyPortraitCatalogRepo extends _StubCatalogRepo {
 void main() {
   group('Login Taste Onboarding & Personalization Engine', () {
     test(
-      'Artist portraits fall back to Tier 2 searchSongs 500x500 artwork when artist endpoints are empty',
+      'Artist portraits use verified /artists/ portraits for curated stars and Tier 2 fallback for uncataloged artists',
       () async {
         final vm = TasteOnboardingViewModel(
           homeCatalogRepository: _EmptyPortraitCatalogRepo(),
@@ -511,9 +511,20 @@ void main() {
         await vm.resolveVisibleArtistPortraits();
         final first = vm.visibleArtists.first;
         final url = vm.portraitUrlFor(first.name);
-        expect(url, isNotNull);
-        expect(url, contains('/song/'));
+        expect(url, contains('/artists/'));
         expect(url, contains('500x500'));
+
+        // Uncataloged artist still falls back to Tier 2 searchSongs when artist APIs return empty
+        vm.tapArtist(
+          'Indie Ghost',
+          seed: const TasteArtistSeed(
+            name: 'Indie Ghost',
+            languages: ['english'],
+            genreIds: [],
+          ),
+        );
+        await vm.resolveVisibleArtistPortraits();
+        expect(vm.portraitUrlFor('Indie Ghost'), contains('/song/'));
       },
     );
 

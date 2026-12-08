@@ -17,6 +17,7 @@ import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
+import '../../search/data/datasources/curated_artists_catalog.dart';
 
 /// Pure immutable city option mapping a user-selectable music city to its
 /// emblem landmark tag and primary/secondary language profile.
@@ -427,14 +428,14 @@ class HomeViewModel extends ChangeNotifier {
     List<SongModel> likedSongs,
   ) {
     final scores = <String, double>{};
+    final displayByKey = <String, String>{};
 
     void addCredits(String rawArtist, double weight) {
-      for (final part in rawArtist.split(
-        RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false),
-      )) {
-        final name = part.trim();
-        if (name.length < 2 || name.toLowerCase() == 'unknown artist') continue;
-        scores[name] = (scores[name] ?? 0.0) + weight;
+      for (final clean in PlaylistArtistFilter.extractArtistNames(rawArtist)) {
+        final key = PlaylistArtistFilter.canonicalKey(clean);
+        if (key.isEmpty) continue;
+        displayByKey.putIfAbsent(key, () => clean);
+        scores[key] = (scores[key] ?? 0.0) + weight;
       }
     }
 
@@ -447,7 +448,7 @@ class HomeViewModel extends ChangeNotifier {
 
     final ranked = scores.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    return ranked.map((e) => e.key).take(8).toList();
+    return ranked.map((e) => displayByKey[e.key] ?? e.key).take(8).toList();
   }
 
   Future<void> loadHomeFeed() async {
@@ -1240,6 +1241,25 @@ class HomeViewModel extends ChangeNotifier {
     return dedupAndCap(interleaved, cap: 12);
   }
 
+  /// Normalizes an [ArtistModel] so Home/Profile artist chips always carry
+  /// legitimate artist portraits (never song/album artwork or silhouette defaults).
+  ArtistModel _withLegitimatePortrait(ArtistModel raw) {
+    final normalizedName =
+        PlaylistArtistFilter.normalizeArtistName(raw.name) ?? raw.name.trim();
+    final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
+      raw.thumbnailUrl,
+    );
+    final legitimateUrl = PlaylistArtistFilter.isLegitimateArtistImage(upgraded)
+        ? upgraded
+        : (CuratedArtistsCatalog.verifiedImageUrlFor(normalizedName) ?? '');
+    return ArtistModel(
+      id: raw.id,
+      name: normalizedName,
+      role: raw.role,
+      thumbnailUrl: legitimateUrl,
+    );
+  }
+
   Future<List<ArtistModel>> _resolveRegionalArtists({
     required List<String> topArtists,
     required List<ArtistModel> warmArtists,
@@ -1248,16 +1268,18 @@ class HomeViewModel extends ChangeNotifier {
   }) async {
     const maxArtists = 8;
     if (topArtists.length >= 3 && warmArtists.length >= maxArtists) {
-      return warmArtists.take(maxArtists).toList();
+      return warmArtists.take(maxArtists).map(_withLegitimatePortrait).toList();
     }
 
     final out = <ArtistModel>[];
     final seenNames = <String>{};
     final seenIds = <String>{};
 
-    for (final artist in warmArtists) {
+    for (final rawArtist in warmArtists) {
+      final artist = _withLegitimatePortrait(rawArtist);
       final norm = artist.name.trim().toLowerCase();
       if (norm.isEmpty ||
+          PlaylistArtistFilter.isNoiseOrLabel(artist.name) ||
           !seenNames.add(norm) ||
           (artist.id.isNotEmpty && !seenIds.add(artist.id))) {
         continue;
@@ -1270,26 +1292,12 @@ class HomeViewModel extends ChangeNotifier {
       return out;
     }
 
-    // Extract distinct regional primary artist seeds from charts & featured albums
+    // Extract clean primary artist seeds from charts & featured albums (images
+    // MUST come strictly from artist profiles or curated portraits — never song covers).
     final seedNames = <String>[];
-    final fallbackThumbByNorm = <String, String>{};
-    final excluded = <String>{
-      'unknown artist',
-      'various artists',
-      'dilse artist',
-      'unknown',
-    };
-
-    void collectArtistString(String raw, String thumb) {
-      for (final part in raw.split(
-        RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false),
-      )) {
-        final name = part.trim();
+    void collectArtistString(String raw) {
+      for (final name in PlaylistArtistFilter.extractArtistNames(raw)) {
         final norm = name.toLowerCase();
-        if (name.length < 2 || excluded.contains(norm)) continue;
-        if (thumb.isNotEmpty && !fallbackThumbByNorm.containsKey(norm)) {
-          fallbackThumbByNorm[norm] = upgradeThumbnailUrl(thumb);
-        }
         if (seenNames.add(norm)) {
           seedNames.add(name);
         }
@@ -1297,12 +1305,12 @@ class HomeViewModel extends ChangeNotifier {
     }
 
     for (final song in charts) {
-      collectArtistString(song.artist, song.thumbnailUrl);
+      collectArtistString(song.artist);
       if (seedNames.length >= maxArtists * 2) break;
     }
     if (seedNames.length < maxArtists) {
       for (final album in albums) {
-        collectArtistString(album.artist, album.thumbnailUrl);
+        collectArtistString(album.artist);
         if (seedNames.length >= maxArtists * 2) break;
       }
     }
@@ -1322,38 +1330,30 @@ class HomeViewModel extends ChangeNotifier {
     final addedNorms = <String>{
       for (final a in out) a.name.trim().toLowerCase(),
     };
-    for (final artist in enriched) {
+    for (final rawArtist in enriched) {
+      final artist = _withLegitimatePortrait(rawArtist);
       final norm = artist.name.trim().toLowerCase();
       if (norm.isEmpty ||
-          excluded.contains(norm) ||
+          PlaylistArtistFilter.isNoiseOrLabel(artist.name) ||
           !addedNorms.add(norm) ||
           (artist.id.isNotEmpty && !seenIds.add(artist.id))) {
         continue;
       }
-      final fallbackThumb = fallbackThumbByNorm[norm] ?? '';
-      out.add(
-        artist.thumbnailUrl.trim().isNotEmpty || fallbackThumb.isEmpty
-            ? artist
-            : ArtistModel(
-                id: artist.id,
-                name: artist.name,
-                role: artist.role,
-                thumbnailUrl: fallbackThumb,
-              ),
-      );
+      out.add(artist);
       if (out.length >= maxArtists) return out;
     }
 
-    // Zero-extra-network backfill from regional chart/album artists if profile search was sparse
+    // Verified catalog portrait backfill (never falling back to song thumbnails)
     for (final name in seedNames) {
       final norm = name.trim().toLowerCase();
       if (!addedNorms.add(norm)) continue;
+      final curated = CuratedArtistsCatalog.findByName(name);
       out.add(
         ArtistModel(
-          id: 'seed_${norm.replaceAll(RegExp(r'\s+'), '_')}',
-          name: name,
-          role: 'Artist',
-          thumbnailUrl: fallbackThumbByNorm[norm] ?? '',
+          id: curated?.id ?? 'seed_${norm.replaceAll(RegExp(r'\s+'), '_')}',
+          name: curated?.name ?? name,
+          role: curated?.genre ?? 'Artist',
+          thumbnailUrl: curated?.imageUrl ?? '',
         ),
       );
       if (out.length >= maxArtists) break;

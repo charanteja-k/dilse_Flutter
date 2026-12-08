@@ -1,4 +1,5 @@
 import 'package:meta/meta.dart';
+import '../../features/search/data/datasources/curated_artists_catalog.dart';
 
 /// Pure immutable domain model representing an Artist.
 /// Zero Flutter UI dependencies (strictly adheres to AGENTS.md Invariant 3).
@@ -17,12 +18,12 @@ class ArtistModel {
   });
 
   factory ArtistModel.fromJson(Map<String, dynamic> json) {
-    String cleanArt = (json['image'] ?? '').toString();
-    if (cleanArt.contains('150x150')) {
-      cleanArt = cleanArt.replaceAll('150x150', '500x500');
-    } else if (cleanArt.contains('50x50')) {
-      cleanArt = cleanArt.replaceAll('50x50', '500x500');
-    }
+    final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
+      (json['image'] ?? json['thumbnailUrl'] ?? '').toString(),
+    );
+    final cleanArt = PlaylistArtistFilter.isLegitimateArtistImage(upgraded)
+        ? upgraded
+        : '';
 
     return ArtistModel(
       id: (json['id'] ?? '').toString(),

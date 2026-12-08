@@ -535,6 +535,46 @@ class _StubUpdateRepository implements UpdateRepository {
   Future<bool> openExternalUrl(String url) async => false;
 }
 
+class _PollutedArtistCloudflareDatasource extends _FakeCloudflareDatasource {
+  @override
+  Future<List<ArtistModel>> searchArtists(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async {
+    if (query.toLowerCase().contains('anirudh')) {
+      return const [
+        ArtistModel(
+          id: '596989',
+          name: 'Anirudh Ravichander Feat. Dhanush',
+          role: 'Artist',
+          thumbnailUrl:
+              'https://c.saavncdn.com/259/Ethir-Neechal-2012-50x50.jpg',
+        ),
+        ArtistModel(
+          id: '455663',
+          name: 'Anirudh Ravichander',
+          role: 'Artist',
+          thumbnailUrl:
+              'https://c.saavncdn.com/artists/Anirudh_Ravichander_003_20260121134149_50x50.jpg',
+        ),
+      ];
+    }
+    if (query.toLowerCase().contains('indie')) {
+      return const [
+        ArtistModel(
+          id: 'ind_1',
+          name: 'Indie Voice',
+          role: 'Artist',
+          thumbnailUrl:
+              'https://www.jiosaavn.com/_i/3.0/artist-default-music.png',
+        ),
+      ];
+    }
+    return super.searchArtists(query, limit: limit, page: page);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -650,6 +690,41 @@ void main() {
 
         expect(albums.length, equals(8));
         expect(profiles.length, equals(8));
+      },
+    );
+
+    test(
+      'fetchArtistProfiles picks legitimate /artists/ portrait over song cover & rejects artist-default placeholders',
+      () async {
+        final fakeDs = _PollutedArtistCloudflareDatasource();
+        final repo = HomeCatalogRepositoryImpl(
+          client: http.Client(),
+          cloudflareDatasource: fakeDs,
+        );
+
+        final profiles = await repo.fetchArtistProfiles([
+          'T-Series',
+          'dsp',
+          'Anirudh',
+          'Indie Voice',
+        ], limit: 8);
+
+        // Record label rejected; alias normalized
+        final names = profiles.map((p) => p.name).toList();
+        expect(names, isNot(contains('T-Series')));
+        expect(names, contains('Devi Sri Prasad'));
+        expect(names, contains('Anirudh Ravichander'));
+
+        // Legitimate /artists/ 500x500 headshot chosen over numbered song cover
+        final anirudh = profiles.firstWhere(
+          (p) => p.name == 'Anirudh Ravichander',
+        );
+        expect(anirudh.thumbnailUrl, contains('/artists/'));
+        expect(anirudh.thumbnailUrl, contains('500x500'));
+
+        // artist-default / song cover for non-catalog artist is NOT treated as legitimate photo
+        final indie = profiles.firstWhere((p) => p.name == 'Indie Voice');
+        expect(indie.thumbnailUrl, isEmpty);
       },
     );
   });

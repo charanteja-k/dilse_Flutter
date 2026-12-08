@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import '../../core/constants/api_endpoints.dart';
 import '../../core/services/queue_calibrator.dart';
+import '../../features/search/data/datasources/curated_artists_catalog.dart';
 import '../datasources/remote/cloudflare_edge_datasource.dart';
 import '../models/album_model.dart';
 import '../models/artist_model.dart';
@@ -486,30 +487,114 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     List<String> artistNames, {
     int limit = 8,
   }) async {
-    final targets = (artistNames.isNotEmpty ? artistNames : _fallbackTopArtists)
-        .where((a) => a.trim().isNotEmpty)
-        .take(limit)
-        .toList();
+    final normalizedTargets = <String>[];
+    final seenTargetKeys = <String>{};
+    final source = artistNames.isNotEmpty ? artistNames : _fallbackTopArtists;
+    for (final raw in source) {
+      final cleaned =
+          PlaylistArtistFilter.normalizeArtistName(raw) ?? raw.trim();
+      final key = PlaylistArtistFilter.canonicalKey(cleaned);
+      if (cleaned.isEmpty ||
+          key.isEmpty ||
+          PlaylistArtistFilter.isNoiseOrLabel(cleaned) ||
+          !seenTargetKeys.add(key)) {
+        continue;
+      }
+      normalizedTargets.add(cleaned);
+      if (normalizedTargets.length >= limit) break;
+    }
 
     final results = await Future.wait(
-      targets.map(
+      normalizedTargets.map(
         (artist) => cloudflareDatasource
-            .searchArtists(artist, limit: 1)
+            .searchArtists(artist, limit: 5)
             .catchError((_) => const <ArtistModel>[]),
       ),
     );
 
     final seenIds = <String>{};
+    final seenKeys = <String>{};
     final artists = <ArtistModel>[];
-    for (final list in results) {
-      if (list.isEmpty) continue;
-      final artist = list.first;
-      if (artist.id.isEmpty ||
-          artist.name.trim().isEmpty ||
-          !seenIds.add(artist.id)) {
-        continue;
+    for (var i = 0; i < normalizedTargets.length; i++) {
+      final queryName = normalizedTargets[i];
+      final queryKey = PlaylistArtistFilter.canonicalKey(queryName);
+      final candidates = results[i];
+      final curated = CuratedArtistsCatalog.findByName(queryName);
+
+      ArtistModel? best;
+      var bestScore = -1;
+      for (final candidate in candidates) {
+        final candName = _cleanHtml(candidate.name).trim();
+        if (candName.isEmpty || PlaylistArtistFilter.isNoiseOrLabel(candName)) {
+          continue;
+        }
+        final candKey = PlaylistArtistFilter.canonicalKey(candName);
+        final upgradedUrl = PlaylistArtistFilter.upgradeArtistImageUrl(
+          candidate.thumbnailUrl,
+        );
+        final isLegit = PlaylistArtistFilter.isLegitimateArtistImage(
+          upgradedUrl,
+        );
+        final isArtistPath = upgradedUrl.toLowerCase().contains('/artists/');
+        final isCollab = RegExp(
+          r'feat\.|ft\.|&|,',
+          caseSensitive: false,
+        ).hasMatch(candName);
+
+        var score = 0;
+        if (candKey == queryKey) {
+          score += 100;
+        } else if (!isCollab &&
+            (candKey.startsWith(queryKey) || queryKey.startsWith(candKey))) {
+          score += 45;
+        } else if (candKey.contains(queryKey)) {
+          score += 15;
+        }
+        if (isLegit) score += 60;
+        if (isArtistPath) score += 30;
+        if (isCollab) score -= 25;
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = ArtistModel(
+            id: candidate.id,
+            name: candName,
+            role: candidate.role,
+            thumbnailUrl: isLegit ? upgradedUrl : '',
+          );
+        }
       }
-      artists.add(artist);
+
+      if (best != null &&
+          best.id.isNotEmpty &&
+          seenIds.add(best.id) &&
+          seenKeys.add(PlaylistArtistFilter.canonicalKey(best.name))) {
+        final verifiedThumb =
+            PlaylistArtistFilter.isLegitimateArtistImage(best.thumbnailUrl)
+            ? best.thumbnailUrl
+            : (curated?.imageUrl ?? '');
+        artists.add(
+          ArtistModel(
+            id: best.id,
+            name: curated?.name ?? best.name,
+            role: best.role.isNotEmpty
+                ? best.role
+                : (curated?.genre ?? 'Artist'),
+            thumbnailUrl: verifiedThumb,
+          ),
+        );
+      } else if (curated != null &&
+          seenIds.add(curated.id) &&
+          seenKeys.add(queryKey)) {
+        artists.add(
+          ArtistModel(
+            id: curated.id,
+            name: curated.name,
+            role: curated.genre,
+            thumbnailUrl: curated.imageUrl,
+          ),
+        );
+      }
       if (artists.length >= limit) break;
     }
 
