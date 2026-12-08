@@ -6,6 +6,8 @@ import '../../../data/models/song_model.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
+import '../../artists/data/services/artist_image_resolver.dart';
+import '../../artists/data/services/artist_personalization_service.dart';
 import '../../home/viewmodels/home_viewmodel.dart';
 import '../../search/data/datasources/curated_artists_catalog.dart';
 
@@ -33,6 +35,8 @@ class MixPreviewCard {
 class TasteOnboardingViewModel extends ChangeNotifier {
   final HomeCatalogRepository? homeCatalogRepository;
   final AudioRepository? audioRepository;
+  final ArtistImageResolver? artistImageResolver;
+  final ArtistPersonalizationService? artistPersonalizationService;
 
   int _currentStep = 0;
   static const int totalSteps = 4;
@@ -69,6 +73,8 @@ class TasteOnboardingViewModel extends ChangeNotifier {
   TasteOnboardingViewModel({
     this.homeCatalogRepository,
     this.audioRepository,
+    this.artistImageResolver,
+    this.artistPersonalizationService,
     String? initialCityId,
     List<String> initialLanguages = const [],
   }) {
@@ -536,11 +542,40 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     _safeNotify();
 
     try {
-      // Tier 0: Verified curated artist portraits (real 500x500 headshots)
+      // Tier 0: Verified curated + persisted ArtistImageResolver portraits
       for (final name in names) {
+        final resolverCached =
+            artistImageResolver?.getCachedPortraitOrEmpty(name) ?? '';
+        if (resolverCached.isNotEmpty) {
+          _resolvedArtistImages[name] = resolverCached;
+          continue;
+        }
         final verified = CuratedArtistsCatalog.verifiedImageUrlFor(name);
         if (verified != null && verified.isNotEmpty) {
           _resolvedArtistImages[name] = verified;
+        }
+      }
+
+      // Also attempt Tier 3 direct JioSaavn resolver for missing non-catalog artists
+      if (artistImageResolver != null) {
+        final missingForResolver = names
+            .where((n) => (_resolvedArtistImages[n] ?? '').isEmpty)
+            .toList();
+        if (missingForResolver.isNotEmpty) {
+          await Future.wait(
+            missingForResolver.map((n) async {
+              final resolved = await artistImageResolver!.resolveArtistImage(
+                n,
+                useInitialsFallback: false,
+              );
+              if (!_isDisposed &&
+                  resolved.isNotEmpty &&
+                  PlaylistArtistFilter.isLegitimateArtistImage(resolved)) {
+                _resolvedArtistImages[n] = resolved;
+              }
+            }),
+          );
+          if (_isDisposed) return;
         }
       }
 

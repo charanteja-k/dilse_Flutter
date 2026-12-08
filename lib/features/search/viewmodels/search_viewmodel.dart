@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../data/datasources/local/play_telemetry_datasource.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/models/song_play_stats_model.dart';
+import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
+import '../../artists/data/services/artist_image_resolver.dart';
+import '../../artists/data/services/artist_personalization_service.dart';
 import '../data/datasources/curated_artists_catalog.dart';
 import '../domain/entities/search_category.dart';
 import '../domain/usecases/get_dynamic_artists_usecase.dart';
@@ -36,6 +40,8 @@ class SearchViewModel extends ChangeNotifier {
   final StorageDatasource? storageDatasource;
   final PlayTelemetryDatasource? telemetryDatasource;
   final HomeCatalogRepository? homeCatalogRepository;
+  final ArtistImageResolver? artistImageResolver;
+  final ArtistPersonalizationService? artistPersonalizationService;
   final GetDynamicArtistsUseCase dynamicArtistsUseCase;
 
   SearchViewModel({
@@ -43,9 +49,15 @@ class SearchViewModel extends ChangeNotifier {
     this.storageDatasource,
     this.telemetryDatasource,
     this.homeCatalogRepository,
+    this.artistImageResolver,
+    this.artistPersonalizationService,
     this.dynamicArtistsUseCase = const GetDynamicArtistsUseCase(),
   }) {
     _dynamicArtists = dynamicArtistsUseCase.execute();
+    artistPersonalizationService?.addListener(_onPersonalizationUpdated);
+    if (artistPersonalizationService == null) {
+      artistImageResolver?.addListener(_onPersonalizationUpdated);
+    }
   }
 
   String _query = '';
@@ -137,8 +149,41 @@ class SearchViewModel extends ChangeNotifier {
     return list.sublist(1);
   }
 
+  List<SongPlayStatsModel> _lastStats = const [];
+  List<SongModel> _lastLiked = const [];
+  List<SongModel> _lastHistory = const [];
+  List<String> _lastPreferredLanguages = const [];
+
   void _safeNotify() {
     if (!_isDisposed) notifyListeners();
+  }
+
+  void _onPersonalizationUpdated() {
+    if (_isDisposed) return;
+    if (artistPersonalizationService != null) {
+      _dynamicArtists = artistPersonalizationService!
+          .buildCurrentDynamicArtists(
+            preferredLanguagesOverride: _lastPreferredLanguages.isNotEmpty
+                ? _lastPreferredLanguages
+                : null,
+            stats: _lastStats,
+            likedSongs: _lastLiked,
+            listeningHistory: _lastHistory,
+          );
+    } else if (artistImageResolver != null) {
+      final mergedPortraits = <String, String>{
+        ..._resolvedUserArtistPortraits,
+        ...artistImageResolver!.verifiedPortraitSnapshot,
+      };
+      _dynamicArtists = dynamicArtistsUseCase.execute(
+        telemetryStats: _lastStats,
+        likedSongs: _lastLiked,
+        listeningHistory: _lastHistory,
+        preferredLanguages: _lastPreferredLanguages,
+        resolvedPortraits: mergedPortraits,
+      );
+    }
+    _safeNotify();
   }
 
   void setBrowseTabIndex(int index) {
@@ -164,6 +209,7 @@ class SearchViewModel extends ChangeNotifier {
     List<String> preferredLanguages = const [],
   }) async {
     _isLoadingDynamicArtists = true;
+    _lastPreferredLanguages = preferredLanguages;
     _safeNotify();
 
     try {
@@ -179,13 +225,54 @@ class SearchViewModel extends ChangeNotifier {
       final stats = results[0] as List<SongPlayStatsModel>;
       final liked = results[1] as List<SongModel>;
       final history = results[2] as List<SongModel>;
+      _lastStats = stats;
+      _lastLiked = liked;
+      _lastHistory = history;
 
+      if (artistPersonalizationService != null) {
+        _dynamicArtists = await artistPersonalizationService!.getDynamicArtists(
+          preferredLanguagesOverride: preferredLanguages.isNotEmpty
+              ? preferredLanguages
+              : null,
+          statsOverride: stats,
+          likedOverride: liked,
+          historyOverride: history,
+        );
+        if (_isDisposed) return;
+        _isLoadingDynamicArtists = false;
+        _safeNotify();
+        return;
+      }
+
+      List<String> onboardingFavs = const [];
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        onboardingFavs =
+            prefs.getStringList(
+              ArtistPersonalizationService.onboardingFavoriteArtistsPrefKey,
+            ) ??
+            const [];
+        if (onboardingFavs.isEmpty) {
+          final profile = TasteProfile.tryDecode(
+            prefs.getString(ArtistPersonalizationService.tasteProfilePrefKey),
+          );
+          if (profile != null) {
+            onboardingFavs = [...profile.lovedArtists, ...profile.likedArtists];
+          }
+        }
+      } catch (_) {}
+
+      final mergedPortraits = <String, String>{
+        ...?artistImageResolver?.verifiedPortraitSnapshot,
+        ..._resolvedUserArtistPortraits,
+      };
       _dynamicArtists = dynamicArtistsUseCase.execute(
+        onboardingFavoriteArtists: onboardingFavs,
         telemetryStats: stats,
         likedSongs: liked,
         listeningHistory: history,
         preferredLanguages: preferredLanguages,
-        resolvedPortraits: _resolvedUserArtistPortraits,
+        resolvedPortraits: mergedPortraits,
       );
       _isLoadingDynamicArtists = false;
       _safeNotify();
@@ -193,6 +280,7 @@ class SearchViewModel extends ChangeNotifier {
       if (!kIsWeb) {
         unawaited(
           _resolveMissingUserArtistPortraits(
+            onboardingFavorites: onboardingFavs,
             stats: stats,
             liked: liked,
             history: history,
@@ -207,6 +295,7 @@ class SearchViewModel extends ChangeNotifier {
   }
 
   Future<void> _resolveMissingUserArtistPortraits({
+    List<String> onboardingFavorites = const [],
     required List<SongPlayStatsModel> stats,
     required List<SongModel> liked,
     required List<SongModel> history,
@@ -228,6 +317,20 @@ class SearchViewModel extends ChangeNotifier {
       final key = PlaylistArtistFilter.canonicalKey(artist.name);
       if (key.isEmpty || !_attemptedUserArtistPortraits.add(key)) continue;
 
+      if (artistImageResolver != null) {
+        final resolved = await artistImageResolver!.resolveArtistImage(
+          artist.name,
+          useInitialsFallback: false,
+        );
+        if (_isDisposed) return;
+        if (resolved.isNotEmpty &&
+            PlaylistArtistFilter.isLegitimateArtistImage(resolved)) {
+          _resolvedUserArtistPortraits[key] = resolved;
+          updatedAny = true;
+          continue;
+        }
+      }
+
       try {
         final candidates = await audioRepository
             .searchArtists(artist.name, limit: 5)
@@ -248,6 +351,7 @@ class SearchViewModel extends ChangeNotifier {
 
     if (updatedAny && !_isDisposed) {
       _dynamicArtists = dynamicArtistsUseCase.execute(
+        onboardingFavoriteArtists: onboardingFavorites,
         telemetryStats: stats,
         likedSongs: liked,
         listeningHistory: history,
@@ -472,6 +576,10 @@ class SearchViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    artistPersonalizationService?.removeListener(_onPersonalizationUpdated);
+    if (artistPersonalizationService == null) {
+      artistImageResolver?.removeListener(_onPersonalizationUpdated);
+    }
     _debounceTimer?.cancel();
     super.dispose();
   }

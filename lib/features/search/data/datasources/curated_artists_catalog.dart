@@ -1,4 +1,5 @@
 import 'package:meta/meta.dart';
+import '../../../artists/domain/utils/artist_name_normalizer.dart';
 
 /// Verified catalog entry holding a real 500x500 artist portrait URL, genre tag,
 /// language affinity, and editorial badge.
@@ -27,97 +28,29 @@ class CuratedArtistEntry {
 class PlaylistArtistFilter {
   PlaylistArtistFilter._();
 
-  static final RegExp _noisePattern = RegExp(
-    r'\b(t[\s\-]?series|aditya\s*music|sony\s*music|zee\s*music|saregama|'
-    r'lahari\s*music|tips\s*official|yrf|eros\s*now|speed\s*records|'
-    r'white\s*hill|geet\s*mp3|think\s*music|junglee\s*music|lyrical|'
-    r'jukebox|remix|full\s*song|karaoke|promo|teaser|unknown\s*artist|'
-    r'various\s*artists|dilse\s*artist|soundtrack|motion\s*picture)\b',
-    caseSensitive: false,
-  );
-
   static final RegExp _numberedSaavnCoverPattern = RegExp(
     r'^https?://[^/]*saavncdn\.com/\d+/',
     caseSensitive: false,
   );
 
-  static const Map<String, String> _aliases = {
-    'dsp': 'Devi Sri Prasad',
-    'devi sri prasad': 'Devi Sri Prasad',
-    'arr': 'A.R. Rahman',
-    'ar rahman': 'A.R. Rahman',
-    'a r rahman': 'A.R. Rahman',
-    'a. r. rahman': 'A.R. Rahman',
-    'spb': 'S.P. Balasubrahmanyam',
-    's p balasubrahmanyam': 'S.P. Balasubrahmanyam',
-    's. p. balasubrahmanyam': 'S.P. Balasubrahmanyam',
-    'anirudh': 'Anirudh Ravichander',
-    'arijit': 'Arijit Singh',
-    'yuvan': 'Yuvan Shankar Raja',
-    'u1': 'Yuvan Shankar Raja',
-    'gv prakash': 'G.V. Prakash Kumar',
-    'g v prakash kumar': 'G.V. Prakash Kumar',
-    'g. v. prakash kumar': 'G.V. Prakash Kumar',
-    'thaman': 'Thaman S',
-    's thaman': 'Thaman S',
-    'ss thaman': 'Thaman S',
-    'kj yesudas': 'K.J. Yesudas',
-    'k. j. yesudas': 'K.J. Yesudas',
-    'ks chithra': 'K.S. Chithra',
-    'k. s. chithra': 'K.S. Chithra',
-    'chitra': 'K.S. Chithra',
-    'vishal & shekhar': 'Vishal-Shekhar',
-    'vishal shekhar': 'Vishal-Shekhar',
-    'chinmayi sripada': 'Chinmayi',
-  };
-
   /// Splits raw credit strings (`"Sid Sriram, Anirudh Ravichander feat. X"`).
-  static List<String> extractArtistNames(String raw) {
-    final cleaned = raw.trim();
-    if (cleaned.isEmpty) return const [];
-    final out = <String>[];
-    final seen = <String>{};
-    for (final part in cleaned.split(
-      RegExp(r'[,&|/]|feat\.|ft\.|with\b', caseSensitive: false),
-    )) {
-      final candidate = normalizeArtistName(part);
-      if (candidate == null) continue;
-      final key = canonicalKey(candidate);
-      if (key.isNotEmpty && seen.add(key)) {
-        out.add(candidate);
-      }
-    }
-    return out;
-  }
+  static List<String> extractArtistNames(String raw) =>
+      ArtistNameNormalizer.extractCleanArtists(
+        raw,
+        catalogMatcher: (c) => CuratedArtistsCatalog.findByName(c)?.name,
+      );
 
-  static bool isNoiseOrLabel(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.length < 3 || trimmed.length > 35) return true;
-    if (_noisePattern.hasMatch(trimmed)) return true;
-    return false;
-  }
+  static bool isNoiseOrLabel(String raw) =>
+      !ArtistNameNormalizer.isValidArtistName(raw);
 
-  static String? normalizeArtistName(String raw) {
-    final collapsed = raw
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .replaceAll('&amp;', '&')
-        .trim();
-    if (isNoiseOrLabel(collapsed)) return null;
-
-    final aliasKey = collapsed
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9\s&]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    final aliased = _aliases[aliasKey];
-    if (aliased != null) return aliased;
-
-    final catalogHit = CuratedArtistsCatalog.findByName(collapsed);
-    return catalogHit?.name ?? collapsed;
-  }
+  static String? normalizeArtistName(String raw) =>
+      ArtistNameNormalizer.resolveCanonicalName(
+        raw,
+        catalogMatcher: (c) => CuratedArtistsCatalog.findByName(c)?.name,
+      );
 
   static String canonicalKey(String name) =>
-      name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '').trim();
+      ArtistNameNormalizer.canonicalKey(name);
 
   static String upgradeArtistImageUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
@@ -215,6 +148,24 @@ class CuratedArtistsCatalog {
           'https://c.saavncdn.com/artists/Chinmayi_Sripada_002_20241206081603_500x500.jpg',
       language: 'telugu',
       defaultBadge: 'ACOUSTIC',
+    ),
+    CuratedArtistEntry(
+      id: '813721',
+      name: 'M.M. Keeravaani',
+      genre: 'Tollywood Epic • Classical',
+      imageUrl:
+          'https://c.saavncdn.com/artists/M__M__Keeravani_002_20240129101710_500x500.jpg',
+      language: 'telugu',
+      defaultBadge: 'MAESTRO',
+    ),
+    CuratedArtistEntry(
+      id: '457536',
+      name: 'Ilaiyaraaja',
+      genre: 'Golden Classics • Maestro',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Ilaiyaraaja_001_20251020081419_500x500.jpg',
+      language: 'tamil',
+      defaultBadge: 'LEGEND',
     ),
 
     // Tamil Icons

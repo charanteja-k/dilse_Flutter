@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
+import '../../artists/data/services/artist_image_resolver.dart';
+import '../../artists/data/services/artist_personalization_service.dart';
 import '../../auth/viewmodels/auth_viewmodel.dart';
 import '../../home/viewmodels/home_viewmodel.dart';
 import '../../home/views/city_selector_sheet.dart';
@@ -30,11 +32,19 @@ class TasteOnboardingScreen extends StatelessWidget {
     final homeVm = context.read<HomeViewModel?>();
     HomeCatalogRepository? homeCatalog;
     AudioRepository? audioRepo;
+    ArtistImageResolver? artistResolver;
+    ArtistPersonalizationService? personalizationService;
     try {
       homeCatalog = context.read<HomeCatalogRepository?>();
     } catch (_) {}
     try {
       audioRepo = context.read<AudioRepository?>();
+    } catch (_) {}
+    try {
+      artistResolver = context.read<ArtistImageResolver?>();
+    } catch (_) {}
+    try {
+      personalizationService = context.read<ArtistPersonalizationService?>();
     } catch (_) {}
 
     return ChangeNotifierProvider<TasteOnboardingViewModel>(
@@ -42,6 +52,8 @@ class TasteOnboardingScreen extends StatelessWidget {
           TasteOnboardingViewModel(
               homeCatalogRepository: homeCatalog,
               audioRepository: audioRepo,
+              artistImageResolver: artistResolver,
+              artistPersonalizationService: personalizationService,
               initialCityId: homeVm?.activeCityId,
               initialLanguages:
                   homeVm?.preferredLanguages ?? const ['telugu', 'hindi'],
@@ -93,6 +105,15 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
       final homeVm = context.read<HomeViewModel?>();
       final authVm = context.read<AuthViewModel?>();
       final profile = vm.buildProfile();
+      ArtistPersonalizationService? personalizationService;
+      try {
+        personalizationService = context.read<ArtistPersonalizationService?>();
+      } catch (_) {}
+      if (personalizationService != null) {
+        await personalizationService.syncFromTasteProfile(profile);
+      } else {
+        await vm.artistPersonalizationService?.syncFromTasteProfile(profile);
+      }
       if (homeVm != null) {
         await homeVm.applyTasteOnboarding(profile);
       }

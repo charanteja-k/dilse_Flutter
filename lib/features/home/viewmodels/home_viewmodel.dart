@@ -17,6 +17,8 @@ import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
+import '../../artists/data/services/artist_image_resolver.dart';
+import '../../artists/data/services/artist_personalization_service.dart';
 import '../../search/data/datasources/curated_artists_catalog.dart';
 
 /// Pure immutable city option mapping a user-selectable music city to its
@@ -107,6 +109,8 @@ class HomeViewModel extends ChangeNotifier {
   final StorageDatasource? storageDatasource;
   final PlayTelemetryDatasource? telemetryDatasource;
   final Locale Function()? localeProvider;
+  final ArtistImageResolver? artistImageResolver;
+  final ArtistPersonalizationService? artistPersonalizationService;
 
   int _selectedMoodIndex = 0;
   bool _isLoading = false;
@@ -147,6 +151,8 @@ class HomeViewModel extends ChangeNotifier {
     this.storageDatasource,
     this.telemetryDatasource,
     this.localeProvider,
+    this.artistImageResolver,
+    this.artistPersonalizationService,
   }) : _circadianContext = CircadianContext.fromHour(
          DateTime.now().hour,
          primaryLanguage: 'Mix',
@@ -155,6 +161,36 @@ class HomeViewModel extends ChangeNotifier {
       _resolveDeviceLocale(),
       utcOffset: localeProvider == null ? DateTime.now().timeZoneOffset : null,
     );
+    artistImageResolver?.addListener(_onArtistResolverUpdated);
+  }
+
+  void _onArtistResolverUpdated() {
+    if (_isDisposed ||
+        artistImageResolver == null ||
+        _frequentArtists.isEmpty) {
+      return;
+    }
+    var changed = false;
+    final refreshed = _frequentArtists.map((artist) {
+      if (PlaylistArtistFilter.isLegitimateArtistImage(artist.thumbnailUrl)) {
+        return artist;
+      }
+      final cached = artistImageResolver!.getCachedPortraitOrEmpty(artist.name);
+      if (cached.isNotEmpty) {
+        changed = true;
+        return ArtistModel(
+          id: artist.id,
+          name: artist.name,
+          role: artist.role,
+          thumbnailUrl: cached,
+        );
+      }
+      return artist;
+    }).toList();
+    if (changed) {
+      _frequentArtists = refreshed;
+      _safeNotify();
+    }
   }
 
   int get selectedMoodIndex => _selectedMoodIndex;
@@ -505,7 +541,10 @@ class HomeViewModel extends ChangeNotifier {
       }
 
       final historyArtists = _rankTopArtists(allStats, likedSongs);
+      final syncedOnboardingFavs =
+          artistPersonalizationService?.onboardingFavoriteArtists ?? const [];
       final seededArtists = <String>[
+        ...syncedOnboardingFavs,
         ...historyArtists,
         if (historyArtists.length < 3) ...[
           ..._tasteProfile.lovedArtists,
@@ -1249,9 +1288,17 @@ class HomeViewModel extends ChangeNotifier {
     final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
       raw.thumbnailUrl,
     );
+    final resolverCached =
+        artistImageResolver?.getCachedPortraitOrEmpty(normalizedName) ?? '';
     final legitimateUrl = PlaylistArtistFilter.isLegitimateArtistImage(upgraded)
         ? upgraded
-        : (CuratedArtistsCatalog.verifiedImageUrlFor(normalizedName) ?? '');
+        : (resolverCached.isNotEmpty
+              ? resolverCached
+              : (CuratedArtistsCatalog.verifiedImageUrlFor(normalizedName) ??
+                    ''));
+    if (legitimateUrl.isEmpty && normalizedName.isNotEmpty) {
+      artistImageResolver?.triggerBackgroundResolve(normalizedName);
+    }
     return ArtistModel(
       id: raw.id,
       name: normalizedName,
@@ -1348,12 +1395,19 @@ class HomeViewModel extends ChangeNotifier {
       final norm = name.trim().toLowerCase();
       if (!addedNorms.add(norm)) continue;
       final curated = CuratedArtistsCatalog.findByName(name);
+      final resolvedUrl =
+          curated?.imageUrl ??
+          artistImageResolver?.getCachedPortraitOrEmpty(name) ??
+          '';
+      if (resolvedUrl.isEmpty) {
+        artistImageResolver?.triggerBackgroundResolve(name);
+      }
       out.add(
         ArtistModel(
           id: curated?.id ?? 'seed_${norm.replaceAll(RegExp(r'\s+'), '_')}',
           name: curated?.name ?? name,
           role: curated?.genre ?? 'Artist',
-          thumbnailUrl: curated?.imageUrl ?? '',
+          thumbnailUrl: resolvedUrl,
         ),
       );
       if (out.length >= maxArtists) break;
@@ -1496,6 +1550,10 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(tasteProfilePrefKey, profile.encode());
+      await prefs.setStringList(
+        ArtistPersonalizationService.onboardingFavoriteArtistsPrefKey,
+        [...profile.lovedArtists, ...profile.likedArtists],
+      );
       if (_selectedCityId != null) {
         await prefs.setString(preferredCityPrefKey, _selectedCityId!);
       }
@@ -1506,6 +1564,10 @@ class HomeViewModel extends ChangeNotifier {
         );
       }
     } catch (_) {}
+
+    if (artistPersonalizationService != null) {
+      await artistPersonalizationService!.syncFromTasteProfile(profile);
+    }
 
     await loadHomeFeed();
 
@@ -1947,6 +2009,7 @@ class HomeViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    artistImageResolver?.removeListener(_onArtistResolverUpdated);
     super.dispose();
   }
 }

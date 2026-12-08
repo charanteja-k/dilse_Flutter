@@ -1,0 +1,297 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../../../data/models/artist_model.dart';
+import '../../../search/data/datasources/curated_artists_catalog.dart';
+import '../../domain/utils/artist_name_normalizer.dart';
+
+/// 3-tier shared artist portrait resolver & reactive cache:
+/// - Tier 1: O(1) curated catalog lookup + in-memory cache + SharedPreferences persistence.
+/// - Tier 2: Immediate dark-matte initials avatar fallback (zero latency, CORS-safe).
+/// - Tier 3: Async JioSaavn artist lookup on native platforms (4s timeout, strict name &
+///   `c.saavncdn.com/artists/` verification, `50x50`/`150x150` -> `500x500` upgrade).
+class ArtistImageResolver extends ChangeNotifier {
+  static const String persistedCachePrefKey = 'dilse_artist_portraits_cache_v1';
+  static const Duration lookupTimeout = Duration(seconds: 4);
+
+  final http.Client? client;
+  final Future<List<ArtistModel>> Function(String artistName)?
+  customArtistLookup;
+  final bool? isWebOverride;
+
+  final Map<String, String> _imageCache = {};
+  final Set<String> _attemptedFetches = {};
+  final Map<String, Future<String>> _inflightFetches = {};
+  bool _cacheLoaded = false;
+  bool _isDisposed = false;
+
+  ArtistImageResolver({
+    this.client,
+    this.customArtistLookup,
+    this.isWebOverride,
+  });
+
+  bool get _runningOnWeb => isWebOverride ?? kIsWeb;
+
+  /// Generates a Play Store-compliant dark matte initials avatar URL (`#18181B`).
+  static String initialsAvatarUrl(String name) {
+    final clean = name.trim().isEmpty ? 'Artist' : name.trim();
+    return 'https://ui-avatars.com/api/?name=${Uri.encodeComponent(clean)}&background=18181B&color=FFFFFF&size=512&bold=true';
+  }
+
+  /// Loads any previously persisted resolved portraits into [_imageCache].
+  Future<void> loadPersistedCache() async {
+    if (_cacheLoaded || _isDisposed) return;
+    _cacheLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(persistedCachePrefKey);
+      if (raw == null || raw.trim().isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        var added = false;
+        for (final entry in decoded.entries) {
+          final key = ArtistNameNormalizer.canonicalKey(entry.key.toString());
+          final url = PlaylistArtistFilter.upgradeArtistImageUrl(
+            entry.value?.toString() ?? '',
+          );
+          if (key.isNotEmpty &&
+              PlaylistArtistFilter.isLegitimateArtistImage(url)) {
+            _imageCache.putIfAbsent(key, () => url);
+            added = true;
+          }
+        }
+        if (added && !_isDisposed) {
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final persistable = <String, String>{};
+      for (final entry in _imageCache.entries) {
+        if (PlaylistArtistFilter.isLegitimateArtistImage(entry.value)) {
+          persistable[entry.key] = entry.value;
+        }
+      }
+      await prefs.setString(persistedCachePrefKey, jsonEncode(persistable));
+    } catch (_) {}
+  }
+
+  /// Synchronous O(1) lookup returning a verified 500x500 portrait URL if known,
+  /// or `''` if unresolved (allowing widgets to render local monochrome initials).
+  String getCachedPortraitOrEmpty(String artistName) {
+    final resolvedName =
+        PlaylistArtistFilter.normalizeArtistName(artistName) ??
+        artistName.trim();
+    final key = ArtistNameNormalizer.canonicalKey(resolvedName);
+    if (key.isEmpty) return '';
+
+    final cached = _imageCache[key];
+    if (cached != null &&
+        PlaylistArtistFilter.isLegitimateArtistImage(cached)) {
+      return cached;
+    }
+
+    final curated = CuratedArtistsCatalog.findByName(resolvedName);
+    if (curated != null) {
+      _imageCache[key] = curated.imageUrl;
+      return curated.imageUrl;
+    }
+    return '';
+  }
+
+  /// Synchronous lookup returning Tier 1 curated/cached portrait or Tier 2 UI-Avatar URL.
+  String getBestAvailableImage(String artistName) {
+    final cached = getCachedPortraitOrEmpty(artistName);
+    if (cached.isNotEmpty) return cached;
+    return initialsAvatarUrl(
+      PlaylistArtistFilter.normalizeArtistName(artistName) ?? artistName,
+    );
+  }
+
+  /// Exposes a snapshot map of verified portraits keyed by canonical key.
+  Map<String, String> get verifiedPortraitSnapshot {
+    final out = <String, String>{};
+    for (final entry in _imageCache.entries) {
+      if (PlaylistArtistFilter.isLegitimateArtistImage(entry.value)) {
+        out[entry.key] = entry.value;
+      }
+    }
+    return Map.unmodifiable(out);
+  }
+
+  /// Pre-warms `_imageCache` for curated names immediately and starts async lookups
+  /// for any non-cataloged artists (used right after onboarding completion).
+  Future<void> prewarmArtists(Iterable<String> artistNames) async {
+    await loadPersistedCache();
+    final asyncTargets = <String>[];
+    for (final raw in artistNames) {
+      final canonical =
+          PlaylistArtistFilter.normalizeArtistName(raw) ?? raw.trim();
+      if (canonical.isEmpty) continue;
+      if (getCachedPortraitOrEmpty(canonical).isEmpty) {
+        asyncTargets.add(canonical);
+      }
+    }
+    if (asyncTargets.isNotEmpty) {
+      await Future.wait(
+        asyncTargets.map(
+          (n) => resolveArtistImage(n, useInitialsFallback: false),
+        ),
+      );
+    }
+  }
+
+  /// Non-blocking trigger for background resolution when rendering cards.
+  void triggerBackgroundResolve(String artistName) {
+    final canonical =
+        PlaylistArtistFilter.normalizeArtistName(artistName) ??
+        artistName.trim();
+    final key = ArtistNameNormalizer.canonicalKey(canonical);
+    if (key.isEmpty ||
+        getCachedPortraitOrEmpty(canonical).isNotEmpty ||
+        _attemptedFetches.contains(key)) {
+      return;
+    }
+    unawaited(resolveArtistImage(canonical));
+  }
+
+  /// Resolves an artist's 500x500 HTTPS portrait via Tier 1 -> Tier 3 -> Tier 2.
+  Future<String> resolveArtistImage(
+    String artistName, {
+    bool useInitialsFallback = true,
+  }) async {
+    final canonical =
+        PlaylistArtistFilter.normalizeArtistName(artistName) ??
+        artistName.trim();
+    final key = ArtistNameNormalizer.canonicalKey(canonical);
+    if (key.isEmpty) {
+      return useInitialsFallback ? initialsAvatarUrl('Artist') : '';
+    }
+
+    // Tier 1: O(1) Curated catalog + runtime cache
+    final tier1 = getCachedPortraitOrEmpty(canonical);
+    if (tier1.isNotEmpty) return tier1;
+
+    // Previously attempted & yielded no official photo -> return Tier 2
+    if (_attemptedFetches.contains(key)) {
+      final existing = _imageCache[key] ?? '';
+      if (existing.isNotEmpty) return existing;
+      return useInitialsFallback ? initialsAvatarUrl(canonical) : '';
+    }
+
+    // Coalesce concurrent requests for the same artist key
+    final inflight = _inflightFetches[key];
+    if (inflight != null) {
+      final url = await inflight;
+      return url.isNotEmpty
+          ? url
+          : (useInitialsFallback ? initialsAvatarUrl(canonical) : '');
+    }
+
+    final future = _fetchArtistImageTier3(canonical, key);
+    _inflightFetches[key] = future;
+    try {
+      final resolved = await future;
+      if (resolved.isNotEmpty) return resolved;
+      final tier2 = initialsAvatarUrl(canonical);
+      _imageCache.putIfAbsent(key, () => tier2);
+      return useInitialsFallback ? tier2 : '';
+    } finally {
+      _inflightFetches.remove(key);
+    }
+  }
+
+  Future<String> _fetchArtistImageTier3(
+    String canonicalName,
+    String key,
+  ) async {
+    _attemptedFetches.add(key);
+
+    // Web CORS Guard: store Tier 2 placeholder immediately
+    if (_runningOnWeb) {
+      _imageCache[key] = initialsAvatarUrl(canonicalName);
+      return '';
+    }
+
+    try {
+      final candidates = await _queryArtistResults(canonicalName);
+      final queryNorm = ArtistNameNormalizer.normalize(canonicalName);
+
+      for (final candidate in candidates) {
+        final returnedNorm = ArtistNameNormalizer.normalize(candidate.name);
+        if (returnedNorm.isEmpty) continue;
+
+        // Strict Name Verification
+        final isNameMatch =
+            returnedNorm.contains(queryNorm) ||
+            queryNorm.contains(returnedNorm);
+        if (!isNameMatch) continue;
+
+        // Image Quality Filter & Resolution Upgrade
+        final rawImg = candidate.thumbnailUrl.trim();
+        if (!rawImg.contains('c.saavncdn.com/artists/') ||
+            rawImg.contains('artist-default')) {
+          continue;
+        }
+        final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(rawImg);
+        if (PlaylistArtistFilter.isLegitimateArtistImage(upgraded)) {
+          _imageCache[key] = upgraded;
+          unawaited(_persistCache());
+          if (!_isDisposed) notifyListeners();
+          return upgraded;
+        }
+      }
+    } catch (_) {}
+
+    return '';
+  }
+
+  Future<List<ArtistModel>> _queryArtistResults(String artistName) async {
+    if (customArtistLookup != null) {
+      return customArtistLookup!(artistName).timeout(lookupTimeout);
+    }
+
+    final httpClient = client;
+    if (httpClient == null) return const [];
+
+    final uri = Uri.parse(
+      'https://www.jiosaavn.com/api.php?__call=search.getArtistResults'
+      '&_format=json&cc=in&api_version=4&ctx=android'
+      '&q=${Uri.encodeComponent(artistName)}',
+    );
+    final res = await httpClient.get(uri).timeout(lookupTimeout);
+    if (res.statusCode != 200) return const [];
+
+    final decoded = jsonDecode(res.body);
+    if (decoded is! Map || decoded['results'] is! List) return const [];
+
+    final parsed = <ArtistModel>[];
+    for (final raw in (decoded['results'] as List)) {
+      if (raw is! Map) continue;
+      final item = Map<String, dynamic>.from(raw);
+      final rawImg = (item['image'] ?? '').toString().trim();
+      parsed.add(
+        ArtistModel(
+          id: (item['id'] ?? '').toString(),
+          name: (item['name'] ?? item['title'] ?? '').toString(),
+          role: (item['role'] ?? item['description'] ?? 'Artist').toString(),
+          thumbnailUrl: rawImg,
+        ),
+      );
+    }
+    return parsed;
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
+}

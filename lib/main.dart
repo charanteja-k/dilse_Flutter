@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
+import 'features/artists/data/services/artist_image_resolver.dart';
+import 'features/artists/data/services/artist_personalization_service.dart';
 
 import 'core/theme/app_theme.dart';
 import 'data/datasources/local/audio_handler.dart';
@@ -212,11 +214,39 @@ class DilseApp extends StatelessWidget {
               ),
         ),
 
-        ChangeNotifierProxyProvider4<
+        ChangeNotifierProvider<ArtistImageResolver>(
+          create: (context) =>
+              ArtistImageResolver(client: context.read<http.Client>())
+                ..loadPersistedCache(),
+        ),
+
+        ChangeNotifierProxyProvider3<
+          ArtistImageResolver,
+          StorageDatasource,
+          PlayTelemetryDatasource,
+          ArtistPersonalizationService
+        >(
+          create: (context) => ArtistPersonalizationService(
+            imageResolver: context.read<ArtistImageResolver>(),
+            storageDatasource: context.read<StorageDatasource>(),
+            telemetryDatasource: context.read<PlayTelemetryDatasource>(),
+          )..loadOnboardingPreferences(),
+          update: (_, resolver, storage, telemetry, previous) =>
+              previous ??
+              (ArtistPersonalizationService(
+                imageResolver: resolver,
+                storageDatasource: storage,
+                telemetryDatasource: telemetry,
+              )..loadOnboardingPreferences()),
+        ),
+
+        ChangeNotifierProxyProvider6<
           AudioRepository,
           HomeCatalogRepository,
           StorageDatasource,
           PlayTelemetryDatasource,
+          ArtistImageResolver,
+          ArtistPersonalizationService,
           HomeViewModel
         >(
           create: (context) => HomeViewModel(
@@ -224,22 +254,39 @@ class DilseApp extends StatelessWidget {
             homeCatalogRepository: context.read<HomeCatalogRepository>(),
             storageDatasource: context.read<StorageDatasource>(),
             telemetryDatasource: context.read<PlayTelemetryDatasource>(),
+            artistImageResolver: context.read<ArtistImageResolver>(),
+            artistPersonalizationService: context
+                .read<ArtistPersonalizationService>(),
           ),
-          update: (_, audioRepo, homeRepo, storage, telemetry, previous) =>
-              previous ??
-              HomeViewModel(
-                audioRepository: audioRepo,
-                homeCatalogRepository: homeRepo,
-                storageDatasource: storage,
-                telemetryDatasource: telemetry,
-              ),
+          update:
+              (
+                _,
+                audioRepo,
+                homeRepo,
+                storage,
+                telemetry,
+                resolver,
+                personalization,
+                previous,
+              ) =>
+                  previous ??
+                  HomeViewModel(
+                    audioRepository: audioRepo,
+                    homeCatalogRepository: homeRepo,
+                    storageDatasource: storage,
+                    telemetryDatasource: telemetry,
+                    artistImageResolver: resolver,
+                    artistPersonalizationService: personalization,
+                  ),
         ),
 
-        ChangeNotifierProxyProvider4<
+        ChangeNotifierProxyProvider6<
           AudioRepository,
           StorageDatasource,
           PlayTelemetryDatasource,
           HomeCatalogRepository,
+          ArtistImageResolver,
+          ArtistPersonalizationService,
           SearchViewModel
         >(
           create: (context) => SearchViewModel(
@@ -247,15 +294,30 @@ class DilseApp extends StatelessWidget {
             storageDatasource: context.read<StorageDatasource>(),
             telemetryDatasource: context.read<PlayTelemetryDatasource>(),
             homeCatalogRepository: context.read<HomeCatalogRepository>(),
+            artistImageResolver: context.read<ArtistImageResolver>(),
+            artistPersonalizationService: context
+                .read<ArtistPersonalizationService>(),
           ),
-          update: (_, repo, storage, telemetry, homeCatalog, previous) =>
-              previous ??
-              SearchViewModel(
-                audioRepository: repo,
-                storageDatasource: storage,
-                telemetryDatasource: telemetry,
-                homeCatalogRepository: homeCatalog,
-              ),
+          update:
+              (
+                _,
+                repo,
+                storage,
+                telemetry,
+                homeCatalog,
+                resolver,
+                personalization,
+                previous,
+              ) =>
+                  previous ??
+                  SearchViewModel(
+                    audioRepository: repo,
+                    storageDatasource: storage,
+                    telemetryDatasource: telemetry,
+                    homeCatalogRepository: homeCatalog,
+                    artistImageResolver: resolver,
+                    artistPersonalizationService: personalization,
+                  ),
         ),
 
         // Library & Downloads ViewModels
