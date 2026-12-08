@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
+import 'features/albums/data/services/album_artwork_resolver.dart';
 import 'features/artists/data/services/artist_image_resolver.dart';
 import 'features/artists/data/services/artist_personalization_service.dart';
 
@@ -214,6 +215,20 @@ class DilseApp extends StatelessWidget {
               ),
         ),
 
+        ChangeNotifierProxyProvider2<
+          http.Client,
+          AudioRepository,
+          AlbumArtworkResolver
+        >(
+          create: (context) => AlbumArtworkResolver(
+            client: context.read<http.Client>(),
+            audioRepository: context.read<AudioRepository>(),
+          ),
+          update: (_, client, repo, previous) =>
+              previous ??
+              AlbumArtworkResolver(client: client, audioRepository: repo),
+        ),
+
         ChangeNotifierProvider<ArtistImageResolver>(
           create: (context) =>
               ArtistImageResolver(client: context.read<http.Client>())
@@ -257,10 +272,11 @@ class DilseApp extends StatelessWidget {
             artistImageResolver: context.read<ArtistImageResolver>(),
             artistPersonalizationService: context
                 .read<ArtistPersonalizationService>(),
+            albumArtworkResolver: context.read<AlbumArtworkResolver>(),
           ),
           update:
               (
-                _,
+                context,
                 audioRepo,
                 homeRepo,
                 storage,
@@ -277,6 +293,7 @@ class DilseApp extends StatelessWidget {
                     telemetryDatasource: telemetry,
                     artistImageResolver: resolver,
                     artistPersonalizationService: personalization,
+                    albumArtworkResolver: context.read<AlbumArtworkResolver>(),
                   ),
         ),
 

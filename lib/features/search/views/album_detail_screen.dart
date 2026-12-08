@@ -147,16 +147,18 @@ class _AlbumDetailView extends StatelessWidget {
                   decoration: BoxDecoration(
                     borderRadius: context.radius.asBorderRadiusArtwork,
                     border: Border.all(
-                      color: context.colors.solidMatteBorder,
+                      color: const Color(0xFF2E2E32),
                       width: context.sizes.borderThin,
                     ),
-                    color: context.colors.cardDarkSurface,
+                    color: const Color(0xFF161618),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: album.thumbnailUrl.isNotEmpty
                       ? Image.network(
                           album.thumbnailUrl,
                           fit: BoxFit.cover,
+                          cacheWidth: 500,
+                          cacheHeight: 500,
                           errorBuilder: (context, error, stackTrace) =>
                               _buildPlaceholderArt(context),
                         )
@@ -325,11 +327,14 @@ class _AlbumDetailView extends StatelessWidget {
   }
 
   Widget _buildPlaceholderArt(BuildContext context) {
-    return Center(
-      child: Icon(
-        Icons.album_rounded,
-        size: context.sizes.avatarLg,
-        color: context.colors.textSecondary,
+    return ColoredBox(
+      color: const Color(0xFF161618),
+      child: Center(
+        child: Icon(
+          Icons.album_rounded,
+          size: context.sizes.avatarLg,
+          color: const Color(0xFF5A5A62),
+        ),
       ),
     );
   }

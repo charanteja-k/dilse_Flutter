@@ -4,6 +4,7 @@ import 'dart:ui' show Locale, PlatformDispatcher;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/services/queue_calibrator.dart';
+import '../../../core/utils/image_utils.dart';
 import '../../../data/datasources/local/play_telemetry_datasource.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/album_model.dart';
@@ -17,6 +18,7 @@ import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
+import '../../albums/data/services/album_artwork_resolver.dart';
 import '../../artists/data/services/artist_image_resolver.dart';
 import '../../artists/data/services/artist_personalization_service.dart';
 import '../../search/data/datasources/curated_artists_catalog.dart';
@@ -111,6 +113,7 @@ class HomeViewModel extends ChangeNotifier {
   final Locale Function()? localeProvider;
   final ArtistImageResolver? artistImageResolver;
   final ArtistPersonalizationService? artistPersonalizationService;
+  final AlbumArtworkResolver? albumArtworkResolver;
 
   int _selectedMoodIndex = 0;
   bool _isLoading = false;
@@ -153,6 +156,7 @@ class HomeViewModel extends ChangeNotifier {
     this.localeProvider,
     this.artistImageResolver,
     this.artistPersonalizationService,
+    this.albumArtworkResolver,
   }) : _circadianContext = CircadianContext.fromHour(
          DateTime.now().hour,
          primaryLanguage: 'Mix',
@@ -162,6 +166,38 @@ class HomeViewModel extends ChangeNotifier {
       utcOffset: localeProvider == null ? DateTime.now().timeZoneOffset : null,
     );
     artistImageResolver?.addListener(_onArtistResolverUpdated);
+    albumArtworkResolver?.addListener(_onAlbumArtworkUpdated);
+  }
+
+  void _onAlbumArtworkUpdated() {
+    if (_isDisposed || albumArtworkResolver == null || _mightLikeAlbums.isEmpty) {
+      return;
+    }
+    var changed = false;
+    final updated = _mightLikeAlbums.map((album) {
+      final resolved = albumArtworkResolver!.getCachedOrSanitized(album);
+      if (resolved.isNotEmpty && resolved != album.thumbnailUrl) {
+        changed = true;
+        return album.copyWith(thumbnailUrl: resolved);
+      }
+      return album;
+    }).toList();
+    if (changed) {
+      _mightLikeAlbums = updated;
+      _safeNotify();
+    }
+  }
+
+  /// Resolves the best sanitized high-res album artwork URL synchronously.
+  String resolvedAlbumArtwork(AlbumModel album) {
+    final resolverHit = albumArtworkResolver?.getCachedOrSanitized(album) ?? '';
+    if (resolverHit.isNotEmpty) return resolverHit;
+    return ImageUtils.toHighResUrl(album.thumbnailUrl);
+  }
+
+  /// Triggers a single non-looping fallback search when an album image fails.
+  void retryFailedAlbumArtwork(AlbumModel album) {
+    albumArtworkResolver?.retryFailedArtwork(album);
   }
 
   void _onArtistResolverUpdated() {
@@ -677,7 +713,18 @@ class HomeViewModel extends ChangeNotifier {
                 List<SongModel> songs,
                 List<SongPlayStatsModel> updatedStats,
               });
-      _mightLikeAlbums = remote[4] as List<AlbumModel>;
+      _mightLikeAlbums = _seedAlbumArtworkFromTracks(
+        remote[4] as List<AlbumModel>,
+        stats: allStats,
+        likedSongs: likedSongs,
+        charts: _topChartsIndia,
+      );
+      if (albumArtworkResolver != null &&
+          _mightLikeAlbums.any(
+            (a) => albumArtworkResolver!.getCachedOrSanitized(a).isEmpty,
+          )) {
+        unawaited(albumArtworkResolver!.enrichAlbums(_mightLikeAlbums));
+      }
       final warmArtists = remote[5] as List<ArtistModel>;
       _frequentArtists = await _resolveRegionalArtists(
         topArtists: topArtists,
@@ -795,31 +842,10 @@ class HomeViewModel extends ChangeNotifier {
     caseSensitive: false,
   );
 
-  /// Tier 1 thumbnail resolution: upgrades low-res JioSaavn (`50x50`, `150x150`)
-  /// and YouTube (`default.jpg`, `mqdefault.jpg`) URLs into sharp hi-res variants.
-  static String upgradeThumbnailUrl(String rawUrl) {
-    final trimmed = rawUrl.trim();
-    if (trimmed.isEmpty) return '';
-
-    var upgraded = trimmed
-        .replaceAll('50x50', '500x500')
-        .replaceAll('150x150', '500x500');
-
-    if (upgraded.contains('ytimg.com/vi/')) {
-      upgraded = upgraded
-          .replaceAll('/default.jpg', '/hqdefault.jpg')
-          .replaceAll('/mqdefault.jpg', '/hqdefault.jpg');
-    }
-
-    if (upgraded.contains('googleusercontent.com')) {
-      upgraded = upgraded.replaceAllMapped(
-        RegExp(r'=w\d+-h\d+'),
-        (_) => '=w544-h544',
-      );
-    }
-
-    return upgraded;
-  }
+  /// Tier 1 thumbnail resolution: upgrades low-res JioSaavn (`50x50`, `150x150`),
+  /// YouTube (`default.jpg`, `mqdefault.jpg`), Spotify & HTTP URLs into crisp HTTPS hi-res.
+  static String upgradeThumbnailUrl(String rawUrl) =>
+      ImageUtils.toHighResUrl(rawUrl);
 
   /// Returns true if a thumbnail URL is missing or a low-res YouTube frame that
   /// benefits from background canonical JioSaavn artwork lookup.
@@ -1206,6 +1232,46 @@ class HomeViewModel extends ChangeNotifier {
     }
 
     return sequenceWithArtistFatigue(blended, maxPerWindow: 2, windowSize: 4);
+  }
+
+  List<AlbumModel> _seedAlbumArtworkFromTracks(
+    List<AlbumModel> albums, {
+    List<SongPlayStatsModel> stats = const [],
+    List<SongModel> likedSongs = const [],
+    List<SongModel> charts = const [],
+  }) {
+    if (albums.isEmpty) return albums;
+    final artByAlbumKey = <String, String>{};
+
+    void record(String albumTitle, String rawThumb) {
+      final key = AlbumArtworkResolver.normalizeTitleKey(albumTitle);
+      final clean = ImageUtils.toHighResUrl(rawThumb);
+      if (key.isNotEmpty && clean.isNotEmpty) {
+        artByAlbumKey.putIfAbsent(key, () => clean);
+      }
+    }
+
+    for (final s in likedSongs) {
+      record(s.album, s.thumbnailUrl);
+    }
+    for (final st in stats) {
+      record(st.album, st.thumbnailUrl);
+    }
+    for (final c in charts) {
+      record(c.album, c.thumbnailUrl);
+    }
+
+    return albums.map((album) {
+      final existing =
+          albumArtworkResolver?.getCachedOrSanitized(album) ??
+          ImageUtils.toHighResUrl(album.thumbnailUrl);
+      if (existing.isNotEmpty) {
+        return album.copyWith(thumbnailUrl: existing);
+      }
+      final key = AlbumArtworkResolver.normalizeTitleKey(album.title);
+      final seeded = artByAlbumKey[key] ?? '';
+      return seeded.isNotEmpty ? album.copyWith(thumbnailUrl: seeded) : album;
+    }).toList();
   }
 
   Future<List<AlbumModel>> _fetchRegionalAlbums({
@@ -2010,6 +2076,7 @@ class HomeViewModel extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     artistImageResolver?.removeListener(_onArtistResolverUpdated);
+    albumArtworkResolver?.removeListener(_onAlbumArtworkUpdated);
     super.dispose();
   }
 }

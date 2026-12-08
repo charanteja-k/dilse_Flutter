@@ -1064,6 +1064,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMightLikeAlbums(BuildContext context, List<AlbumModel> albums) {
+    final homeVm = context.watch<HomeViewModel>();
     return SizedBox(
       height: context.sizes.songCardSize + context.spacing.xxl,
       child: ListView.separated(
@@ -1074,6 +1075,7 @@ class _HomeScreenState extends State<HomeScreen> {
         separatorBuilder: (_, _) => SizedBox(width: context.spacing.md),
         itemBuilder: (context, index) {
           final album = albums[index];
+          final coverUrl = homeVm.resolvedAlbumArtwork(album);
           return GestureDetector(
             onTap: () {
               HapticFeedback.lightImpact();
@@ -1090,10 +1092,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   _buildArtwork(
                     context,
-                    imageUrl: album.thumbnailUrl,
+                    imageUrl: coverUrl,
                     size: context.sizes.songCardSize,
                     radius: context.radius.md,
                     fallbackIcon: Icons.album_rounded,
+                    isAlbumArtwork: true,
+                    onImageError: () => homeVm.retryFailedAlbumArtwork(album),
                   ),
                   SizedBox(height: context.spacing.xs),
                   Text(
@@ -1318,17 +1322,33 @@ class _HomeScreenState extends State<HomeScreen> {
     required double radius,
     IconData fallbackIcon = Icons.music_note_rounded,
     AlignmentGeometry alignment = Alignment.center,
+    bool isAlbumArtwork = false,
+    VoidCallback? onImageError,
   }) {
     final upgradedUrl = HomeViewModel.upgradeThumbnailUrl(imageUrl);
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cachePx = (size * dpr).round().clamp(48, 1024);
+    final cachePx = isAlbumArtwork
+        ? 320
+        : (size * dpr).round().clamp(48, 1024);
+
+    // Matte Obsidian placeholder fix (Rule #9): dark #161618 surface, #2E2E32
+    // border, and muted #5A5A62 disc/note icon (zero white fallback boxes).
+    final placeholderSurface = isAlbumArtwork
+        ? const Color(0xFF161618)
+        : context.colors.floatingDockSurface;
+    final placeholderBorder = isAlbumArtwork
+        ? const Color(0xFF2E2E32)
+        : context.colors.solidMatteBorder;
+    final placeholderIconColor = isAlbumArtwork
+        ? const Color(0xFF5A5A62)
+        : context.colors.textSecondary;
 
     Widget buildMattePlaceholder() => ColoredBox(
-      color: context.colors.floatingDockSurface,
+      color: placeholderSurface,
       child: Center(
         child: Icon(
           fallbackIcon,
-          color: context.colors.textSecondary,
+          color: placeholderIconColor,
           size: context.sizes.iconMd,
         ),
       ),
@@ -1338,10 +1358,10 @@ class _HomeScreenState extends State<HomeScreen> {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: context.colors.floatingDockSurface,
+        color: placeholderSurface,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: context.colors.solidMatteBorder,
+          color: placeholderBorder,
           width: context.sizes.borderThin,
         ),
       ),
@@ -1361,7 +1381,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   if (loadingProgress == null) return child;
                   return buildMattePlaceholder();
                 },
-                errorBuilder: (_, _, _) => buildMattePlaceholder(),
+                errorBuilder: (_, _, _) {
+                  if (onImageError != null) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      onImageError();
+                    });
+                  }
+                  return buildMattePlaceholder();
+                },
               )
             : buildMattePlaceholder(),
       ),

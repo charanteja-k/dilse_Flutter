@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import '../../core/constants/api_endpoints.dart';
 import '../../core/services/queue_calibrator.dart';
+import '../../core/utils/image_utils.dart';
+import '../../features/albums/data/services/album_artwork_resolver.dart';
 import '../../features/search/data/datasources/curated_artists_catalog.dart';
 import '../datasources/remote/cloudflare_edge_datasource.dart';
 import '../models/album_model.dart';
@@ -23,8 +25,13 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
 
   static final RegExp spamAndJunkFilter = RegExp(
     r'(\b(trending(\s+version)?|1\s*min(\s*mix)?|reels?(\s*version)?|viral(\s*version)?|'
-    r'(speed|sped)(\s*up)?|slowed(\s*\+\s*reverb)?|vol(ume)?\.?\s*\d+|'
+    r'(speed|sped)(\s*up)?|slowed(\s*\+\s*reverb)?|karaoke|vol(ume)?\.?\s*\d+|'
     r'greatest\s+hits|best\s+of|jukebox|compilation|mashup|workout\s+songs)\b)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _compilationHintPattern = RegExp(
+    r'\b(hits|collection|vol\.?\s*\d+|best|special|evergreen|golden|non[\s\-]?stop|pack|superhits)\b',
     caseSensitive: false,
   );
 
@@ -49,15 +56,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     return stripped;
   }
 
-  static String _cleanHtml(String input) {
-    return input
-        .replaceAll('&quot;', '"')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&#039;', "'")
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .trim();
-  }
+  static String _cleanHtml(String input) => ImageUtils.decodeHtmlEntities(input);
 
   static bool _isCleanSong(SongModel s) {
     return s.title.trim().isNotEmpty &&
@@ -356,16 +355,12 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     return (songs: deduped, updatedStats: updatedStats);
   }
 
-  static String _upgradeAlbumArt(String url) {
-    return url
-        .replaceAll('150x150', '500x500')
-        .replaceAll('50x50', '500x500')
-        .trim();
-  }
+  static String _upgradeAlbumArt(String url) => ImageUtils.toHighResUrl(url);
 
   List<AlbumModel> _filterAndDedupAlbums(
     Iterable<AlbumModel> candidates, {
     int? limit,
+    bool excludePre2018Compilations = false,
   }) {
     final seenIds = <String>{};
     final seenTitles = <String>{};
@@ -379,6 +374,15 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
           !seenIds.add(raw.id) ||
           !seenTitles.add(key)) {
         continue;
+      }
+      if (excludePre2018Compilations) {
+        final yearNum = int.tryParse(raw.year.trim());
+        final looksLikeComp =
+            _compilationHintPattern.hasMatch(title) ||
+            _compilationHintPattern.hasMatch(raw.subtitle);
+        if (yearNum != null && yearNum > 0 && yearNum < 2018 && looksLikeComp) {
+          continue;
+        }
       }
       final art = _upgradeAlbumArt(raw.thumbnailUrl);
       albums.add(
@@ -404,7 +408,11 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     int limit = 8,
   }) async {
     final targets = (artistNames.isNotEmpty ? artistNames : _fallbackTopArtists)
-        .where((a) => a.trim().isNotEmpty)
+        .map((a) {
+          final first = a.split(RegExp(r'[,;&]')).first.trim();
+          return PlaylistArtistFilter.normalizeArtistName(first) ?? first;
+        })
+        .where((a) => a.isNotEmpty)
         .take(limit)
         .toList();
 
@@ -424,7 +432,49 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       }
     }
 
-    return _filterAndDedupAlbums(interleaved, limit: limit);
+    final filtered = _filterAndDedupAlbums(interleaved, limit: limit);
+    final enriched = List<AlbumModel>.from(filtered);
+
+    // Enrich any top-artist albums that lack cover art via cleaned track fallback (max 3 concurrent)
+    final missingIndices = <int>[
+      for (var i = 0; i < enriched.length; i++)
+        if (enriched[i].thumbnailUrl.isEmpty) i,
+    ];
+    for (var start = 0; start < missingIndices.length; start += 3) {
+      final end = (start + 3 < missingIndices.length)
+          ? start + 3
+          : missingIndices.length;
+      final chunk = missingIndices.sublist(start, end);
+      final resolvedArts = await Future.wait(
+        chunk.map((idx) async {
+          final alb = enriched[idx];
+          final qParts = AlbumArtworkResolver.cleanAlbumQuery(
+            alb.title,
+            alb.artist,
+          );
+          final q = [
+            qParts.cleanTitle,
+            if (qParts.primaryArtist.isNotEmpty) qParts.primaryArtist,
+          ].join(' ').trim();
+          if (q.isEmpty) return '';
+          final songs = await cloudflareDatasource
+              .searchSongs(q, limit: 2)
+              .catchError((_) => const <SongModel>[]);
+          for (final s in songs) {
+            final url = ImageUtils.toHighResUrl(s.thumbnailUrl);
+            if (url.isNotEmpty) return url;
+          }
+          return '';
+        }),
+      );
+      for (var j = 0; j < chunk.length; j++) {
+        final cover = resolvedArts[j];
+        if (cover.isNotEmpty) {
+          enriched[chunk[j]] = enriched[chunk[j]].copyWith(thumbnailUrl: cover);
+        }
+      }
+    }
+    return enriched;
   }
 
   @override
@@ -462,14 +512,21 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
         for (final item in items) {
           if (item is! Map) continue;
           final map = Map<String, dynamic>.from(item);
-          // Support both JioSaavn raw ('image') and worker-normalized ('thumbnail'/'thumbnailUrl') keys
-          map['image'] ??= map['thumbnailUrl'] ?? map['thumbnail'] ?? '';
+          // Support both JioSaavn raw ('image') and worker-normalized ('thumbnail'/'thumbnailUrl'/'artwork') keys
+          final rawArt = ImageUtils.extractRawImageCandidate(map);
+          if (rawArt.isNotEmpty) {
+            map['artwork'] = rawArt;
+          }
           parsed.add(AlbumModel.fromJson(map));
         }
       }
     } catch (_) {}
 
-    var filtered = _filterAndDedupAlbums(parsed, limit: limit);
+    var filtered = _filterAndDedupAlbums(
+      parsed,
+      limit: limit,
+      excludePre2018Compilations: true,
+    );
     if (filtered.isEmpty) {
       final fallback = await cloudflareDatasource
           .searchAlbums(
@@ -477,7 +534,11 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
             limit: limit,
           )
           .catchError((_) => const <AlbumModel>[]);
-      filtered = _filterAndDedupAlbums(fallback, limit: limit);
+      filtered = _filterAndDedupAlbums(
+        fallback,
+        limit: limit,
+        excludePre2018Compilations: true,
+      );
     }
     return filtered;
   }

@@ -596,10 +596,10 @@ class _SearchScreenState extends State<SearchScreen> {
                           child: Container(
                             width: double.infinity,
                             decoration: BoxDecoration(
-                              color: const Color(0xFF181818),
+                              color: const Color(0xFF161618),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.08),
+                                color: const Color(0xFF2E2E32),
                                 width: 1,
                               ),
                             ),
@@ -608,18 +608,22 @@ class _SearchScreenState extends State<SearchScreen> {
                                 ? Image.network(
                                     album.thumbnailUrl,
                                     fit: BoxFit.cover,
-                                    cacheWidth: 420,
-                                    cacheHeight: 420,
-                                    errorBuilder: (_, _, _) => Icon(
-                                      Icons.album_rounded,
-                                      color: context.colors.textSecondary,
-                                      size: context.sizes.iconLg,
+                                    cacheWidth: 320,
+                                    cacheHeight: 320,
+                                    errorBuilder: (_, _, _) => const Center(
+                                      child: Icon(
+                                        Icons.album_rounded,
+                                        color: Color(0xFF5A5A62),
+                                        size: 32,
+                                      ),
                                     ),
                                   )
-                                : Icon(
-                                    Icons.album_rounded,
-                                    color: context.colors.textSecondary,
-                                    size: context.sizes.iconLg,
+                                : const Center(
+                                    child: Icon(
+                                      Icons.album_rounded,
+                                      color: Color(0xFF5A5A62),
+                                      size: 32,
+                                    ),
                                   ),
                           ),
                         ),
@@ -847,22 +851,35 @@ class _SearchScreenState extends State<SearchScreen> {
                     child: Container(
                       width: 104,
                       height: 104,
-                      color: context.colors.cardDarkSurface,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF161618),
+                        borderRadius: context.radius.asBorderRadiusMd,
+                        border: Border.all(
+                          color: const Color(0xFF2E2E32),
+                          width: 1,
+                        ),
+                      ),
                       child: album.thumbnailUrl.isNotEmpty
                           ? Image.network(
                               album.thumbnailUrl,
                               fit: BoxFit.cover,
+                              cacheWidth: 320,
+                              cacheHeight: 320,
                               errorBuilder: (context, error, stackTrace) =>
-                                  Icon(
-                                    Icons.album_rounded,
-                                    color: context.colors.textSecondary,
-                                    size: context.sizes.iconLg,
+                                  const Center(
+                                    child: Icon(
+                                      Icons.album_rounded,
+                                      color: Color(0xFF5A5A62),
+                                      size: 30,
+                                    ),
                                   ),
                             )
-                          : Icon(
-                              Icons.album_rounded,
-                              color: context.colors.textSecondary,
-                              size: context.sizes.iconLg,
+                          : const Center(
+                              child: Icon(
+                                Icons.album_rounded,
+                                color: Color(0xFF5A5A62),
+                                size: 30,
+                              ),
                             ),
                     ),
                   ),
