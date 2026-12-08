@@ -9,26 +9,61 @@ import '../../audio_player/views/mini_player.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
 
 /// Dedicated Apple-minimalist monochrome screen for Home 2x2 Quick Access collections
-/// (Daily Mix, Nostalgic 50, Top Charts).
+/// and Search Browse curated categories (with optional async [songLoader]).
 /// Adheres strictly to AGENTS.md Invariants 1-4.
-class CollectionDetailScreen extends StatelessWidget {
+class CollectionDetailScreen extends StatefulWidget {
   final QuickAccessItem item;
   final IconData fallbackIcon;
+  final Future<List<SongModel>> Function()? songLoader;
 
   const CollectionDetailScreen({
     super.key,
     required this.item,
     required this.fallbackIcon,
+    this.songLoader,
   });
 
   @override
+  State<CollectionDetailScreen> createState() => _CollectionDetailScreenState();
+}
+
+class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
+  late List<SongModel> _songs;
+  bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _songs = widget.item.songs;
+    if (_songs.isEmpty && widget.songLoader != null) {
+      _loadRemoteSongs();
+    }
+  }
+
+  Future<void> _loadRemoteSongs() async {
+    setState(() => _isLoading = true);
+    try {
+      final fetched = await widget.songLoader!();
+      if (mounted) {
+        setState(() {
+          _songs = fetched;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final songs = item.songs;
+    final songs = _songs;
     final activeId = context.select<AudioPlayerViewModel, String?>(
       (vm) => vm.currentSong?.id,
     );
-    final heroImage = (item.imageUrl != null && item.imageUrl!.isNotEmpty)
-        ? item.imageUrl!
+    final heroImage =
+        (widget.item.imageUrl != null && widget.item.imageUrl!.isNotEmpty)
+        ? widget.item.imageUrl!
         : (songs.isNotEmpty ? songs.first.thumbnailUrl : '');
 
     return Scaffold(
@@ -47,7 +82,7 @@ class CollectionDetailScreen extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          item.title,
+          widget.item.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: context.typography.titleMedium.copyWith(
@@ -57,12 +92,19 @@ class CollectionDetailScreen extends StatelessWidget {
         ),
         centerTitle: true,
       ),
-      body: songs.isEmpty
+      body: _isLoading
+          ? Center(
+              child: CircularProgressIndicator(
+                color: context.colors.brandRuby,
+                strokeWidth: context.spacing.xxs,
+              ),
+            )
+          : songs.isEmpty
           ? Center(
               child: Padding(
                 padding: EdgeInsets.all(context.spacing.xl),
                 child: Text(
-                  'Play a few songs to populate ${item.title}.',
+                  'Play a few songs to populate ${widget.item.title}.',
                   textAlign: TextAlign.center,
                   style: context.typography.bodyMedium.copyWith(
                     color: context.colors.textSecondary,
@@ -104,7 +146,7 @@ class CollectionDetailScreen extends StatelessWidget {
                         ),
                         SizedBox(height: context.spacing.md),
                         Text(
-                          item.title,
+                          widget.item.title,
                           textAlign: TextAlign.center,
                           style: context.typography.headlineMedium.copyWith(
                             color: context.colors.textPrimary,
@@ -113,7 +155,7 @@ class CollectionDetailScreen extends StatelessWidget {
                         ),
                         SizedBox(height: context.spacing.xs),
                         Text(
-                          '${item.subtitle} • ${songs.length} ${songs.length == 1 ? 'Track' : 'Tracks'}',
+                          '${widget.item.subtitle} • ${songs.length} ${songs.length == 1 ? 'Track' : 'Tracks'}',
                           textAlign: TextAlign.center,
                           style: context.typography.captionMuted.copyWith(
                             color: context.colors.textSecondary,
@@ -263,13 +305,13 @@ class CollectionDetailScreen extends StatelessWidget {
                                           song.thumbnailUrl,
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, _, _) => Icon(
-                                            fallbackIcon,
+                                            widget.fallbackIcon,
                                             color: context.colors.textSecondary,
                                             size: context.sizes.iconSm,
                                           ),
                                         )
                                       : Icon(
-                                          fallbackIcon,
+                                          widget.fallbackIcon,
                                           color: context.colors.textSecondary,
                                           size: context.sizes.iconSm,
                                         ),
@@ -331,7 +373,7 @@ class CollectionDetailScreen extends StatelessWidget {
   Widget _buildFallbackHero(BuildContext context) {
     return Center(
       child: Icon(
-        fallbackIcon,
+        widget.fallbackIcon,
         color: context.colors.textPrimary,
         size: context.sizes.avatarLg,
       ),

@@ -1,9 +1,18 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../../../data/datasources/local/play_telemetry_datasource.dart';
+import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/repositories/audio_repository.dart';
+import '../../../data/repositories/home_catalog_repository.dart';
+import '../data/datasources/curated_artists_catalog.dart';
+import '../domain/entities/search_category.dart';
+import '../domain/usecases/get_dynamic_artists_usecase.dart';
+
+export '../domain/entities/search_category.dart';
 
 /// Available sub-category filters for active search query results.
 enum SearchFilter {
@@ -16,32 +25,28 @@ enum SearchFilter {
   const SearchFilter(this.label);
 }
 
-/// Curated browse genre / mood category for the empty/explore state.
-@immutable
-class SearchCategory {
-  final String id;
-  final String title;
-  final String subtitle;
-  final String query;
-  final String glyph;
-
-  const SearchCategory({
-    required this.id,
-    required this.title,
-    required this.subtitle,
-    required this.query,
-    required this.glyph,
-  });
-}
-
-/// Pure business ViewModel managing song, album, and artist search, debounce orchestration, and history.
+/// Pure business ViewModel managing song, album, and artist search,
+/// 3-tab Browse state (Categories / Albums / Personalized Artists),
+/// debounce + epoch orchestration, and history.
 /// Strictly adheres to AGENTS.md:
 /// - Invariant 1: Injected via Provider/MultiProvider (strictly zero static singletons).
 /// - Invariant 3: Strict MVVM (Zero BuildContext references, zero Flutter UI dependencies).
 class SearchViewModel extends ChangeNotifier {
   final AudioRepository audioRepository;
+  final StorageDatasource? storageDatasource;
+  final PlayTelemetryDatasource? telemetryDatasource;
+  final HomeCatalogRepository? homeCatalogRepository;
+  final GetDynamicArtistsUseCase dynamicArtistsUseCase;
 
-  SearchViewModel({required this.audioRepository});
+  SearchViewModel({
+    required this.audioRepository,
+    this.storageDatasource,
+    this.telemetryDatasource,
+    this.homeCatalogRepository,
+    this.dynamicArtistsUseCase = const GetDynamicArtistsUseCase(),
+  }) {
+    _dynamicArtists = dynamicArtistsUseCase.execute();
+  }
 
   String _query = '';
   List<SongModel> _searchResults = [];
@@ -51,6 +56,19 @@ class SearchViewModel extends ChangeNotifier {
   String? _errorMessage;
   Timer? _debounceTimer;
   SearchFilter _selectedFilter = SearchFilter.all;
+  int _searchEpoch = 0;
+  bool _isDisposed = false;
+
+  // Browse shell state
+  int _browseTabIndex = 0;
+  List<DynamicArtistItem> _dynamicArtists = const [];
+  List<AlbumModel> _browseAlbums = const [];
+  bool _isLoadingBrowseAlbums = false;
+  bool _isLoadingDynamicArtists = false;
+  bool _hasLoadedCategoryArtworks = false;
+  final Map<String, String> _categoryArtworkCache = {};
+  final Map<String, String> _resolvedUserArtistPortraits = {};
+  final Set<String> _attemptedUserArtistPortraits = {};
 
   final List<String> _recentSearches = [
     'Samajavaragamana',
@@ -63,78 +81,29 @@ class SearchViewModel extends ChangeNotifier {
     'Shape of You',
   ];
 
-  static const List<SearchCategory> _categories = [
-    SearchCategory(
-      id: 'telugu',
-      title: 'Telugu Hits',
-      subtitle: 'Tollywood Chartbusters ⚡',
-      query: 'Telugu Top Hits',
-      glyph: '⚡',
-    ),
-    SearchCategory(
-      id: 'hindi',
-      title: 'Hindi Melodies',
-      subtitle: 'Romantic & Soulful 🌙',
-      query: 'Hindi Romantic Hits',
-      glyph: '🌙',
-    ),
-    SearchCategory(
-      id: 'tamil',
-      title: 'Tamil Local',
-      subtitle: 'High-BPM Anthems 🔥',
-      query: 'Tamil Mass Hits',
-      glyph: '🔥',
-    ),
-    SearchCategory(
-      id: 'lofi',
-      title: 'Lo-Fi State',
-      subtitle: 'Chill Coding Beats 🎧',
-      query: 'Lofi Instrumental Chill Beats',
-      glyph: '🎧',
-    ),
-    SearchCategory(
-      id: 'acoustic',
-      title: 'Acoustic Café',
-      subtitle: 'Unplugged & Raw ☕',
-      query: 'Acoustic Unplugged Melodies',
-      glyph: '☕',
-    ),
-    SearchCategory(
-      id: 'workout',
-      title: 'Gym Workout',
-      subtitle: 'Adrenaline Pump 💥',
-      query: 'Workout Motivation Hits',
-      glyph: '💥',
-    ),
-    SearchCategory(
-      id: 'devotional',
-      title: 'Devotional',
-      subtitle: 'Spiritual Peace 🪔',
-      query: 'Devotional Spiritual Songs',
-      glyph: '🪔',
-    ),
-    SearchCategory(
-      id: 'global',
-      title: 'Global Top 50',
-      subtitle: 'Trending Worldwide 🌍',
-      query: 'Global Viral Top Hits',
-      glyph: '🌍',
-    ),
-  ];
-
   String get query => _query;
+  bool get isSearchActive => _query.trim().isNotEmpty;
+  int get browseTabIndex => _browseTabIndex;
   List<SongModel> get searchResults => List.unmodifiable(_searchResults);
   List<AlbumModel> get albumResults => List.unmodifiable(_albumResults);
   List<ArtistModel> get artistResults => List.unmodifiable(_artistResults);
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
-  List<SearchCategory> get categories => _categories;
+  List<SearchCategory> get categories => SearchCategory.curatedCategories;
+  List<DynamicArtistItem> get dynamicArtists =>
+      List.unmodifiable(_dynamicArtists);
+  List<AlbumModel> get browseAlbums => List.unmodifiable(_browseAlbums);
+  bool get isLoadingBrowseAlbums => _isLoadingBrowseAlbums;
+  bool get isLoadingDynamicArtists => _isLoadingDynamicArtists;
   SearchFilter get selectedFilter => _selectedFilter;
   bool get hasResults =>
       _searchResults.isNotEmpty ||
       _albumResults.isNotEmpty ||
       _artistResults.isNotEmpty;
+
+  String categoryArtworkFor(String categoryId) =>
+      _categoryArtworkCache[categoryId] ?? '';
 
   /// Returns results filtered according to the active [SearchFilter].
   List<SongModel> get filteredResults {
@@ -168,10 +137,232 @@ class SearchViewModel extends ChangeNotifier {
     return list.sublist(1);
   }
 
+  void _safeNotify() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  void setBrowseTabIndex(int index) {
+    final clamped = index.clamp(0, 2);
+    if (_browseTabIndex == clamped) return;
+    _browseTabIndex = clamped;
+    _safeNotify();
+  }
+
+  /// Refreshes personalized Artists, category cover art, and Browse Albums.
+  Future<void> loadBrowseDiscoveries({
+    List<String> preferredLanguages = const [],
+  }) async {
+    await Future.wait([
+      refreshDynamicArtists(preferredLanguages: preferredLanguages),
+      if (!_hasLoadedCategoryArtworks) resolveCategoryArtworks(),
+      if (_browseAlbums.isEmpty)
+        loadBrowseAlbums(preferredLanguages: preferredLanguages),
+    ]);
+  }
+
+  Future<void> refreshDynamicArtists({
+    List<String> preferredLanguages = const [],
+  }) async {
+    _isLoadingDynamicArtists = true;
+    _safeNotify();
+
+    try {
+      final results = await Future.wait([
+        telemetryDatasource?.getAllStats() ??
+            Future.value(const <SongPlayStatsModel>[]),
+        storageDatasource?.getLikedSongs() ?? Future.value(const <SongModel>[]),
+        storageDatasource?.getListeningHistory() ??
+            Future.value(const <SongModel>[]),
+      ]);
+      if (_isDisposed) return;
+
+      final stats = results[0] as List<SongPlayStatsModel>;
+      final liked = results[1] as List<SongModel>;
+      final history = results[2] as List<SongModel>;
+
+      _dynamicArtists = dynamicArtistsUseCase.execute(
+        telemetryStats: stats,
+        likedSongs: liked,
+        listeningHistory: history,
+        preferredLanguages: preferredLanguages,
+        resolvedPortraits: _resolvedUserArtistPortraits,
+      );
+      _isLoadingDynamicArtists = false;
+      _safeNotify();
+
+      if (!kIsWeb) {
+        unawaited(
+          _resolveMissingUserArtistPortraits(
+            stats: stats,
+            liked: liked,
+            history: history,
+            preferredLanguages: preferredLanguages,
+          ),
+        );
+      }
+    } catch (_) {
+      _isLoadingDynamicArtists = false;
+      _safeNotify();
+    }
+  }
+
+  Future<void> _resolveMissingUserArtistPortraits({
+    required List<SongPlayStatsModel> stats,
+    required List<SongModel> liked,
+    required List<SongModel> history,
+    required List<String> preferredLanguages,
+  }) async {
+    final missing = _dynamicArtists
+        .where(
+          (a) =>
+              a.needsPortraitLookup &&
+              !_attemptedUserArtistPortraits.contains(
+                PlaylistArtistFilter.canonicalKey(a.name),
+              ),
+        )
+        .toList();
+    if (missing.isEmpty) return;
+
+    var updatedAny = false;
+    for (final artist in missing) {
+      final key = PlaylistArtistFilter.canonicalKey(artist.name);
+      if (key.isEmpty || !_attemptedUserArtistPortraits.add(key)) continue;
+
+      try {
+        final candidates = await audioRepository
+            .searchArtists(artist.name, limit: 5)
+            .catchError((_) => const <ArtistModel>[]);
+        if (_isDisposed) return;
+        for (final c in candidates) {
+          final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
+            c.thumbnailUrl,
+          );
+          if (PlaylistArtistFilter.isLegitimateArtistImage(upgraded)) {
+            _resolvedUserArtistPortraits[key] = upgraded;
+            updatedAny = true;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (updatedAny && !_isDisposed) {
+      _dynamicArtists = dynamicArtistsUseCase.execute(
+        telemetryStats: stats,
+        likedSongs: liked,
+        listeningHistory: history,
+        preferredLanguages: preferredLanguages,
+        resolvedPortraits: _resolvedUserArtistPortraits,
+      );
+      _safeNotify();
+    }
+  }
+
+  Future<void> resolveCategoryArtworks() async {
+    if (_hasLoadedCategoryArtworks) return;
+    _hasLoadedCategoryArtworks = true;
+
+    const batchSize = 4;
+    final list = SearchCategory.curatedCategories;
+    for (var start = 0; start < list.length; start += batchSize) {
+      if (_isDisposed) return;
+      final end = (start + batchSize < list.length)
+          ? start + batchSize
+          : list.length;
+      final chunk = list.sublist(start, end);
+      final songBatches = await Future.wait(
+        chunk.map(
+          (cat) => audioRepository
+              .searchSongs(cat.query, limit: 2)
+              .catchError((_) => const <SongModel>[]),
+        ),
+      );
+      if (_isDisposed) return;
+
+      var updated = false;
+      for (var i = 0; i < chunk.length; i++) {
+        final hits = songBatches[i];
+        if (hits.isNotEmpty) {
+          final art = PlaylistArtistFilter.upgradeArtistImageUrl(
+            hits.first.thumbnailUrl,
+          );
+          if (art.isNotEmpty) {
+            _categoryArtworkCache[chunk[i].id] = art;
+            updated = true;
+          }
+        }
+      }
+      if (updated) _safeNotify();
+    }
+  }
+
+  Future<void> loadBrowseAlbums({
+    List<String> preferredLanguages = const [],
+  }) async {
+    if (_isLoadingBrowseAlbums) return;
+    _isLoadingBrowseAlbums = true;
+    _safeNotify();
+
+    try {
+      final primaryLang = preferredLanguages.isNotEmpty
+          ? preferredLanguages.first
+          : 'telugu';
+      List<AlbumModel> albums = const [];
+      if (homeCatalogRepository != null) {
+        albums = await homeCatalogRepository!
+            .fetchFeaturedAlbums(language: primaryLang, limit: 16)
+            .catchError((_) => const <AlbumModel>[]);
+      }
+      if (albums.isEmpty) {
+        albums = await audioRepository
+            .searchAlbums('$primaryLang top movie albums', limit: 16)
+            .catchError((_) => const <AlbumModel>[]);
+      }
+      if (_isDisposed) return;
+      _browseAlbums = albums
+          .map(
+            (a) => AlbumModel(
+              id: a.id,
+              title: a.title,
+              subtitle: a.subtitle,
+              artist: a.artist,
+              year: a.year,
+              language: a.language,
+              thumbnailUrl: PlaylistArtistFilter.upgradeArtistImageUrl(
+                a.thumbnailUrl,
+              ),
+              songCount: a.songCount,
+            ),
+          )
+          .toList(growable: false);
+    } finally {
+      _isLoadingBrowseAlbums = false;
+      _safeNotify();
+    }
+  }
+
+  /// Fetches live tracks for a tapped [SearchCategory] card.
+  Future<List<SongModel>> openCategorySongs(SearchCategory category) async {
+    final tracks = await audioRepository
+        .searchSongs(category.query, limit: 35)
+        .catchError((_) => const <SongModel>[]);
+    if (tracks.isNotEmpty &&
+        (_categoryArtworkCache[category.id] ?? '').isEmpty) {
+      final firstArt = PlaylistArtistFilter.upgradeArtistImageUrl(
+        tracks.first.thumbnailUrl,
+      );
+      if (firstArt.isNotEmpty) {
+        _categoryArtworkCache[category.id] = firstArt;
+        _safeNotify();
+      }
+    }
+    return tracks;
+  }
+
   void setFilter(SearchFilter filter) {
     if (_selectedFilter == filter) return;
     _selectedFilter = filter;
-    notifyListeners();
+    _safeNotify();
   }
 
   void onQueryChanged(String newQuery) {
@@ -179,17 +370,18 @@ class SearchViewModel extends ChangeNotifier {
     _debounceTimer?.cancel();
 
     if (newQuery.trim().isEmpty) {
+      _searchEpoch++;
       _searchResults = [];
       _albumResults = [];
       _artistResults = [];
       _isLoading = false;
       _errorMessage = null;
       _selectedFilter = SearchFilter.all;
-      notifyListeners();
+      _safeNotify();
       return;
     }
 
-    _debounceTimer = Timer(const Duration(milliseconds: 350), () {
+    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
       search(newQuery);
     });
   }
@@ -198,25 +390,41 @@ class SearchViewModel extends ChangeNotifier {
     final cleanQuery = queryText.trim();
     if (cleanQuery.isEmpty) return;
 
+    final epoch = ++_searchEpoch;
     _query = cleanQuery;
     _isLoading = true;
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
 
     try {
-      final songFuture = audioRepository.searchSongs(cleanQuery, limit: 35);
-      final albumFuture = audioRepository.searchAlbums(cleanQuery, limit: 15);
-      final artistFuture = audioRepository.searchArtists(cleanQuery, limit: 15);
-
       final results = await Future.wait([
-        songFuture,
-        albumFuture,
-        artistFuture,
+        audioRepository.searchSongs(cleanQuery, limit: 35),
+        audioRepository.searchAlbums(cleanQuery, limit: 15),
+        audioRepository.searchArtists(cleanQuery, limit: 15),
       ]);
+      if (_isDisposed || epoch != _searchEpoch) return;
 
       _searchResults = results[0] as List<SongModel>;
       _albumResults = results[1] as List<AlbumModel>;
-      _artistResults = results[2] as List<ArtistModel>;
+      _artistResults = (results[2] as List<ArtistModel>)
+          .map((a) {
+            final cleanName =
+                PlaylistArtistFilter.normalizeArtistName(a.name) ?? a.name;
+            final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
+              a.thumbnailUrl,
+            );
+            final validUrl =
+                PlaylistArtistFilter.isLegitimateArtistImage(upgraded)
+                ? upgraded
+                : (CuratedArtistsCatalog.verifiedImageUrlFor(cleanName) ?? '');
+            return ArtistModel(
+              id: a.id,
+              name: a.name,
+              role: a.role,
+              thumbnailUrl: validUrl,
+            );
+          })
+          .toList(growable: false);
 
       if (!_recentSearches.contains(cleanQuery)) {
         _recentSearches.insert(0, cleanQuery);
@@ -225,18 +433,22 @@ class SearchViewModel extends ChangeNotifier {
         }
       }
     } catch (e) {
+      if (_isDisposed || epoch != _searchEpoch) return;
       _errorMessage = 'Search error: $e';
       _searchResults = [];
       _albumResults = [];
       _artistResults = [];
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (!_isDisposed && epoch == _searchEpoch) {
+        _isLoading = false;
+        _safeNotify();
+      }
     }
   }
 
   void clearSearch() {
     _debounceTimer?.cancel();
+    _searchEpoch++;
     _query = '';
     _searchResults = [];
     _albumResults = [];
@@ -244,21 +456,22 @@ class SearchViewModel extends ChangeNotifier {
     _isLoading = false;
     _errorMessage = null;
     _selectedFilter = SearchFilter.all;
-    notifyListeners();
+    _safeNotify();
   }
 
   void removeRecentSearch(String item) {
     _recentSearches.remove(item);
-    notifyListeners();
+    _safeNotify();
   }
 
   void clearAllRecentSearches() {
     _recentSearches.clear();
-    notifyListeners();
+    _safeNotify();
   }
 
   @override
   void dispose() {
+    _isDisposed = true;
     _debounceTimer?.cancel();
     super.dispose();
   }

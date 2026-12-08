@@ -5,9 +5,15 @@ import '../../../core/extensions/context_extensions.dart';
 import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
+import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
+import '../../home/viewmodels/home_viewmodel.dart';
+import '../../home/views/collection_detail_screen.dart';
+import '../presentation/widgets/artist_card.dart';
+import '../presentation/widgets/category_card.dart';
+import '../presentation/widgets/search_browse_tabs.dart';
 import '../viewmodels/search_viewmodel.dart';
 import 'album_detail_screen.dart';
 import 'artist_detail_screen.dart';
@@ -33,6 +39,7 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
+  late final PageController _browsePageController;
 
   @override
   void initState() {
@@ -40,19 +47,27 @@ class _SearchScreenState extends State<SearchScreen> {
     final searchVm = context.read<SearchViewModel>();
     _controller = TextEditingController(text: searchVm.query);
     _focusNode = FocusNode();
-    if (widget.autoFocus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _focusNode.requestFocus();
-        }
-      });
-    }
+    _browsePageController = PageController(
+      initialPage: searchVm.browseTabIndex,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.autoFocus) {
+        _focusNode.requestFocus();
+      }
+      List<String> langs = const [];
+      try {
+        langs = context.read<HomeViewModel?>()?.preferredLanguages ?? const [];
+      } catch (_) {}
+      searchVm.loadBrowseDiscoveries(preferredLanguages: langs);
+    });
   }
 
   @override
   void dispose() {
     _controller.dispose();
     _focusNode.dispose();
+    _browsePageController.dispose();
     super.dispose();
   }
 
@@ -72,13 +87,42 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  void _onCategoryTapped(SearchViewModel searchVm, SearchCategory category) {
+  void _openCategory(
+    BuildContext context,
+    SearchViewModel searchVm,
+    SearchCategory category,
+  ) {
     HapticFeedback.lightImpact();
-    _controller.text = category.query;
-    _controller.selection = TextSelection.fromPosition(
-      TextPosition(offset: category.query.length),
+    final coverUrl = searchVm.categoryArtworkFor(category.id).isNotEmpty
+        ? searchVm.categoryArtworkFor(category.id)
+        : category.thumbnailUrl;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CollectionDetailScreen(
+          item: QuickAccessItem(
+            id: category.id,
+            title: category.title,
+            subtitle: category.subtitle,
+            iconKey: 'category_${category.id}',
+            imageUrl: coverUrl,
+            songs: const [],
+          ),
+          fallbackIcon: category.icon,
+          songLoader: () => searchVm.openCategorySongs(category),
+        ),
+      ),
     );
-    searchVm.search(category.query);
+  }
+
+  void _onBrowseTabSelected(SearchViewModel searchVm, int index) {
+    searchVm.setBrowseTabIndex(index);
+    if (_browsePageController.hasClients) {
+      _browsePageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   @override
@@ -121,8 +165,8 @@ class _SearchScreenState extends State<SearchScreen> {
                       )
                     : searchVm.errorMessage != null
                     ? _buildErrorView(context, searchVm)
-                    : searchVm.query.isEmpty
-                    ? _buildExploreView(context, searchVm)
+                    : !searchVm.isSearchActive
+                    ? _buildBrowseNestedScrollView(context, searchVm)
                     : !searchVm.hasResults
                     ? _buildEmptyResultsView(context, searchVm)
                     : _buildSearchResultsList(context, searchVm),
@@ -141,14 +185,14 @@ class _SearchScreenState extends State<SearchScreen> {
         vertical: context.spacing.xs,
       ),
       child: Container(
-        height: context.sizes.quickAccessTileHeight,
+        height: 48.0,
         padding: EdgeInsets.symmetric(horizontal: context.spacing.sm),
         decoration: BoxDecoration(
-          color: context.colors.cardDarkSurface,
-          borderRadius: context.radius.asBorderRadiusFull,
+          color: const Color(0xFF181818),
+          borderRadius: BorderRadius.circular(14.0),
           border: Border.all(
-            color: context.colors.solidMatteBorder,
-            width: context.sizes.borderThin,
+            color: Colors.white.withValues(alpha: 0.08),
+            width: 1.0,
           ),
         ),
         child: Row(
@@ -172,7 +216,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   searchVm.search(text);
                 },
                 decoration: InputDecoration(
-                  hintText: 'Search songs, artists, albums...',
+                  hintText: 'Artists, Songs, Lyrics, and More',
                   hintStyle: context.typography.titleMedium.copyWith(
                     color: context.colors.textSecondary,
                   ),
@@ -259,164 +303,390 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _buildExploreView(BuildContext context, SearchViewModel searchVm) {
-    final recent = searchVm.recentSearches;
-    final categories = searchVm.categories;
+  Widget _buildBrowseNestedScrollView(
+    BuildContext context,
+    SearchViewModel searchVm,
+  ) {
+    final recent = searchVm.recentSearches.take(8).toList(growable: false);
 
-    return ListView(
+    return NestedScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.only(
-        left: context.spacing.md,
-        right: context.spacing.md,
-        top: context.spacing.sm,
-        bottom:
-            context.sizes.miniPlayerHeight +
-            context.sizes.navDockHeight +
-            context.spacing.xl,
-      ),
-      children: [
-        // Recent Searches Section
-        if (recent.isNotEmpty) ...[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('RECENT SEARCHES', style: context.typography.eyebrow),
-              GestureDetector(
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  searchVm.clearAllRecentSearches();
-                },
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: context.spacing.xxs),
-                  child: Text(
-                    'Clear All',
-                    style: context.typography.captionMuted.copyWith(
-                      color: context.colors.textSecondary,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: context.spacing.xs),
-          Wrap(
-            spacing: context.spacing.xs,
-            runSpacing: context.spacing.xs,
-            children: recent.map((term) {
-              return GestureDetector(
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  _controller.text = term;
-                  _controller.selection = TextSelection.fromPosition(
-                    TextPosition(offset: term.length),
-                  );
-                  searchVm.search(term);
-                },
-                child: Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: context.spacing.sm,
-                    vertical: context.spacing.xs,
-                  ),
-                  decoration: BoxDecoration(
-                    color: context.colors.cardDarkSurface,
-                    borderRadius: context.radius.asBorderRadiusFull,
-                    border: Border.all(
-                      color: context.colors.solidMatteBorder,
-                      width: context.sizes.borderThin,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+      headerSliverBuilder: (context, innerBoxIsScrolled) => [
+        if (recent.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Icon(
-                        Icons.history_rounded,
-                        color: context.colors.textSecondary,
-                        size: context.sizes.iconSm - 2,
+                      Text(
+                        'RECENT SEARCHES',
+                        style: context.typography.eyebrow,
                       ),
-                      SizedBox(width: context.spacing.xs),
-                      Text(term, style: context.typography.titleMedium),
-                      SizedBox(width: context.spacing.xs),
                       GestureDetector(
                         onTap: () {
                           HapticFeedback.lightImpact();
-                          searchVm.removeRecentSearch(term);
+                          searchVm.clearAllRecentSearches();
                         },
-                        child: Icon(
-                          Icons.close_rounded,
-                          color: context.colors.textSecondary,
-                          size: context.sizes.iconSm - 2,
+                        child: Text(
+                          'Clear All',
+                          style: context.typography.captionMuted.copyWith(
+                            color: context.colors.textSecondary,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
-              );
-            }).toList(),
-          ),
-          SizedBox(height: context.spacing.lg),
-        ],
-
-        // Browse Categories Section Header
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('EXPLORE GENRES & VIBES', style: context.typography.eyebrow),
-            Icon(
-              Icons.explore_outlined,
-              color: context.colors.brandRuby,
-              size: context.sizes.iconSm,
-            ),
-          ],
-        ),
-        SizedBox(height: context.spacing.sm),
-
-        // 2-Column Discovery Grid
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: context.spacing.xs,
-            mainAxisSpacing: context.spacing.xs,
-            mainAxisExtent:
-                context.sizes.quickAccessTileHeight + context.spacing.lg,
-          ),
-          itemCount: categories.length,
-          itemBuilder: (context, index) {
-            final category = categories[index];
-            return GestureDetector(
-              onTap: () => _onCategoryTapped(searchVm, category),
-              child: Container(
-                padding: EdgeInsets.all(context.spacing.sm),
-                decoration: BoxDecoration(
-                  color: context.colors.cardDarkSurface,
-                  borderRadius: context.radius.asBorderRadiusMd,
-                  border: Border.all(
-                    color: context.colors.solidMatteBorder,
-                    width: context.sizes.borderThin,
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: recent.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final term = recent[index];
+                        return GestureDetector(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            _controller.text = term;
+                            _controller.selection = TextSelection.fromPosition(
+                              TextPosition(offset: term.length),
+                            );
+                            searchVm.search(term);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF181818),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.08),
+                                width: 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.history_rounded,
+                                  color: context.colors.textSecondary,
+                                  size: 14,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  term,
+                                  style: context.typography.captionMuted
+                                      .copyWith(
+                                        color: context.colors.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                ),
+                                const SizedBox(width: 6),
+                                GestureDetector(
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    searchVm.removeRecentSearch(term);
+                                  },
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    color: context.colors.textSecondary,
+                                    size: 14,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      category.title,
-                      style: context.typography.titleMedium.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      category.subtitle,
-                      style: context.typography.captionMuted,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
+                ],
+              ),
+            ),
+          ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: SearchBrowseTabs(
+              activeIndex: searchVm.browseTabIndex,
+              onTabSelected: (idx) => _onBrowseTabSelected(searchVm, idx),
+            ),
+          ),
+        ),
+      ],
+      body: PageView(
+        controller: _browsePageController,
+        physics: const ClampingScrollPhysics(),
+        onPageChanged: (index) => searchVm.setBrowseTabIndex(index),
+        children: [
+          _buildCategoriesGrid(context, searchVm),
+          _buildAlbumsBrowseGrid(context, searchVm),
+          _buildArtistsGrid(context, searchVm),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBrowseSectionHeader(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    final textTheme = Theme.of(context).textTheme;
+    return Row(
+      children: [
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: const Color(0xFF181818),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.08),
+              width: 1,
+            ),
+          ),
+          child: Icon(icon, color: Colors.white, size: 18),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: textTheme.titleLarge?.copyWith(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                  letterSpacing: -0.3,
                 ),
               ),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.bodySmall?.copyWith(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white54,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCategoriesGrid(BuildContext context, SearchViewModel searchVm) {
+    final categories = searchVm.categories;
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 160),
+      children: [
+        _buildBrowseSectionHeader(
+          context,
+          icon: Icons.explore_rounded,
+          title: 'Browse Categories',
+          subtitle: 'Explore curated moods, genres & charts',
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final crossAxisCount = width > 1100
+                ? 5
+                : (width > 800 ? 4 : (width > 550 ? 3 : (width > 340 ? 2 : 1)));
+            final aspectRatio = width > 600
+                ? 1.60
+                : (width > 340 ? 1.45 : 2.60);
+
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: aspectRatio,
+              ),
+              itemCount: categories.length,
+              itemBuilder: (context, index) {
+                final category = categories[index];
+                return CategoryCard(
+                  category: category,
+                  artworkUrl: searchVm.categoryArtworkFor(category.id),
+                  onTap: () => _openCategory(context, searchVm, category),
+                );
+              },
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAlbumsBrowseGrid(
+    BuildContext context,
+    SearchViewModel searchVm,
+  ) {
+    final albums = searchVm.browseAlbums;
+    if (searchVm.isLoadingBrowseAlbums && albums.isEmpty) {
+      return const Center(
+        child: CircularProgressIndicator(color: Color(0xFFFA2D48)),
+      );
+    }
+
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 160),
+      children: [
+        _buildBrowseSectionHeader(
+          context,
+          icon: Icons.album_rounded,
+          title: 'Trending Albums',
+          subtitle: 'Top regional releases & timeless soundtracks',
+        ),
+        const SizedBox(height: 14),
+        if (albums.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 48),
+            child: Center(
+              child: Text(
+                'Pull down or search to discover albums.',
+                style: context.typography.bodyMedium.copyWith(
+                  color: context.colors.textSecondary,
+                ),
+              ),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final cols = width > 900 ? 4 : (width > 600 ? 3 : 2);
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: cols,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 16,
+                  childAspectRatio: 0.78,
+                ),
+                itemCount: albums.length,
+                itemBuilder: (context, index) {
+                  final album = albums[index];
+                  return GestureDetector(
+                    onTap: () => _onAlbumTapped(context, album),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Container(
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF181818),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.08),
+                                width: 1,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: album.thumbnailUrl.isNotEmpty
+                                ? Image.network(
+                                    album.thumbnailUrl,
+                                    fit: BoxFit.cover,
+                                    cacheWidth: 420,
+                                    cacheHeight: 420,
+                                    errorBuilder: (_, _, _) => Icon(
+                                      Icons.album_rounded,
+                                      color: context.colors.textSecondary,
+                                      size: context.sizes.iconLg,
+                                    ),
+                                  )
+                                : Icon(
+                                    Icons.album_rounded,
+                                    color: context.colors.textSecondary,
+                                    size: context.sizes.iconLg,
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          album.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.typography.titleMedium.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          album.artist.isNotEmpty
+                              ? album.artist
+                              : album.language,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.typography.captionMuted,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildArtistsGrid(BuildContext context, SearchViewModel searchVm) {
+    final artists = searchVm.dynamicArtists;
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 160),
+      children: [
+        _buildBrowseSectionHeader(
+          context,
+          icon: Icons.mic_external_on_rounded,
+          title: 'Featured Artists',
+          subtitle: 'Curated from your listening taste & trending hits',
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final crossAxisCount = width > 900 ? 4 : (width > 600 ? 3 : 2);
+            final aspectRatio = width > 600 ? 1.75 : 1.55;
+
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: aspectRatio,
+              ),
+              itemCount: artists.length,
+              itemBuilder: (context, index) {
+                final artist = artists[index];
+                return ArtistCard(
+                  artist: artist,
+                  onTap: () => _onArtistTapped(context, artist.toArtistModel()),
+                );
+              },
             );
           },
         ),

@@ -235,11 +235,27 @@ class DilseApp extends StatelessWidget {
               ),
         ),
 
-        ChangeNotifierProxyProvider<AudioRepository, SearchViewModel>(
-          create: (context) =>
-              SearchViewModel(audioRepository: context.read<AudioRepository>()),
-          update: (_, repo, previous) =>
-              previous ?? SearchViewModel(audioRepository: repo),
+        ChangeNotifierProxyProvider4<
+          AudioRepository,
+          StorageDatasource,
+          PlayTelemetryDatasource,
+          HomeCatalogRepository,
+          SearchViewModel
+        >(
+          create: (context) => SearchViewModel(
+            audioRepository: context.read<AudioRepository>(),
+            storageDatasource: context.read<StorageDatasource>(),
+            telemetryDatasource: context.read<PlayTelemetryDatasource>(),
+            homeCatalogRepository: context.read<HomeCatalogRepository>(),
+          ),
+          update: (_, repo, storage, telemetry, homeCatalog, previous) =>
+              previous ??
+              SearchViewModel(
+                audioRepository: repo,
+                storageDatasource: storage,
+                telemetryDatasource: telemetry,
+                homeCatalogRepository: homeCatalog,
+              ),
         ),
 
         // Library & Downloads ViewModels
