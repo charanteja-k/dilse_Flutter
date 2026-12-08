@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/extensions/context_extensions.dart';
+import '../../../core/widgets/dilse_logo.dart';
 import '../../../data/models/app_update_info.dart';
 import '../viewmodels/update_viewmodel.dart';
 
@@ -15,7 +16,11 @@ class UpdateHubSheet extends StatefulWidget {
 
   static Future<void> show(BuildContext context) {
     final updateVm = context.read<UpdateViewModel>();
-    updateVm.checkForUpdate(silent: false, includeReleases: true);
+    updateVm.checkForUpdate(
+      silent: false,
+      includeReleases: true,
+      force: true,
+    );
 
     return showModalBottomSheet<void>(
       context: context,
@@ -108,11 +113,7 @@ class _UpdateHubSheetState extends State<UpdateHubSheet> {
             ),
             child: Row(
               children: [
-                Icon(
-                  Icons.system_update_rounded,
-                  color: context.colors.brandRuby,
-                  size: context.sizes.iconMd,
-                ),
+                DilSeLogo(size: context.sizes.iconMd),
                 SizedBox(width: context.spacing.sm),
                 Expanded(
                   child: Column(
@@ -138,6 +139,7 @@ class _UpdateHubSheetState extends State<UpdateHubSheet> {
                           vm.checkForUpdate(
                             silent: false,
                             includeReleases: true,
+                            force: true,
                           );
                         },
                   icon: vm.isChecking
@@ -146,7 +148,7 @@ class _UpdateHubSheetState extends State<UpdateHubSheet> {
                           height: context.sizes.iconSm,
                           child: CircularProgressIndicator(
                             strokeWidth: context.spacing.xxs,
-                            color: context.colors.brandRuby,
+                            color: context.colors.textPrimary,
                           ),
                         )
                       : Icon(

@@ -12,6 +12,7 @@ import '../../../data/models/artist_model.dart';
 import '../../../data/models/circadian_context.dart';
 import '../../../data/models/dilse_radio_state.dart';
 import '../../../data/models/mood_category.dart';
+import '../../../data/models/playback_resume_snapshot.dart';
 import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/models/song_play_stats_model.dart';
@@ -124,9 +125,19 @@ class HomeViewModel extends ChangeNotifier {
 
   int _loadEpoch = 0;
   int _vibeEpoch = 0;
+  bool _hasLoadedOnce = false;
+  bool _isSilentRefreshing = false;
+  DateTime _lastLoadAt = DateTime.fromMillisecondsSinceEpoch(0);
+  String _lastTelemetrySignature = '';
+  String _lastLikedSignature = '';
+  Timer? _autoRefreshTimer;
 
   CircadianContext _circadianContext;
   SongModel? _quickResumeSong;
+  PlaybackResumeSnapshot? _quickResumeSnapshot;
+  StreamSubscription<PlaybackResumeSnapshot?>? _resumeSnapshotSub;
+  StreamSubscription<List<SongPlayStatsModel>>? _statsSub;
+  StreamSubscription<List<SongModel>>? _likedSub;
 
   List<QuickAccessItem> _quickAccessItems = [];
   List<SongModel> _heroQueue = [];
@@ -167,10 +178,92 @@ class HomeViewModel extends ChangeNotifier {
     );
     artistImageResolver?.addListener(_onArtistResolverUpdated);
     albumArtworkResolver?.addListener(_onAlbumArtworkUpdated);
+    _resumeSnapshotSub = storageDatasource?.playbackResumeSnapshotStream.listen(
+      (snapshot) {
+        if (_isDisposed || snapshot == null) return;
+        _quickResumeSnapshot = snapshot;
+        _quickResumeSong = snapshot.song;
+        _safeNotify();
+      },
+    );
+
+    _statsSub = telemetryDatasource?.statsStream.listen((stats) {
+      if (_isDisposed || !_hasLoadedOnce) return;
+      final sig = _computeTelemetrySignature(stats);
+      if (sig == _lastTelemetrySignature) return;
+      _lastTelemetrySignature = sig;
+      _scheduleSilentFeedRefresh();
+    });
+
+    _likedSub = storageDatasource?.likedSongsStream.listen((songs) {
+      if (_isDisposed || !_hasLoadedOnce) return;
+      final sig = _computeLikedSignature(songs);
+      if (sig == _lastLikedSignature) return;
+      _lastLikedSignature = sig;
+      _updateLikedQuickAccess(songs);
+      _scheduleSilentFeedRefresh();
+    });
+  }
+
+  static String _computeTelemetrySignature(List<SongPlayStatsModel> stats) {
+    int totalPlays = 0;
+    int totalCompleted = 0;
+    for (final s in stats) {
+      totalPlays += s.playCount;
+      totalCompleted += s.completedCount;
+    }
+    return '$totalPlays|$totalCompleted|${stats.length}';
+  }
+
+  static String _computeLikedSignature(List<SongModel> songs) {
+    final head = songs.isNotEmpty ? songs.first.id : '';
+    return '${songs.length}|$head';
+  }
+
+  void _updateLikedQuickAccess(List<SongModel> likedSongs) {
+    if (_quickAccessItems.isEmpty) return;
+    final idx = _quickAccessItems.indexWhere(
+      (item) => item.id == 'liked_songs',
+    );
+    if (idx == -1) return;
+    final updated = List<QuickAccessItem>.from(_quickAccessItems);
+    updated[idx] = QuickAccessItem(
+      id: 'liked_songs',
+      title: 'Liked Songs',
+      subtitle: '${likedSongs.length} favorites',
+      iconKey: 'liked_songs',
+      imageUrl: likedSongs.isNotEmpty ? likedSongs.first.thumbnailUrl : null,
+      songs: likedSongs,
+    );
+    _quickAccessItems = updated;
+    _safeNotify();
+  }
+
+  void _scheduleSilentFeedRefresh() {
+    if (_isDisposed) return;
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = Timer(const Duration(seconds: 3), () {
+      if (!_isDisposed && !_isLoading && !_isSilentRefreshing) {
+        unawaited(loadHomeFeed(silent: true));
+      }
+    });
+  }
+
+  /// Triggers a non-intrusive background refresh if Home data has aged since
+  /// the last load (for example after returning from Search or Vault tabs).
+  void refreshIfStale({Duration maxAge = const Duration(seconds: 45)}) {
+    if (_isDisposed || !_hasLoadedOnce || _isLoading || _isSilentRefreshing) {
+      return;
+    }
+    if (DateTime.now().difference(_lastLoadAt) >= maxAge) {
+      unawaited(loadHomeFeed(silent: true));
+    }
   }
 
   void _onAlbumArtworkUpdated() {
-    if (_isDisposed || albumArtworkResolver == null || _mightLikeAlbums.isEmpty) {
+    if (_isDisposed ||
+        albumArtworkResolver == null ||
+        _mightLikeAlbums.isEmpty) {
       return;
     }
     var changed = false;
@@ -235,8 +328,13 @@ class HomeViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
 
   CircadianContext get circadianContext => _circadianContext;
-  SongModel? get quickResumeSong =>
-      _isQuickResumeDismissed ? null : _quickResumeSong;
+  SongModel? get quickResumeSong => _isQuickResumeDismissed
+      ? null
+      : (_quickResumeSnapshot?.song ?? _quickResumeSong);
+  PlaybackResumeSnapshot? get quickResumeSnapshot =>
+      _isQuickResumeDismissed ? null : _quickResumeSnapshot;
+  Duration get quickResumePosition =>
+      _quickResumeSnapshot?.position ?? Duration.zero;
 
   List<QuickAccessItem> get quickAccessItems =>
       List.unmodifiable(_quickAccessItems);
@@ -512,7 +610,9 @@ class HomeViewModel extends ChangeNotifier {
     }
 
     for (final s in stats) {
-      addCredits(s.artist, s.affinityScore > 0 ? s.affinityScore : 1.0);
+      if (s.affinityScore > 0) {
+        addCredits(s.artist, s.affinityScore);
+      }
     }
     for (final song in likedSongs) {
       addCredits(song.artist, 1.5);
@@ -523,16 +623,49 @@ class HomeViewModel extends ChangeNotifier {
     return ranked.map((e) => displayByKey[e.key] ?? e.key).take(8).toList();
   }
 
-  Future<void> loadHomeFeed() async {
+  /// Blends top played artists with related discovery artists from the current
+  /// recommendation queue so "Albums You Might Like" surfaces varied similar albums.
+  List<String> _buildSimilarAlbumArtists(List<String> topArtists) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final artist in topArtists) {
+      final clean = artist.trim();
+      if (clean.length < 2) continue;
+      if (seen.add(clean.toLowerCase())) {
+        out.add(clean);
+      }
+    }
+    for (final song in _heroQueue) {
+      if (out.length >= 12) break;
+      for (final part in song.artist.split(
+        RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false),
+      )) {
+        final name = part.trim();
+        if (name.length < 2 || name.toLowerCase() == 'unknown artist') continue;
+        if (seen.add(name.toLowerCase())) {
+          out.add(name);
+          if (out.length >= 12) break;
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<void> loadHomeFeed({bool silent = false}) async {
+    if (silent && (_isLoading || _isSilentRefreshing)) return;
     final currentEpoch = ++_loadEpoch;
     _circadianContext = CircadianContext.fromHour(
       DateTime.now().hour,
       primaryLanguage: 'Mix',
     );
 
-    _isLoading = true;
-    _errorMessage = null;
-    _safeNotify();
+    if (silent) {
+      _isSilentRefreshing = true;
+    } else {
+      _isLoading = true;
+      _errorMessage = null;
+      _safeNotify();
+    }
 
     try {
       // 1. Read local user signals concurrently
@@ -542,6 +675,8 @@ class HomeViewModel extends ChangeNotifier {
         storageDatasource?.getLikedSongs() ?? Future.value(const <SongModel>[]),
         storageDatasource?.getListeningHistory() ??
             Future.value(const <SongModel>[]),
+        storageDatasource?.getPlaybackResumeSnapshot() ??
+            Future<PlaybackResumeSnapshot?>.value(null),
       ]);
 
       if (_isDisposed || currentEpoch != _loadEpoch) return;
@@ -549,6 +684,7 @@ class HomeViewModel extends ChangeNotifier {
       final allStats = localResults[0] as List<SongPlayStatsModel>;
       final likedSongs = localResults[1] as List<SongModel>;
       final history = localResults[2] as List<SongModel>;
+      final resumeSnapshot = localResults[3] as PlaybackResumeSnapshot?;
 
       _cachedStats = allStats;
       _cachedLikedSongs = likedSongs;
@@ -556,15 +692,25 @@ class HomeViewModel extends ChangeNotifier {
         stats: allStats,
         likedSongs: likedSongs,
       );
+      _lastTelemetrySignature = _computeTelemetrySignature(allStats);
+      _lastLikedSignature = _computeLikedSignature(likedSongs);
 
-      if (history.isNotEmpty) {
+      if (resumeSnapshot != null && resumeSnapshot.song.id.isNotEmpty) {
+        _quickResumeSnapshot = resumeSnapshot;
+        _quickResumeSong = resumeSnapshot.song;
+      } else if (history.isNotEmpty) {
+        _quickResumeSnapshot = PlaybackResumeSnapshot(
+          song: history.first,
+          positionMs: 0,
+          durationMs: history.first.duration.inMilliseconds,
+        );
         _quickResumeSong = history.first;
       } else if (allStats.isNotEmpty) {
         final recentStats = List<SongPlayStatsModel>.from(allStats)
           ..sort((a, b) => b.lastPlayedAtMs.compareTo(a.lastPlayedAtMs));
         final latest = recentStats.first;
         if (latest.title.isNotEmpty) {
-          _quickResumeSong = SongModel(
+          final rebuilt = SongModel(
             id: latest.songId,
             title: latest.title,
             artist: latest.artist,
@@ -573,6 +719,11 @@ class HomeViewModel extends ChangeNotifier {
             streamUrl: '',
             duration: Duration.zero,
           );
+          _quickResumeSnapshot = PlaybackResumeSnapshot(
+            song: rebuilt,
+            positionMs: 0,
+          );
+          _quickResumeSong = rebuilt;
         }
       }
 
@@ -596,6 +747,7 @@ class HomeViewModel extends ChangeNotifier {
           if (topArtists.length >= 8) break;
         }
       }
+      final albumSeedArtists = _buildSimilarAlbumArtists(topArtists);
 
       // Pick highest-affinity / most recent seed for Hero Pick ("Because You Played ...")
       SongModel? heroSeed;
@@ -664,7 +816,7 @@ class HomeViewModel extends ChangeNotifier {
               targetCount: 50,
             )
           : audioRepository
-                .searchSongs('Retro Classics 90s 2000s', limit: 50)
+                .searchSongs('hindi 90s', limit: 50)
                 .then(
                   (songs) => (
                     songs: songs,
@@ -674,7 +826,7 @@ class HomeViewModel extends ChangeNotifier {
 
       final albumsFuture = _fetchRegionalAlbums(
         languages: _preferredLanguages,
-        topArtists: topArtists,
+        topArtists: albumSeedArtists,
       );
 
       final artistsFuture =
@@ -799,12 +951,18 @@ class HomeViewModel extends ChangeNotifier {
         ),
       ];
 
+      _hasLoadedOnce = true;
+      _lastLoadAt = DateTime.now();
       _isLoading = false;
+      _isSilentRefreshing = false;
       _safeNotify();
     } catch (e) {
       if (_isDisposed || currentEpoch != _loadEpoch) return;
-      _errorMessage = 'Failed to load home feed: $e';
+      if (!silent) {
+        _errorMessage = 'Failed to load home feed: $e';
+      }
       _isLoading = false;
+      _isSilentRefreshing = false;
       _safeNotify();
     }
   }
@@ -2063,6 +2221,11 @@ class HomeViewModel extends ChangeNotifier {
 
   void setQuickResumeSong(SongModel song) {
     _quickResumeSong = song;
+    _quickResumeSnapshot = PlaybackResumeSnapshot(
+      song: song,
+      positionMs: 0,
+      durationMs: song.duration.inMilliseconds,
+    );
     _isQuickResumeDismissed = false;
     _safeNotify();
   }
@@ -2077,6 +2240,10 @@ class HomeViewModel extends ChangeNotifier {
     _isDisposed = true;
     artistImageResolver?.removeListener(_onArtistResolverUpdated);
     albumArtworkResolver?.removeListener(_onAlbumArtworkUpdated);
+    _autoRefreshTimer?.cancel();
+    _statsSub?.cancel();
+    _likedSub?.cancel();
+    _resumeSnapshotSub?.cancel();
     super.dispose();
   }
 }

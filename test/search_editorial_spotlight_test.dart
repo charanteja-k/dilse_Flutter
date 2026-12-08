@@ -10,6 +10,7 @@ import 'package:dilse/data/datasources/local/soloud_audio_driver.dart';
 import 'package:dilse/data/datasources/local/storage_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
+import 'package:dilse/data/models/playback_resume_snapshot.dart';
 import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
@@ -84,6 +85,23 @@ class _FakeStorageDatasource implements StorageDatasource {
   Future<List<SongModel>> getListeningHistory() async => historySongs;
   @override
   Future<void> saveListeningHistory(List<SongModel> songs) async {}
+  @override
+  Future<List<AlbumModel>> getFavoriteAlbums() async => const [];
+  @override
+  Future<void> saveFavoriteAlbums(List<AlbumModel> albums) async {}
+  @override
+  Future<bool> toggleFavoriteAlbum(AlbumModel album) async => false;
+  @override
+  Stream<List<AlbumModel>> get favoriteAlbumsStream => const Stream.empty();
+  @override
+  Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot() async => null;
+  @override
+  Future<void> savePlaybackResumeSnapshot(
+    PlaybackResumeSnapshot? snapshot,
+  ) async {}
+  @override
+  Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream =>
+      const Stream.empty();
 }
 
 class _FakeTelemetryDatasource implements PlayTelemetryDatasource {

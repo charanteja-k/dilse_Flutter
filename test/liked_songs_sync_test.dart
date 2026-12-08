@@ -2,6 +2,9 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dilse/data/datasources/local/storage_datasource.dart';
 import 'package:dilse/data/datasources/local/queue_manager.dart';
+import 'package:dilse/data/models/album_model.dart';
+import 'package:dilse/data/models/playback_resume_snapshot.dart';
+import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/data/datasources/local/soloud_audio_driver.dart';
@@ -10,10 +13,47 @@ import 'package:dilse/features/library/viewmodels/library_viewmodel.dart';
 
 class MockStorageDatasource implements StorageDatasource {
   List<SongModel> _liked = [];
+  List<AlbumModel> _favoriteAlbums = [];
   final _likedController = StreamController<List<SongModel>>.broadcast();
+  final _albumsController = StreamController<List<AlbumModel>>.broadcast();
+  final _resumeController = StreamController<PlaybackResumeSnapshot?>.broadcast();
 
   @override
   Stream<List<SongModel>> get likedSongsStream => _likedController.stream;
+
+  @override
+  Stream<List<AlbumModel>> get favoriteAlbumsStream => _albumsController.stream;
+
+  @override
+  Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream =>
+      _resumeController.stream;
+
+  @override
+  Future<List<AlbumModel>> getFavoriteAlbums() async =>
+      List.from(_favoriteAlbums);
+
+  @override
+  Future<void> saveFavoriteAlbums(List<AlbumModel> albums) async {
+    _favoriteAlbums = List.from(albums);
+    _albumsController.add(List.unmodifiable(_favoriteAlbums));
+  }
+
+  @override
+  Future<bool> toggleFavoriteAlbum(AlbumModel album) async => false;
+
+  @override
+  Future<List<PlaylistModel>> getPlaylists() async => const [];
+
+  @override
+  Future<List<SongModel>> getListeningHistory() async => const [];
+
+  @override
+  Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot() async => null;
+
+  @override
+  Future<void> savePlaybackResumeSnapshot(
+    PlaybackResumeSnapshot? snapshot,
+  ) async {}
 
   @override
   Future<List<SongModel>> getLikedSongs() async => List.from(_liked);

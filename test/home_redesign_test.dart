@@ -15,6 +15,7 @@ import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/app_update_info.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/dilse_radio_state.dart';
+import 'package:dilse/data/models/playback_resume_snapshot.dart';
 import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/quick_access_item.dart';
 import 'package:dilse/data/models/song_model.dart';
@@ -457,6 +458,8 @@ class _FakeHomeCatalogRepository implements HomeCatalogRepository {
 
 class _FakeStorageDatasource implements StorageDatasource {
   final _likedCtrl = StreamController<List<SongModel>>.broadcast();
+  final _favoriteAlbumsCtrl = StreamController<List<AlbumModel>>.broadcast();
+  final _resumeCtrl = StreamController<PlaybackResumeSnapshot?>.broadcast();
   final List<SongModel> liked;
   final List<SongModel> history;
 
@@ -465,11 +468,22 @@ class _FakeStorageDatasource implements StorageDatasource {
   @override
   Stream<List<SongModel>> get likedSongsStream => _likedCtrl.stream;
   @override
+  Stream<List<AlbumModel>> get favoriteAlbumsStream => _favoriteAlbumsCtrl.stream;
+  @override
+  Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream =>
+      _resumeCtrl.stream;
+  @override
   Future<List<SongModel>> getLikedSongs() async => liked;
   @override
   Future<void> saveLikedSongs(List<SongModel> songs) async {}
   @override
   Future<bool> toggleLike(SongModel song) async => true;
+  @override
+  Future<List<AlbumModel>> getFavoriteAlbums() async => const [];
+  @override
+  Future<void> saveFavoriteAlbums(List<AlbumModel> albums) async {}
+  @override
+  Future<bool> toggleFavoriteAlbum(AlbumModel album) async => true;
   @override
   Future<List<PlaylistModel>> getPlaylists() async => const [];
   @override
@@ -482,6 +496,12 @@ class _FakeStorageDatasource implements StorageDatasource {
   Future<List<SongModel>> getDownloadedSongs() async => const [];
   @override
   Future<void> saveDownloadedSongs(List<SongModel> songs) async {}
+  @override
+  Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot() async => null;
+  @override
+  Future<void> savePlaybackResumeSnapshot(
+    PlaybackResumeSnapshot? snapshot,
+  ) async {}
 }
 
 class _StubUpdateRepository implements UpdateRepository {

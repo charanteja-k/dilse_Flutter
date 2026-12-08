@@ -49,8 +49,14 @@ class AlbumModel {
 
   factory AlbumModel.fromJson(Map<String, dynamic> json) {
     final moreInfo = json['more_info'] is Map ? json['more_info'] as Map : {};
-    final rawCount = moreInfo['song_count'] ?? json['song_count'] ?? '0';
-    final count = int.tryParse(rawCount.toString()) ?? 0;
+    final rawCount =
+        moreInfo['song_count'] ??
+        json['song_count'] ??
+        json['songCount'] ??
+        '0';
+    final count = rawCount is int
+        ? rawCount
+        : (int.tryParse(rawCount.toString()) ?? 0);
 
     final rawArt = ImageUtils.extractRawImageCandidate(json);
     final cleanArt = ImageUtils.sanitizeAndUpgradeArtworkUrl(rawArt);

@@ -37,6 +37,7 @@ import 'features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'features/audio_player/viewmodels/song_actions_viewmodel.dart';
 import 'features/downloads/viewmodels/downloads_viewmodel.dart';
 import 'features/home/viewmodels/home_viewmodel.dart';
+import 'features/home/viewmodels/profile_viewmodel.dart';
 import 'features/home/views/home_screen.dart';
 import 'features/library/viewmodels/library_viewmodel.dart';
 import 'features/onboarding/views/taste_onboarding_screen.dart';
@@ -406,6 +407,14 @@ class DilseApp extends StatelessWidget {
           ),
           update: (_, repo, previous) =>
               previous ?? UpdateViewModel(updateRepository: repo),
+        ),
+
+        ChangeNotifierProxyProvider<PlayTelemetryDatasource, ProfileViewModel>(
+          create: (context) => ProfileViewModel(
+            telemetryDatasource: context.read<PlayTelemetryDatasource>(),
+          ),
+          update: (_, telemetry, previous) =>
+              previous ?? ProfileViewModel(telemetryDatasource: telemetry),
         ),
 
         // Application Theme ViewModel (OLED Dark <-> Clean Light mode)

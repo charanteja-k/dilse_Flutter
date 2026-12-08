@@ -16,6 +16,7 @@ import 'package:dilse/data/datasources/local/storage_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/dilse_radio_state.dart';
+import 'package:dilse/data/models/playback_resume_snapshot.dart';
 import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
@@ -191,7 +192,11 @@ class _MemoryStorage implements StorageDatasource {
   List<PlaylistModel> playlists = [];
   List<SongModel> downloaded = [];
   List<SongModel> liked = [];
+  List<AlbumModel> favoriteAlbums = [];
+  PlaybackResumeSnapshot? resumeSnapshot;
   final _likedCtrl = StreamController<List<SongModel>>.broadcast();
+  final _albumCtrl = StreamController<List<AlbumModel>>.broadcast();
+  final _resumeCtrl = StreamController<PlaybackResumeSnapshot?>.broadcast();
 
   @override
   Future<List<SongModel>> getLikedSongs() async => liked;
@@ -202,6 +207,15 @@ class _MemoryStorage implements StorageDatasource {
   Future<bool> toggleLike(SongModel song) async => true;
   @override
   Stream<List<SongModel>> get likedSongsStream => _likedCtrl.stream;
+  @override
+  Future<List<AlbumModel>> getFavoriteAlbums() async => favoriteAlbums;
+  @override
+  Future<void> saveFavoriteAlbums(List<AlbumModel> albums) async =>
+      favoriteAlbums = List.of(albums);
+  @override
+  Future<bool> toggleFavoriteAlbum(AlbumModel album) async => true;
+  @override
+  Stream<List<AlbumModel>> get favoriteAlbumsStream => _albumCtrl.stream;
   @override
   Future<List<PlaylistModel>> getPlaylists() async => playlists;
   @override
@@ -216,6 +230,16 @@ class _MemoryStorage implements StorageDatasource {
   @override
   Future<void> saveDownloadedSongs(List<SongModel> songs) async =>
       downloaded = List.of(songs);
+  @override
+  Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot() async =>
+      resumeSnapshot;
+  @override
+  Future<void> savePlaybackResumeSnapshot(
+    PlaybackResumeSnapshot? snapshot,
+  ) async => resumeSnapshot = snapshot;
+  @override
+  Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream =>
+      _resumeCtrl.stream;
 }
 
 void main() {

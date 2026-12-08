@@ -18,6 +18,7 @@ import 'package:dilse/data/models/app_update_info.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/dilse_radio_state.dart';
 import 'package:dilse/data/models/mood_category.dart';
+import 'package:dilse/data/models/playback_resume_snapshot.dart';
 import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
@@ -131,9 +132,9 @@ class _StubTelemetryDatasource implements PlayTelemetryDatasource {
 class _StubStorageDatasource implements StorageDatasource {
   final _likedCtrl = StreamController<List<SongModel>>.broadcast();
   final List<SongModel> liked;
-  final List<SongModel> history;
+  final List<SongModel> history = const [];
 
-  _StubStorageDatasource({this.liked = const [], this.history = const []});
+  _StubStorageDatasource({this.liked = const []});
 
   @override
   Stream<List<SongModel>> get likedSongsStream => _likedCtrl.stream;
@@ -155,6 +156,23 @@ class _StubStorageDatasource implements StorageDatasource {
   Future<List<SongModel>> getDownloadedSongs() async => const [];
   @override
   Future<void> saveDownloadedSongs(List<SongModel> songs) async {}
+  @override
+  Future<List<AlbumModel>> getFavoriteAlbums() async => const [];
+  @override
+  Future<void> saveFavoriteAlbums(List<AlbumModel> albums) async {}
+  @override
+  Future<bool> toggleFavoriteAlbum(AlbumModel album) async => false;
+  @override
+  Stream<List<AlbumModel>> get favoriteAlbumsStream => const Stream.empty();
+  @override
+  Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot() async => null;
+  @override
+  Future<void> savePlaybackResumeSnapshot(
+    PlaybackResumeSnapshot? snapshot,
+  ) async {}
+  @override
+  Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream =>
+      const Stream.empty();
 }
 
 class _ConfigurableAudioRepository implements AudioRepository {

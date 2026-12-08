@@ -45,12 +45,25 @@ abstract class CrossfadeAudioDriver {
   });
 }
 
+/// Optional initial-position start contract implemented by [JustAudioDriverImpl]
+/// so Quick Resume starts directly at a saved seek timestamp without a 0:00 blip.
+abstract class InitialPositionAudioDriver {
+  Future<void> playSongAtPosition(
+    SongModel song, {
+    Duration initialPosition = Duration.zero,
+  });
+}
+
 /// High-performance dual-deck audio driver powered by `just_audio` & Android ExoPlayer.
 ///
 /// Streams 320kbps AAC/MP4 containers directly via ExoPlayer/HTML5 buffers (zero full-file
 /// in-memory downloads), primes the upcoming track on a standby deck ahead of time, and
 /// performs constant-power (`cos`/`sin`) crossfade merges without playback gaps.
-class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
+class JustAudioDriverImpl
+    implements
+        SoLoudAudioDriver,
+        CrossfadeAudioDriver,
+        InitialPositionAudioDriver {
   final ja.AudioPlayer _playerA;
   final ja.AudioPlayer _playerB;
   final DilSeAudioHandler? _audioHandler;
@@ -237,8 +250,16 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
   }
 
   @override
-  Future<void> playSong(SongModel song) async {
+  Future<void> playSong(SongModel song) => playSongAtPosition(song);
+
+  @override
+  Future<void> playSongAtPosition(
+    SongModel song, {
+    Duration initialPosition = Duration.zero,
+  }) async {
     try {
+      final safeInitialPos =
+          initialPosition > Duration.zero ? initialPosition : Duration.zero;
       final bool usePreparedStandby = _standbyBufferedSongId == song.id;
       if (usePreparedStandby) {
         _fadeSession++;
@@ -259,17 +280,17 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
           await outgoing.setVolume(1.0);
         } catch (_) {}
 
-        if (wasPreSeeked) {
-          await _activePlayer.seek(Duration.zero);
+        if (safeInitialPos > Duration.zero || wasPreSeeked) {
+          await _activePlayer.seek(safeInitialPos);
         }
         await _activePlayer.setVolume(1.0);
         _audioHandler?.updateMediaForSong(song);
         _audioHandler?.bindPlayer(_activePlayer);
         _audioHandler?.notifyLoading(isLoading: false);
 
-        _currentPosition = Duration.zero;
+        _currentPosition = safeInitialPos;
         if (!_positionController.isClosed) {
-          _positionController.add(Duration.zero);
+          _positionController.add(safeInitialPos);
         }
         _currentDuration = _activePlayer.duration ?? song.duration;
         if (!_durationController.isClosed) {
@@ -297,12 +318,14 @@ class JustAudioDriverImpl implements SoLoudAudioDriver, CrossfadeAudioDriver {
       await _activePlayer.setVolume(1.0);
       await _activePlayer.setAudioSource(
         _buildAudioSource(song),
+        initialPosition:
+            safeInitialPos > Duration.zero ? safeInitialPos : null,
         preload: true,
       );
 
-      _currentPosition = Duration.zero;
+      _currentPosition = safeInitialPos;
       if (!_positionController.isClosed) {
-        _positionController.add(Duration.zero);
+        _positionController.add(safeInitialPos);
       }
       _currentDuration = _activePlayer.duration ?? song.duration;
       if (!_durationController.isClosed) {

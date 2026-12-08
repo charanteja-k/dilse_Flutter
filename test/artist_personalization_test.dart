@@ -7,6 +7,7 @@ import 'package:dilse/data/datasources/local/play_telemetry_datasource.dart';
 import 'package:dilse/data/datasources/local/storage_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
+import 'package:dilse/data/models/playback_resume_snapshot.dart';
 import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
@@ -42,6 +43,23 @@ class _MemStorage implements StorageDatasource {
   Future<List<SongModel>> getListeningHistory() async => history;
   @override
   Future<void> saveListeningHistory(List<SongModel> songs) async {}
+  @override
+  Future<List<AlbumModel>> getFavoriteAlbums() async => const [];
+  @override
+  Future<void> saveFavoriteAlbums(List<AlbumModel> albums) async {}
+  @override
+  Future<bool> toggleFavoriteAlbum(AlbumModel album) async => false;
+  @override
+  Stream<List<AlbumModel>> get favoriteAlbumsStream => const Stream.empty();
+  @override
+  Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot() async => null;
+  @override
+  Future<void> savePlaybackResumeSnapshot(
+    PlaybackResumeSnapshot? snapshot,
+  ) async {}
+  @override
+  Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream =>
+      const Stream.empty();
 }
 
 class _MemTelemetry implements PlayTelemetryDatasource {

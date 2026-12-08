@@ -18,6 +18,9 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   final http.Client client;
   final CloudflareEdgeDatasource cloudflareDatasource;
 
+  int _albumsLoadCycle = 0;
+  final Set<String> _recentlyShownAlbumIds = <String>{};
+
   HomeCatalogRepositoryImpl({
     required this.client,
     required this.cloudflareDatasource,
@@ -56,7 +59,8 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     return stripped;
   }
 
-  static String _cleanHtml(String input) => ImageUtils.decodeHtmlEntities(input);
+  static String _cleanHtml(String input) =>
+      ImageUtils.decodeHtmlEntities(input);
 
   static bool _isCleanSong(SongModel s) {
     return s.title.trim().isNotEmpty &&
@@ -251,13 +255,19 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     required List<SongModel> likedSongs,
     int targetCount = 50,
   }) async {
-    final eligible = allStats
+    var eligible = allStats
         .where(
           (s) =>
               s.title.trim().isNotEmpty &&
               s.earlySkipCount <= s.completedCount + 1,
         )
         .toList();
+
+    // If a user mostly sampled tracks (< 20s skips), keep them eligible rather
+    // than discarding all telemetry and losing personalization.
+    if (eligible.isEmpty && allStats.isNotEmpty) {
+      eligible = allStats.where((s) => s.title.trim().isNotEmpty).toList();
+    }
 
     // Sort: least recently surfaced in Nostalgic -> lowest playCount -> oldest lastPlayedAtMs
     eligible.sort((a, b) {
@@ -305,23 +315,41 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       if (inferred != 'unknown') seedLanguages.add(inferred);
     }
 
+    final recentPlayedTitles = allStats
+        .where((s) => s.playCount > 0)
+        .map((s) => _normalizeKey(s.title))
+        .where((k) => k.isNotEmpty)
+        .toSet();
+
     final collected = <SongModel>[];
     if (seeds.isNotEmpty) {
       try {
         final radioTracks = await cloudflareDatasource.fetchJioSaavnWebRadio(
           seeds,
-          limit: targetCount + 10,
+          limit: targetCount + 15,
         );
+        final unheardMatched = <SongModel>[];
+        final remainingMatched = <SongModel>[];
         for (final entry in radioTracks) {
           final trackLang = entry.language.toLowerCase();
-          if (seedLanguages.isEmpty ||
+          final langOk =
+              seedLanguages.isEmpty ||
               trackLang.isEmpty ||
               trackLang == 'unknown' ||
-              seedLanguages.contains(trackLang)) {
-            collected.add(entry.song);
+              seedLanguages.contains(trackLang);
+          if (!langOk) continue;
+
+          if (!recentPlayedTitles.contains(_normalizeKey(entry.song.title))) {
+            unheardMatched.add(entry.song);
+          } else {
+            remainingMatched.add(entry.song);
           }
         }
-        // If strict language filtering was sparse, append remaining clean radio tracks
+        collected.addAll(unheardMatched);
+        // Append remaining radio tracks if unheard language-matched pool is small
+        if (collected.length < targetCount) {
+          collected.addAll(remainingMatched);
+        }
         if (collected.length < targetCount) {
           for (final entry in radioTracks) {
             collected.add(entry.song);
@@ -332,19 +360,23 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
 
     var deduped = _dedupSongs(collected, limit: targetCount);
 
-    // Fallback top-up if WebRadio returned fewer than targetCount (e.g. brand-new install)
+    // Reliable fallback top-up using proven non-empty JioSaavn catalog queries
     if (deduped.length < targetCount) {
       final queryLang = seedLanguages.isNotEmpty
           ? seedLanguages.first
           : 'telugu';
-      final fallbackTracks = await cloudflareDatasource.searchSongs(
-        '$queryLang retro classics melodies',
-        limit: targetCount - deduped.length + 10,
-      );
-      deduped = _dedupSongs([
-        ...deduped,
-        ...fallbackTracks,
-      ], limit: targetCount);
+      final fallbackQuery = _nostalgicFallbackQueryForLanguage(queryLang);
+      final needed = targetCount - deduped.length + 10;
+      try {
+        final fallbackTracks = await cloudflareDatasource.searchSongs(
+          fallbackQuery,
+          limit: needed,
+        );
+        deduped = _dedupSongs([
+          ...deduped,
+          ...fallbackTracks,
+        ], limit: targetCount);
+      } catch (_) {}
     }
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -402,37 +434,146 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     return albums;
   }
 
+  static String _nostalgicFallbackQueryForLanguage(String lang) {
+    switch (lang.toLowerCase()) {
+      case 'hindi':
+        return 'hindi 90s';
+      case 'tamil':
+        return 'tamil 90s';
+      case 'punjabi':
+        return 'punjabi hits';
+      case 'english':
+        return 'english classics';
+      case 'telugu':
+      default:
+        return 'telugu 90s';
+    }
+  }
+
   @override
   Future<List<AlbumModel>> fetchAlbumsForTopArtists(
     List<String> artistNames, {
     int limit = 8,
   }) async {
-    final targets = (artistNames.isNotEmpty ? artistNames : _fallbackTopArtists)
-        .map((a) {
-          final first = a.split(RegExp(r'[,;&]')).first.trim();
-          return PlaylistArtistFilter.normalizeArtistName(first) ?? first;
-        })
-        .where((a) => a.isNotEmpty)
-        .take(limit)
-        .toList();
-
-    final results = await Future.wait(
-      targets.map(
-        (artist) => cloudflareDatasource
-            .searchAlbums(artist, limit: 3)
-            .catchError((_) => const <AlbumModel>[]),
-      ),
-    );
-
-    final interleaved = <AlbumModel>[];
-    // Interleave 1 album per top artist first so all top artists are represented
-    for (int round = 0; round < 3; round++) {
-      for (final list in results) {
-        if (round < list.length) interleaved.add(list[round]);
+    final cycle = _albumsLoadCycle++;
+    final rng = math.Random();
+    final sourceArtists = <String>[];
+    final seenSourceArtists = <String>{};
+    for (final a
+        in (artistNames.isNotEmpty ? artistNames : _fallbackTopArtists)) {
+      final first = a.split(RegExp(r'[,;&]')).first.trim();
+      final normalized =
+          PlaylistArtistFilter.normalizeArtistName(first) ?? first;
+      if (normalized.isNotEmpty &&
+          seenSourceArtists.add(normalized.toLowerCase())) {
+        sourceArtists.add(normalized);
       }
     }
 
-    final filtered = _filterAndDedupAlbums(interleaved, limit: limit);
+    // Keep ordering fair on first load, rotate candidate artists on later refreshes
+    final targets = sourceArtists.take(limit).toList();
+    if (cycle > 0 && targets.length > 2) {
+      final head = targets.first;
+      final tail = targets.sublist(1)..shuffle(rng);
+      targets
+        ..clear()
+        ..add(head)
+        ..addAll(tail);
+    }
+
+    final pageToFetch = (cycle % 3) + 1;
+    final results = await Future.wait(
+      targets.asMap().entries.map((entry) async {
+        final artist = entry.value;
+        // Stagger pages across artists so each load blends deeper discography + fresh releases
+        final page = (entry.key + pageToFetch) % 2 == 0 ? 1 : pageToFetch;
+        var found = await cloudflareDatasource
+            .searchAlbums(artist, limit: 8, page: page)
+            .catchError((_) => const <AlbumModel>[]);
+        if (found.isEmpty && page > 1) {
+          found = await cloudflareDatasource
+              .searchAlbums(artist, limit: 8, page: 1)
+              .catchError((_) => const <AlbumModel>[]);
+        }
+        return found;
+      }),
+    );
+
+    if (_recentlyShownAlbumIds.length >= 48) {
+      _recentlyShownAlbumIds.clear();
+    }
+
+    final seenIds = <String>{};
+    final seenTitles = <String>{};
+    final freshAlbums = <AlbumModel>[];
+    final backupAlbums = <AlbumModel>[];
+
+    // Shuffle within each artist's returned albums so different albums rotate into slot #1
+    final shuffledLists = results.map((list) {
+      final clean = list.where((album) {
+        final key = _normalizeKey(album.title);
+        return album.id.isNotEmpty &&
+            key.isNotEmpty &&
+            !spamAndJunkFilter.hasMatch(album.title);
+      }).toList();
+      if (cycle > 0 && clean.length > 1) {
+        clean.shuffle(rng);
+      }
+      return clean;
+    }).toList();
+
+    final maxDepth = shuffledLists.fold<int>(
+      0,
+      (prev, list) => list.length > prev ? list.length : prev,
+    );
+
+    // Interleave across artists, prioritizing unseen albums over recently shown ones
+    for (
+      int round = 0;
+      round < maxDepth && freshAlbums.length < limit;
+      round++
+    ) {
+      for (final list in shuffledLists) {
+        if (round >= list.length) continue;
+        final album = list[round];
+        final key = _normalizeKey(album.title);
+        if (!seenIds.add(album.id) || !seenTitles.add(key)) {
+          continue;
+        }
+        if (!_recentlyShownAlbumIds.contains(album.id)) {
+          freshAlbums.add(album);
+          if (freshAlbums.length >= limit) break;
+        } else {
+          backupAlbums.add(album);
+        }
+      }
+    }
+
+    final combined = <AlbumModel>[...freshAlbums];
+    for (final b in backupAlbums) {
+      if (combined.length >= limit) break;
+      combined.add(b);
+    }
+
+    // If rotation filtered too aggressively on small catalogs, reset and retry page 1 cleanly
+    if (combined.length < limit && _recentlyShownAlbumIds.isNotEmpty) {
+      _recentlyShownAlbumIds.clear();
+      for (final list in shuffledLists) {
+        for (final album in list) {
+          if (combined.length >= limit) break;
+          final key = _normalizeKey(album.title);
+          if (seenIds.add(album.id) && seenTitles.add(key)) {
+            combined.add(album);
+          }
+        }
+      }
+    }
+
+    for (final album in combined) {
+      _recentlyShownAlbumIds.add(album.id);
+    }
+
+    final filtered = _filterAndDedupAlbums(combined, limit: limit);
     final enriched = List<AlbumModel>.from(filtered);
 
     // Enrich any top-artist albums that lack cover art via cleaned track fallback (max 3 concurrent)

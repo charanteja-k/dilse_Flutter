@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/extensions/context_extensions.dart';
+import '../../../core/widgets/dilse_logo.dart';
 import '../viewmodels/auth_viewmodel.dart';
 import 'widgets/google_brand_mark.dart';
 
@@ -196,12 +197,27 @@ class _WelcomeSignInScreenState extends State<WelcomeSignInScreen>
                                         SizedBox(
                                           width: logoSize,
                                           height: logoSize,
-                                          child: CustomPaint(
-                                            painter: DilSeLogoPainter(
-                                              color: colors.textPrimary,
-                                              traceProgress: _traceAnim.value,
-                                              fillProgress: _fillAnim.value,
-                                            ),
+                                          child: Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              if (_fillAnim.value < 0.99)
+                                                CustomPaint(
+                                                  size: Size(logoSize, logoSize),
+                                                  painter: DilSeLogoPainter(
+                                                    color: colors.textPrimary,
+                                                    traceProgress: _traceAnim.value,
+                                                    fillProgress: 0.0,
+                                                  ),
+                                                ),
+                                              if (_fillAnim.value > 0.01)
+                                                Opacity(
+                                                  opacity: _fillAnim.value.clamp(0.0, 1.0),
+                                                  child: DilSeLogo(
+                                                    size: logoSize,
+                                                    color: colors.textPrimary,
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ),
                                         ClipRect(

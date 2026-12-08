@@ -67,6 +67,10 @@ class UpdateRepositoryImpl implements UpdateRepository {
       final decoded = json.decode(raw);
       if (decoded is! Map<String, dynamic>) return null;
       final info = AppUpdateInfo.fromJson(decoded);
+      if (!info.hasApk) {
+        await clearPendingUpdate();
+        return null;
+      }
 
       final pkg = await getInstalledPackageInfo();
       if (compareVersion(info.tagName, pkg.version, pkg.buildNumber) <= 0) {
@@ -128,7 +132,7 @@ class UpdateRepositoryImpl implements UpdateRepository {
       releasePageUrl: fallbackPage,
     );
 
-    if (hasUpdate) {
+    if (hasUpdate && info.hasApk) {
       await _savePendingUpdate(info);
     } else {
       await clearPendingUpdate();

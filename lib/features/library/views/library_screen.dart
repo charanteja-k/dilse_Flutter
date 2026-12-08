@@ -251,7 +251,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final playlists = vm.playlists;
     final likedSongs = vm.likedSongs;
     final history = vm.history;
-    final albums = vm.derivedAlbums;
+    final albums = vm.favoriteAlbums;
     final artists = vm.derivedArtists;
 
     return ListView(
@@ -359,13 +359,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         SizedBox(height: context.spacing.lg),
 
-        // 3. Saved Albums Section Bar & Grid
+        // 3. Favourited Albums Section Bar & Grid
         if (albums.isNotEmpty) ...[
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'ALBUMS IN VAULT (${albums.length})',
+                'FAVOURITE ALBUMS (${albums.length})',
                 style: context.typography.eyebrow.copyWith(
                   color: context.colors.textSecondary,
                   fontWeight: FontWeight.w700,
@@ -395,8 +395,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             itemCount: albums.length > 4 ? 4 : albums.length,
             itemBuilder: (context, index) {
-              final albumName = albums[index];
-              return _buildDerivedAlbumCard(context, albumName, vm);
+              return _buildFavoriteAlbumCard(context, albums[index], vm);
             },
           ),
           SizedBox(height: context.spacing.lg),
@@ -687,13 +686,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return _buildPlaceholderIcon(context, Icons.queue_music_rounded);
   }
 
-  // --- DERIVED ALBUMS VIEW ---
+  // --- FAVOURITE ALBUMS VIEW ---
   Widget _buildAlbumsView(BuildContext context, LibraryViewModel vm) {
-    final albums = vm.derivedAlbums;
+    final albums = vm.favoriteAlbums;
     if (albums.isEmpty) {
       return _buildEmptyCard(
         context,
-        message: 'No albums in vault yet. Like or play songs to collect albums here.',
+        message:
+            'No favourite albums yet. Tap the heart icon on any album to save it here.',
       );
     }
 
@@ -715,29 +715,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
       itemCount: albums.length,
       itemBuilder: (context, index) {
-        final albumName = albums[index];
-        return _buildDerivedAlbumCard(context, albumName, vm);
+        return _buildFavoriteAlbumCard(context, albums[index], vm);
       },
     );
   }
 
-  Widget _buildDerivedAlbumCard(
+  Widget _buildFavoriteAlbumCard(
     BuildContext context,
-    String albumName,
+    AlbumModel album,
     LibraryViewModel vm,
   ) {
-    final vaultSongs = vm.songsForVaultAlbum(albumName);
-    final match = vaultSongs.isNotEmpty
-        ? vaultSongs.first
-        : SongModel(
-            id: '',
-            title: '',
-            artist: '',
-            album: albumName,
-            thumbnailUrl: '',
-            streamUrl: '',
-            duration: Duration.zero,
-          );
+    final vaultSongs = vm.songsForVaultAlbum(album.title);
+    final effectiveArt = album.thumbnailUrl.isNotEmpty
+        ? album.thumbnailUrl
+        : (vaultSongs.isNotEmpty ? vaultSongs.first.thumbnailUrl : '');
 
     return InkWell(
       onTap: () {
@@ -745,17 +736,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => AlbumDetailScreen(
-              album: AlbumModel(
-                id: match.id,
-                title: albumName,
-                subtitle: match.artist,
-                artist: match.artist,
-                year: '',
-                language: '',
-                thumbnailUrl: match.thumbnailUrl,
-                songCount: vaultSongs.length,
-              ),
-              initialTracks: vaultSongs,
+              album: album,
+              initialTracks: album.id.trim().isEmpty && vaultSongs.isNotEmpty
+                  ? vaultSongs
+                  : null,
             ),
           ),
         );
@@ -775,24 +759,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: ClipRRect(
-                borderRadius: context.radius.asBorderRadiusMd,
-                child: Container(
-                  width: double.infinity,
-                  color: context.colors.oledBackground,
-                  child: match.thumbnailUrl.isNotEmpty
-                      ? Image.network(
-                          match.thumbnailUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) => _buildPlaceholderIcon(context, Icons.album_rounded),
-                        )
-                      : _buildPlaceholderIcon(context, Icons.album_rounded),
-                ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ClipRRect(
+                    borderRadius: context.radius.asBorderRadiusMd,
+                    child: Container(
+                      width: double.infinity,
+                      color: context.colors.oledBackground,
+                      child: effectiveArt.isNotEmpty
+                          ? Image.network(
+                              effectiveArt,
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stackTrace) =>
+                                  _buildPlaceholderIcon(
+                                      context, Icons.album_rounded),
+                            )
+                          : _buildPlaceholderIcon(context, Icons.album_rounded),
+                    ),
+                  ),
+                  Positioned(
+                    top: context.spacing.xxs,
+                    right: context.spacing.xxs,
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        vm.toggleFavoriteAlbum(album);
+                      },
+                      borderRadius: context.radius.asBorderRadiusFull,
+                      child: Container(
+                        padding: EdgeInsets.all(context.spacing.xxs),
+                        decoration: BoxDecoration(
+                          color: context.colors.oledBackground.withAlpha(200),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: context.colors.solidMatteBorder,
+                            width: context.sizes.borderThin,
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.favorite_rounded,
+                          color: context.colors.textPrimary,
+                          size: context.sizes.iconSm,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             SizedBox(height: context.spacing.xs),
             Text(
-              albumName,
+              album.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.typography.titleMedium.copyWith(
@@ -801,7 +819,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             SizedBox(height: context.spacing.xxs),
             Text(
-              match.artist.isNotEmpty ? match.artist : 'Album',
+              album.artist.isNotEmpty
+                  ? album.artist
+                  : (album.subtitle.isNotEmpty ? album.subtitle : 'Album'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.typography.captionMuted.copyWith(
