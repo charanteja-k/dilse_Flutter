@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:dilse/core/constants/api_endpoints.dart';
+import 'package:dilse/core/utils/image_utils.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
@@ -236,10 +237,20 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     ({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})
   >
   getArtistDetails(String artistId) async {
+    final cleanId = artistId.trim();
+    if (cleanId.isEmpty ||
+        cleanId.startsWith('seed_') ||
+        cleanId.startsWith('artist_')) {
+      return (
+        topSongs: <SongModel>[],
+        topAlbums: <AlbumModel>[],
+        followerCount: 0,
+      );
+    }
     final uri = ApiEndpoints.jioArtistDetailsUri(
-      artistId: artistId,
-      songCount: 30,
-      albumCount: 20,
+      artistId: cleanId,
+      songCount: 40,
+      albumCount: 25,
     );
     try {
       final response = await client
@@ -249,7 +260,7 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
               'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
             },
           )
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(milliseconds: 3500));
 
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
@@ -258,76 +269,98 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
               decoded['follower_count'] ?? decoded['fan_count'] ?? '0';
           final followerCount = int.tryParse(rawFollowers.toString()) ?? 0;
 
-          // Parse top songs
+          final rawTopSongs = decoded['topSongs'] is List
+              ? decoded['topSongs'] as List
+              : (decoded['topSongs'] is Map &&
+                        (decoded['topSongs'] as Map)['songs'] is List
+                    ? (decoded['topSongs'] as Map)['songs'] as List
+                    : const []);
+
           final topSongs = <SongModel>[];
-          if (decoded['topSongs'] is List) {
-            for (final raw in (decoded['topSongs'] as List)) {
-              if (raw is! Map) continue;
-              final map = Map<String, dynamic>.from(raw);
-              final title = _unescapeHtml(
-                (map['title'] ?? 'Unknown Track').toString(),
-              );
+          for (final raw in rawTopSongs) {
+            if (raw is! Map) continue;
+            final map = Map<String, dynamic>.from(raw);
+            final title = _unescapeHtml(
+              (map['title'] ?? 'Unknown Track').toString(),
+            );
 
-              final moreInfo = map['more_info'] is Map
-                  ? map['more_info'] as Map
-                  : {};
-              final artistMap = moreInfo['artistMap'] is Map
-                  ? moreInfo['artistMap'] as Map
-                  : {};
-              final primaryList = artistMap['primary_artists'] is List
-                  ? artistMap['primary_artists'] as List
-                  : [];
-              final primaryNames = primaryList
-                  .whereType<Map>()
-                  .map((a) => _unescapeHtml((a['name'] ?? '').toString()))
-                  .where((n) => n.isNotEmpty)
-                  .toList();
+            final moreInfo = map['more_info'] is Map
+                ? map['more_info'] as Map
+                : const {};
+            final artistMap = moreInfo['artistMap'] is Map
+                ? moreInfo['artistMap'] as Map
+                : const {};
 
-              final artist = primaryNames.isNotEmpty
-                  ? primaryNames.join(', ')
-                  : _unescapeHtml(
-                      (map['subtitle'] ?? 'Unknown Artist').toString(),
-                    );
-
-              final album = _unescapeHtml(
-                (moreInfo['album'] ?? map['album'] ?? 'DilSe').toString(),
-              );
-              final rawDuration =
-                  moreInfo['duration'] ?? map['duration'] ?? '0';
-              final durSec = int.tryParse(rawDuration.toString()) ?? 0;
-
-              String songThumb = (map['image'] ?? '').toString();
-              if (songThumb.contains('150x150')) {
-                songThumb = songThumb.replaceAll('150x150', '500x500');
-              } else if (songThumb.contains('50x50')) {
-                songThumb = songThumb.replaceAll('50x50', '500x500');
+            final creditNames = <String>[];
+            final seenCredits = <String>{};
+            void collectArtistList(dynamic listRaw) {
+              if (listRaw is! List) return;
+              for (final entry in listRaw) {
+                if (entry is! Map) continue;
+                final name = _unescapeHtml(
+                  (entry['name'] ?? '').toString(),
+                ).trim();
+                if (name.isNotEmpty && seenCredits.add(name.toLowerCase())) {
+                  creditNames.add(name);
+                }
               }
-
-              topSongs.add(
-                SongModel(
-                  id: (map['id'] ?? '').toString(),
-                  title: title,
-                  artist: artist,
-                  album: album,
-                  thumbnailUrl: songThumb,
-                  streamUrl: '',
-                  duration: Duration(seconds: durSec),
-                  source: 'jiosaavn',
-                  bitrate: '320kbps',
-                ),
-              );
             }
+
+            collectArtistList(artistMap['primary_artists']);
+            collectArtistList(artistMap['singers']);
+            collectArtistList(artistMap['music']);
+            collectArtistList(artistMap['featured_artists']);
+            if (creditNames.isEmpty) {
+              collectArtistList(artistMap['artists']);
+            }
+
+            final artist = creditNames.isNotEmpty
+                ? creditNames.join(', ')
+                : _unescapeHtml(
+                    (moreInfo['music'] ??
+                            moreInfo['singers'] ??
+                            map['subtitle'] ??
+                            'Unknown Artist')
+                        .toString(),
+                  );
+
+            final album = _unescapeHtml(
+              (moreInfo['album'] ?? map['album'] ?? 'DilSe').toString(),
+            );
+            final rawDuration = moreInfo['duration'] ?? map['duration'] ?? '0';
+            final durSec = int.tryParse(rawDuration.toString()) ?? 0;
+
+            final rawThumb = ImageUtils.extractRawImageCandidate(map);
+            final songThumb = ImageUtils.toHighResUrl(
+              rawThumb.isNotEmpty ? rawThumb : (map['image'] ?? '').toString(),
+            );
+
+            topSongs.add(
+              SongModel(
+                id: (map['id'] ?? '').toString(),
+                title: title,
+                artist: artist,
+                album: album,
+                thumbnailUrl: songThumb,
+                streamUrl: '',
+                duration: Duration(seconds: durSec),
+                source: 'jiosaavn',
+                bitrate: '320kbps',
+              ),
+            );
           }
 
-          // Parse top albums
+          final rawTopAlbums = decoded['topAlbums'] is List
+              ? decoded['topAlbums'] as List
+              : (decoded['topAlbums'] is Map &&
+                        (decoded['topAlbums'] as Map)['albums'] is List
+                    ? (decoded['topAlbums'] as Map)['albums'] as List
+                    : const []);
+
           final topAlbums = <AlbumModel>[];
-          if (decoded['topAlbums'] is List) {
-            for (final raw in (decoded['topAlbums'] as List)) {
-              if (raw is! Map) continue;
-              topAlbums.add(
-                AlbumModel.fromJson(Map<String, dynamic>.from(raw)),
-              );
-            }
+          for (final raw in rawTopAlbums) {
+            if (raw is! Map) continue;
+            topAlbums.add(AlbumModel.fromJson(Map<String, dynamic>.from(raw)));
           }
 
           return (
@@ -343,6 +376,66 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
       topAlbums: <AlbumModel>[],
       followerCount: 0,
     );
+  }
+
+  /// Safety-net YouTube Music search (`/ytm/search`) with `fetchYtmRadioTracks` fallback.
+  Future<List<SongModel>> searchYtmTracks(
+    String query, {
+    int limit = 30,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    try {
+      final uri = ApiEndpoints.ytmSearchUri(
+        query: trimmed,
+        limit: limit,
+        baseUrl: baseUrl,
+      );
+      final response = await client
+          .get(uri)
+          .timeout(const Duration(milliseconds: 3500));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final List<dynamic> items = decoded is List
+            ? decoded
+            : decoded is Map
+            ? (decoded['results'] ??
+                      decoded['tracks'] ??
+                      decoded['data'] ??
+                      const [])
+                  as List<dynamic>
+            : const [];
+        final parsed = <SongModel>[];
+        for (final item in items) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          if ((map['id'] ?? '').toString().isEmpty && map['videoId'] != null) {
+            map['id'] = map['videoId'];
+          }
+          map['source'] ??= 'ytm';
+          final song = SongModel.fromJson(map);
+          if (song.id.isEmpty || song.title.trim().isEmpty) continue;
+          parsed.add(
+            song.copyWith(
+              thumbnailUrl: ImageUtils.toHighResUrl(song.thumbnailUrl),
+            ),
+          );
+        }
+        if (parsed.isNotEmpty) return parsed.take(limit).toList();
+      }
+    } catch (_) {}
+
+    final radioRaw = await fetchYtmRadioTracks(trimmed, limit: limit);
+    return radioRaw
+        .map((m) {
+          final song = SongModel.fromJson(m);
+          return song.copyWith(
+            thumbnailUrl: ImageUtils.toHighResUrl(song.thumbnailUrl),
+          );
+        })
+        .where((s) => s.id.isNotEmpty && s.title.trim().isNotEmpty)
+        .take(limit)
+        .toList();
   }
 
   static String _unescapeHtml(String text) {

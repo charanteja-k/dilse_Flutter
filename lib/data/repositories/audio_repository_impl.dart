@@ -230,6 +230,18 @@ class AudioRepositoryImpl implements AudioRepository {
     return remoteDatasource.getArtistDetails(artistId);
   }
 
+  /// Safety-net YouTube Music search (`/ytm/search`) via Cloudflare Edge datasource.
+  Future<List<SongModel>> searchYtmArtistFallback(
+    String query, {
+    int limit = 30,
+  }) {
+    final ds = remoteDatasource;
+    if (ds is CloudflareEdgeDatasourceImpl) {
+      return ds.searchYtmTracks(query, limit: limit);
+    }
+    return Future.value(const []);
+  }
+
   @override
   Future<SongModel?> resolveSingleTrack(String title, {String? artist}) {
     return remoteDatasource.resolveSingleTrack(title, artist: artist);

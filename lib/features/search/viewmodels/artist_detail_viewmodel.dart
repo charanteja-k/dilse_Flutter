@@ -1,18 +1,36 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import '../../../core/utils/image_utils.dart';
+import '../../../core/utils/song_identity.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/repositories/audio_repository.dart';
+import '../../../data/repositories/audio_repository_impl.dart';
+import '../../artists/data/services/artist_image_resolver.dart';
+import '../../artists/domain/utils/artist_name_normalizer.dart';
+import '../../home/viewmodels/home_viewmodel.dart';
+import '../data/datasources/curated_artists_catalog.dart';
 
 enum ArtistFilter { all, topTracks, albums }
 
-/// ViewModel managing artist profile state, top tracks, and discography albums.
-/// Follows AGENTS.md:
-/// - Invariant 1: Provider & Streams only (strictly zero static singletons).
-/// - Invariant 3: Strict MVVM (Zero widget/BuildContext references, cancels async ops).
+/// ViewModel managing the artist's 3-tier catalog discovery cascade (>= 30 tracks),
+/// normalized album filtering, ranked deduplication, and 30-track slide pagination.
+/// Strictly adheres to AGENTS.md Invariants 1 & 3 (Zero UI/BuildContext imports).
 class ArtistDetailViewModel extends ChangeNotifier {
+  static const int pageSize = 30;
+  static const int targetMinimumTracks = 30;
+  static const int maxCatalogTracks = 60;
+  static const Duration tierTimeout = Duration(milliseconds: 3500);
+
   final AudioRepository audioRepository;
-  final ArtistModel artist;
+  final ArtistImageResolver? artistImageResolver;
+  final Future<List<SongModel>> Function(String query, {int limit})?
+  ytmFallbackSearch;
+
+  ArtistModel _artist;
+  ArtistModel get artist => _artist;
 
   bool _isLoading = true;
   bool get isLoading => _isLoading;
@@ -21,10 +39,10 @@ class ArtistDetailViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
 
   List<SongModel> _topSongs = [];
-  List<SongModel> get topSongs => _topSongs;
+  List<SongModel> get topSongs => List.unmodifiable(_topSongs);
 
   List<AlbumModel> _topAlbums = [];
-  List<AlbumModel> get topAlbums => _topAlbums;
+  List<AlbumModel> get topAlbums => List.unmodifiable(_topAlbums);
 
   int _followerCount = 0;
   int get followerCount => _followerCount;
@@ -32,10 +50,63 @@ class ArtistDetailViewModel extends ChangeNotifier {
   ArtistFilter _currentFilter = ArtistFilter.all;
   ArtistFilter get currentFilter => _currentFilter;
 
+  int _currentSlideIndex = 0;
+  int get currentSlideIndex => _currentSlideIndex;
+
+  int _loadEpoch = 0;
   bool _isDisposed = false;
 
-  ArtistDetailViewModel({required this.audioRepository, required this.artist}) {
+  ArtistDetailViewModel({
+    required this.audioRepository,
+    required ArtistModel artist,
+    this.artistImageResolver,
+    this.ytmFallbackSearch,
+  }) : _artist = _withInitialPortrait(artist, artistImageResolver) {
     fetchArtistDetails();
+  }
+
+  static ArtistModel _withInitialPortrait(
+    ArtistModel raw,
+    ArtistImageResolver? resolver,
+  ) {
+    final normalized =
+        PlaylistArtistFilter.normalizeArtistName(raw.name) ?? raw.name.trim();
+    final rawUpgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
+      raw.thumbnailUrl,
+    );
+    String bestThumb = PlaylistArtistFilter.isLegitimateArtistImage(rawUpgraded)
+        ? rawUpgraded
+        : '';
+    if (bestThumb.isEmpty && resolver != null) {
+      bestThumb = resolver.getCachedPortraitOrEmpty(normalized);
+    }
+    if (bestThumb.isEmpty) {
+      bestThumb = CuratedArtistsCatalog.verifiedImageUrlFor(normalized) ?? '';
+    }
+    return ArtistModel(
+      id: raw.id,
+      name: normalized.isNotEmpty ? normalized : raw.name,
+      role: raw.role,
+      thumbnailUrl: bestThumb,
+    );
+  }
+
+  int get totalSlides =>
+      _topSongs.isEmpty ? 1 : ((_topSongs.length - 1) ~/ pageSize) + 1;
+
+  List<SongModel> get currentSlideTracks {
+    if (_topSongs.isEmpty) return const [];
+    final clampedSlide = _currentSlideIndex.clamp(0, totalSlides - 1);
+    final start = clampedSlide * pageSize;
+    final end = math.min(start + pageSize, _topSongs.length);
+    return _topSongs.sublist(start, end);
+  }
+
+  ({int start, int end}) slideRange(int slideIndex) {
+    if (_topSongs.isEmpty) return (start: 0, end: 0);
+    final start = slideIndex * pageSize;
+    final end = math.min(start + pageSize, _topSongs.length);
+    return (start: start + 1, end: end);
   }
 
   void setFilter(ArtistFilter filter) {
@@ -44,25 +115,398 @@ class ArtistDetailViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setSlide(int index) {
+    final clamped = index.clamp(0, totalSlides - 1);
+    if (_currentSlideIndex == clamped) return;
+    _currentSlideIndex = clamped;
+    notifyListeners();
+  }
+
+  static final RegExp _artistSpamRegex = RegExp(
+    r'\b(trailer|teaser|interview|reaction|1\s*min(\s*mix)?|trending(\s+version)?|'
+    r'karaoke|ringtone|sped\s*up|speed\s*up|slowed(\s*\+\s*reverb)?|reverb|'
+    r'whatsapp\s*status|8d\s+audio)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _junkAlbumRegex = RegExp(
+    r'\b(vol\.?\s*\d+|volume\s*\d+|jukebox|archive|best\s+of|greatest\s+hits|'
+    r'collection|non[\s\-]?stop|compilation|superhits|evergreen|golden\s+hits|'
+    r'mp3|all\s+songs|back\s+to\s+back)\b',
+    caseSensitive: false,
+  );
+
+  static bool _isSyntheticOrEmptyId(String id) {
+    final trimmed = id.trim().toLowerCase();
+    return trimmed.isEmpty ||
+        trimmed.startsWith('seed_') ||
+        trimmed.startsWith('artist_');
+  }
+
+  /// Strips punctuation and spaces between initials so `"A.R. Rahman"` == `"AR Rahman"`.
+  static String compactMatchKey(String raw) {
+    final resolved =
+        PlaylistArtistFilter.normalizeArtistName(raw) ?? raw.trim();
+    return ArtistNameNormalizer.canonicalKey(resolved).replaceAll(' ', '');
+  }
+
+  static bool isCleanArtistTrack(SongModel song) {
+    final title = song.title.trim();
+    if (title.isEmpty) return false;
+    return !_artistSpamRegex.hasMatch(title) &&
+        !_artistSpamRegex.hasMatch(song.album);
+  }
+
+  static bool isValidStudioAlbum(AlbumModel album) {
+    final title = album.title.trim();
+    if (title.isEmpty) return false;
+    return !_junkAlbumRegex.hasMatch(title) &&
+        !_junkAlbumRegex.hasMatch(album.subtitle) &&
+        !_artistSpamRegex.hasMatch(title);
+  }
+
+  /// Matches normalized artist credit across all credit roles (`song.artist`, feat., composers).
+  static ({bool exact, bool partial}) matchArtistCredit(
+    String rawCredit,
+    String targetArtistName,
+  ) {
+    final targetCompact = compactMatchKey(targetArtistName);
+    if (targetCompact.isEmpty) return (exact: false, partial: false);
+
+    final parts = rawCredit.split(
+      RegExp(r'[,&/;]+|\b(?:feat\.?|ft\.?|with|by)\b', caseSensitive: false),
+    );
+    var anyPartial = false;
+    for (final part in parts) {
+      final partCompact = compactMatchKey(part);
+      if (partCompact.isEmpty) continue;
+      if (partCompact == targetCompact) {
+        return (exact: true, partial: true);
+      }
+      if (partCompact.length >= 4 &&
+          targetCompact.length >= 4 &&
+          (partCompact.contains(targetCompact) ||
+              targetCompact.contains(partCompact))) {
+        anyPartial = true;
+      }
+    }
+    return (exact: false, partial: anyPartial);
+  }
+
   Future<void> fetchArtistDetails() async {
+    final epoch = ++_loadEpoch;
     _isLoading = true;
     _errorMessage = null;
+    _currentSlideIndex = 0;
     notifyListeners();
 
     try {
-      final details = await audioRepository.getArtistDetails(artist.id);
-      if (_isDisposed) return;
-      _topSongs = details.topSongs;
-      _topAlbums = details.topAlbums;
+      final cleanName =
+          PlaylistArtistFilter.normalizeArtistName(_artist.name) ??
+          _artist.name.trim();
+      var resolvedId = _artist.id.trim();
+
+      // Tier 1a: Resolve canonical artist entity ID + 500x500 portrait if missing/synthetic
+      if (_isSyntheticOrEmptyId(resolvedId) ||
+          !PlaylistArtistFilter.isLegitimateArtistImage(_artist.thumbnailUrl)) {
+        final foundArtists = await audioRepository
+            .searchArtists(cleanName, limit: 8)
+            .timeout(tierTimeout)
+            .catchError((_) => const <ArtistModel>[]);
+        if (_isDisposed || epoch != _loadEpoch) return;
+
+        ArtistModel? bestEntity;
+        var bestEntityScore = -1;
+        for (final cand in foundArtists) {
+          final credit = matchArtistCredit(cand.name, cleanName);
+          final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
+            cand.thumbnailUrl,
+          );
+          final hasLegit = PlaylistArtistFilter.isLegitimateArtistImage(
+            upgraded,
+          );
+          var score = 0;
+          if (credit.exact) {
+            score += 100;
+          } else if (credit.partial) {
+            score += 45;
+          }
+          if (!_isSyntheticOrEmptyId(cand.id)) score += 30;
+          if (hasLegit) score += 40;
+          if (score > bestEntityScore) {
+            bestEntityScore = score;
+            bestEntity = cand;
+          }
+        }
+        if (bestEntity != null && bestEntityScore > 0) {
+          if (_isSyntheticOrEmptyId(resolvedId) &&
+              !_isSyntheticOrEmptyId(bestEntity.id)) {
+            resolvedId = bestEntity.id.trim();
+          }
+          final upgradedThumb = PlaylistArtistFilter.upgradeArtistImageUrl(
+            bestEntity.thumbnailUrl,
+          );
+          final resolvedThumb =
+              PlaylistArtistFilter.isLegitimateArtistImage(upgradedThumb)
+              ? upgradedThumb
+              : _artist.thumbnailUrl;
+          _artist = ArtistModel(
+            id: resolvedId.isNotEmpty ? resolvedId : _artist.id,
+            name: _artist.name,
+            role: bestEntity.role.isNotEmpty ? bestEntity.role : _artist.role,
+            thumbnailUrl: resolvedThumb,
+          );
+        }
+      }
+
+      // Tier 1b: Official artist top songs & top albums endpoint
+      var details = (
+        topSongs: const <SongModel>[],
+        topAlbums: const <AlbumModel>[],
+        followerCount: 0,
+      );
+      if (!_isSyntheticOrEmptyId(resolvedId)) {
+        details = await audioRepository
+            .getArtistDetails(resolvedId)
+            .timeout(tierTimeout)
+            .catchError(
+              (_) => (
+                topSongs: const <SongModel>[],
+                topAlbums: const <AlbumModel>[],
+                followerCount: 0,
+              ),
+            );
+        if (_isDisposed || epoch != _loadEpoch) return;
+      }
+
       _followerCount = details.followerCount;
+
+      final tier1Songs = <SongModel>[...details.topSongs];
+      final tier1SongIds = tier1Songs.map((s) => s.id).toSet();
+      final candidateSongs = <SongModel>[...tier1Songs];
+      final candidateAlbums = <AlbumModel>[...details.topAlbums];
+
+      // Tier 2: Multi-query catalog expansion whenever Tier 1 < 30 songs (or < 6 albums)
+      final initialCleanSongs = _dedupAndFilterSongs(candidateSongs);
+      final needMoreSongs = initialCleanSongs.length < targetMinimumTracks;
+      final needMoreAlbums =
+          candidateAlbums.where(isValidStudioAlbum).length < 6;
+
+      if (needMoreSongs || needMoreAlbums) {
+        final queries = needMoreSongs
+            ? [
+                audioRepository
+                    .searchSongs(cleanName, limit: 30, page: 1)
+                    .timeout(tierTimeout)
+                    .catchError((_) => const <SongModel>[]),
+                audioRepository
+                    .searchSongs(cleanName, limit: 30, page: 2)
+                    .timeout(tierTimeout)
+                    .catchError((_) => const <SongModel>[]),
+                audioRepository
+                    .searchSongs('$cleanName hits', limit: 30, page: 1)
+                    .timeout(tierTimeout)
+                    .catchError((_) => const <SongModel>[]),
+                audioRepository
+                    .searchSongs('$cleanName songs', limit: 30, page: 1)
+                    .timeout(tierTimeout)
+                    .catchError((_) => const <SongModel>[]),
+              ]
+            : const <Future<List<SongModel>>>[];
+
+        final albumFuture = needMoreAlbums
+            ? audioRepository
+                  .searchAlbums(cleanName, limit: 25, page: 1)
+                  .timeout(tierTimeout)
+                  .catchError((_) => const <AlbumModel>[])
+            : Future.value(const <AlbumModel>[]);
+
+        final tier2SongBatches = await Future.wait(queries);
+        final tier2Albums = await albumFuture;
+        if (_isDisposed || epoch != _loadEpoch) return;
+
+        for (final batch in tier2SongBatches) {
+          for (final raw in batch) {
+            final credit = matchArtistCredit(
+              '${raw.artist}, ${raw.album}',
+              cleanName,
+            );
+            if (credit.partial || credit.exact) {
+              candidateSongs.add(raw);
+            }
+          }
+        }
+        // If strict credit filter matched very few songs from search (e.g. composer tracks with singer-only subtitle),
+        // also include remaining clean JioSaavn query hits so fallback stays rich.
+        if (_dedupAndFilterSongs(candidateSongs).length < targetMinimumTracks) {
+          for (final batch in tier2SongBatches) {
+            candidateSongs.addAll(batch);
+          }
+        }
+
+        for (final album in tier2Albums) {
+          final credit = matchArtistCredit(
+            '${album.artist}, ${album.subtitle}',
+            cleanName,
+          );
+          if (credit.partial || credit.exact) {
+            candidateAlbums.add(album);
+          }
+        }
+        if (candidateAlbums.where(isValidStudioAlbum).length < 4) {
+          candidateAlbums.addAll(tier2Albums);
+        }
+      }
+
+      // Tier 3: YouTube Music /ytm/search safety-net fallback if still < 30 clean tracks
+      var dedupedSongs = _dedupAndFilterSongs(candidateSongs);
+      if (dedupedSongs.length < targetMinimumTracks) {
+        final ytmQuery = '$cleanName official audio';
+        final List<SongModel> ytmSongs;
+        if (ytmFallbackSearch != null) {
+          ytmSongs = await ytmFallbackSearch!(
+            ytmQuery,
+            limit: 35,
+          ).timeout(tierTimeout).catchError((_) => const <SongModel>[]);
+        } else if (audioRepository is AudioRepositoryImpl) {
+          ytmSongs = await (audioRepository as AudioRepositoryImpl)
+              .searchYtmArtistFallback(ytmQuery, limit: 35)
+              .timeout(tierTimeout)
+              .catchError((_) => const <SongModel>[]);
+        } else {
+          final recs = await audioRepository
+              .generateAlgorithmicQueue(
+                seedSong: SongModel(
+                  id: '',
+                  title: ytmQuery,
+                  artist: cleanName,
+                  album: '',
+                  thumbnailUrl: '',
+                  streamUrl: '',
+                  duration: Duration.zero,
+                ),
+                limit: 35,
+              )
+              .timeout(tierTimeout)
+              .catchError((_) => const <SongModel>[]);
+          ytmSongs = recs;
+        }
+        if (_isDisposed || epoch != _loadEpoch) return;
+        candidateSongs.addAll(ytmSongs);
+        dedupedSongs = _dedupAndFilterSongs(candidateSongs);
+      }
+
+      // Rank & cap at 30-60 clean playable tracks
+      final rankedSongs = _rankTracks(
+        dedupedSongs,
+        targetArtist: cleanName,
+        tier1Ids: tier1SongIds,
+      ).take(maxCatalogTracks).toList();
+
+      final curatedAlbums = _dedupAndFilterAlbums(candidateAlbums);
+
+      _topSongs = rankedSongs;
+      _topAlbums = curatedAlbums;
       _isLoading = false;
       notifyListeners();
-    } catch (e) {
-      if (_isDisposed) return;
+    } catch (_) {
+      if (_isDisposed || epoch != _loadEpoch) return;
       _isLoading = false;
       _errorMessage = 'Failed to load artist details. Please try again.';
       notifyListeners();
     }
+  }
+
+  List<SongModel> _dedupAndFilterSongs(List<SongModel> raw) {
+    final out = <SongModel>[];
+    for (final item in raw) {
+      final upgraded = item.copyWith(
+        thumbnailUrl: ImageUtils.toHighResUrl(item.thumbnailUrl),
+      );
+      if (!isCleanArtistTrack(upgraded)) continue;
+      final existingIdx = out.indexWhere(
+        (e) =>
+            SongIdentity.isSameSong(upgraded, e) ||
+            HomeViewModel.areDuplicateSongs(upgraded, e),
+      );
+      if (existingIdx == -1) {
+        out.add(upgraded);
+      } else if (_preferStudioRelease(upgraded, out[existingIdx])) {
+        out[existingIdx] = upgraded;
+      }
+    }
+    return out;
+  }
+
+  static bool _preferStudioRelease(SongModel candidate, SongModel existing) {
+    final candJio = candidate.source == 'jiosaavn';
+    final existJio = existing.source == 'jiosaavn';
+    if (candJio && !existJio) return true;
+    if (!candJio && existJio) return false;
+    final candArt = candidate.thumbnailUrl.isNotEmpty;
+    final existArt = existing.thumbnailUrl.isNotEmpty;
+    if (candArt && !existArt) return true;
+    if (!candArt && existArt) return false;
+    final candComp = _junkAlbumRegex.hasMatch(candidate.album);
+    final existComp = _junkAlbumRegex.hasMatch(existing.album);
+    if (!candComp && existComp) return true;
+    return false;
+  }
+
+  List<SongModel> _rankTracks(
+    List<SongModel> songs, {
+    required String targetArtist,
+    required Set<String> tier1Ids,
+  }) {
+    final scored = songs.asMap().entries.map((entry) {
+      final idx = entry.key;
+      final song = entry.value;
+      var score = 0.0;
+
+      final credit = matchArtistCredit(song.artist, targetArtist);
+      if (credit.exact) {
+        score += 50.0;
+      } else if (credit.partial) {
+        score += 28.0;
+      }
+
+      if (song.album.trim().isNotEmpty &&
+          song.album.trim().toLowerCase() != 'dilse' &&
+          !_junkAlbumRegex.hasMatch(song.album)) {
+        score += 25.0;
+      }
+
+      if (tier1Ids.contains(song.id)) {
+        score += 12.0;
+      }
+      score += math.max(0.0, (40 - idx) / 40.0) * 15.0;
+      if (song.thumbnailUrl.isNotEmpty) score += 10.0;
+      if (song.source == 'jiosaavn') score += 8.0;
+
+      return (song: song, score: score);
+    }).toList()..sort((a, b) => b.score.compareTo(a.score));
+
+    return scored.map((e) => e.song).toList();
+  }
+
+  List<AlbumModel> _dedupAndFilterAlbums(List<AlbumModel> raw) {
+    final seenIds = <String>{};
+    final seenTitleKeys = <String>{};
+    final out = <AlbumModel>[];
+    for (final album in raw) {
+      if (!isValidStudioAlbum(album)) continue;
+      final key = HomeViewModel.canonicalDedupKey(album.title);
+      if (key.isEmpty) continue;
+      if (album.id.isNotEmpty && !seenIds.add(album.id)) continue;
+      if (!seenTitleKeys.add(key)) continue;
+      out.add(
+        album.copyWith(
+          thumbnailUrl: ImageUtils.toHighResUrl(album.thumbnailUrl),
+        ),
+      );
+      if (out.length >= 24) break;
+    }
+    return out;
   }
 
   @override
