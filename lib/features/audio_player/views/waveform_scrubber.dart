@@ -70,7 +70,9 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
     final nonNegative = duration.isNegative ? Duration.zero : duration;
     final hours = nonNegative.inHours;
     final minutes = nonNegative.inMinutes.remainder(60);
-    final seconds = (nonNegative.inSeconds.remainder(60)).toString().padLeft(2, '0');
+    final seconds = (nonNegative.inSeconds.remainder(
+      60,
+    )).toString().padLeft(2, '0');
     if (hours > 0) {
       return '$hours:${minutes.toString().padLeft(2, '0')}:$seconds';
     }
@@ -102,8 +104,12 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
     final totalMs = widget.duration.inMilliseconds;
     final bool hasValidDuration = totalMs > 0;
     final currentMs = widget.position.inMilliseconds;
-    final liveProgress = hasValidDuration ? (currentMs / totalMs).clamp(0.0, 1.0) : 0.0;
-    final activeProgress = hasValidDuration ? (_dragProgress ?? liveProgress) : 0.0;
+    final liveProgress = hasValidDuration
+        ? (currentMs / totalMs).clamp(0.0, 1.0)
+        : 0.0;
+    final activeProgress = hasValidDuration
+        ? (_dragProgress ?? liveProgress)
+        : 0.0;
 
     final displayPosition = _dragProgress != null && hasValidDuration
         ? Duration(milliseconds: (_dragProgress! * totalMs).round())
@@ -252,7 +258,9 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
             Text(
               _formatDuration(displayPosition),
               style: context.typography.captionMuted.copyWith(
-                color: _isDragging ? context.colors.textPrimary : context.colors.textSecondary,
+                color: _isDragging
+                    ? context.colors.textPrimary
+                    : context.colors.textSecondary,
                 fontWeight: _isDragging ? FontWeight.w700 : FontWeight.w500,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
@@ -268,11 +276,13 @@ class _WaveformScrubberState extends State<WaveformScrubber> {
               child: Text(
                 hasValidDuration
                     ? (_showRemainingCountdown
-                        ? '-${_formatDuration(remaining)}'
-                        : _formatDuration(widget.duration))
+                          ? '-${_formatDuration(remaining)}'
+                          : _formatDuration(widget.duration))
                     : '--:--',
                 style: context.typography.captionMuted.copyWith(
-                  color: _isDragging ? context.colors.textPrimary : context.colors.textSecondary,
+                  color: _isDragging
+                      ? context.colors.textPrimary
+                      : context.colors.textSecondary,
                   fontWeight: _isDragging ? FontWeight.w700 : FontWeight.w500,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -316,10 +326,7 @@ class _ApplePillBar extends StatelessWidget {
       curve: Curves.easeOutCubic,
       width: width,
       height: barHeight,
-      decoration: BoxDecoration(
-        color: inactiveColor,
-        borderRadius: pillRadius,
-      ),
+      decoration: BoxDecoration(color: inactiveColor, borderRadius: pillRadius),
       child: Align(
         alignment: Alignment.centerLeft,
         child: Container(
@@ -379,7 +386,10 @@ class _WaveformPainter extends CustomPainter {
       );
 
       final barProgress = (i + 0.5) / barCount;
-      canvas.drawRRect(rect, barProgress <= progress ? playedPaint : unplayedPaint);
+      canvas.drawRRect(
+        rect,
+        barProgress <= progress ? playedPaint : unplayedPaint,
+      );
     }
 
     if (isDragging) {

@@ -64,7 +64,9 @@ class StorageDatasourceImpl implements StorageDatasource {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_likedKey) ?? [];
     final parsed = raw
-        .map((str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
+        .map(
+          (str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>),
+        )
         .toList();
     final deduped = SongIdentity.deduplicate(parsed);
     if (deduped.length != parsed.length) {
@@ -105,8 +107,10 @@ class StorageDatasourceImpl implements StorageDatasource {
     final raw = prefs.getStringList(_playlistsKey) ?? [];
 
     final parsed = raw
-        .map((str) =>
-            PlaylistModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
+        .map(
+          (str) =>
+              PlaylistModel.fromJson(jsonDecode(str) as Map<String, dynamic>),
+        )
         .toList();
     bool changed = false;
     final filtered = <PlaylistModel>[];
@@ -144,7 +148,9 @@ class StorageDatasourceImpl implements StorageDatasource {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_historyKey) ?? [];
     final parsed = raw
-        .map((str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
+        .map(
+          (str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>),
+        )
         .toList();
     final deduped = SongIdentity.deduplicate(parsed);
     if (deduped.length != parsed.length) {
@@ -169,7 +175,9 @@ class StorageDatasourceImpl implements StorageDatasource {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_downloadsKey) ?? [];
     final parsed = raw
-        .map((str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
+        .map(
+          (str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>),
+        )
         .toList();
     final deduped = SongIdentity.deduplicate(parsed);
     if (deduped.length != parsed.length) {
@@ -209,7 +217,9 @@ class StorageDatasourceImpl implements StorageDatasource {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_favoriteAlbumsKey) ?? [];
     final parsed = raw
-        .map((str) => AlbumModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
+        .map(
+          (str) => AlbumModel.fromJson(jsonDecode(str) as Map<String, dynamic>),
+        )
         .toList();
     final deduped = _deduplicateAlbums(parsed);
     if (deduped.length != parsed.length) {
@@ -282,4 +292,3 @@ class StorageDatasourceImpl implements StorageDatasource {
     _resumeSnapshotController.add(snapshot);
   }
 }
-

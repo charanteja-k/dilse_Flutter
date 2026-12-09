@@ -76,7 +76,9 @@ class _VinylRecordPlayerState extends State<VinylRecordPlayer>
               shape: BoxShape.circle,
               boxShadow: [
                 BoxShadow(
-                  color: context.colors.textPrimary.withAlpha(widget.isPlaying ? 26 : 12),
+                  color: context.colors.textPrimary.withAlpha(
+                    widget.isPlaying ? 26 : 12,
+                  ),
                   blurRadius: 32,
                   spreadRadius: 2,
                 ),

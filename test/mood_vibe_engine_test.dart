@@ -22,6 +22,7 @@ import 'package:dilse/data/models/playback_resume_snapshot.dart';
 import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
+import 'package:dilse/data/models/taste_profile_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/data/repositories/home_catalog_repository.dart';
 import 'package:dilse/data/repositories/home_catalog_repository_impl.dart';
@@ -1103,7 +1104,7 @@ void main() {
         expect(calls, contains(('telugu', 18)));
         expect(vm.topChartsIndia.length, equals(14));
 
-        // Dual preferred languages -> 14 primary / 10 secondary, 65/35 blend capped at 18, deduplicated
+        // Dual preferred languages -> 14 primary / 10 secondary, balanced 50/50 round-robin capped at 18, deduplicated
         await vm.setPreferredLanguages(['telugu', 'english']);
         calls.clear();
         await vm.loadHomeFeed();
@@ -1116,8 +1117,8 @@ void main() {
         final enCount = vm.topChartsIndia
             .where((s) => s.id.startsWith('en_'))
             .length;
-        expect(teCount, equals(12)); // ~65% primary (12/18)
-        expect(enCount, equals(6)); // ~35% secondary (6/18)
+        expect(teCount, equals(9)); // Balanced 50% (9/18)
+        expect(enCount, equals(9)); // Balanced 50% (9/18)
       },
     );
 
@@ -1497,7 +1498,7 @@ void main() {
 
         await vm.loadHomeFeed();
 
-        // 65/35 blended regional featured albums capped at 12
+        // Balanced 50/50 multi-language featured albums capped at 12
         expect(vm.mightLikeAlbums.length, equals(12));
         final teAlbCount = vm.mightLikeAlbums
             .where((a) => a.id.startsWith('te_alb_'))
@@ -1505,8 +1506,8 @@ void main() {
         final taAlbCount = vm.mightLikeAlbums
             .where((a) => a.id.startsWith('ta_alb_'))
             .length;
-        expect(teAlbCount, equals(8));
-        expect(taAlbCount, equals(4));
+        expect(teAlbCount, equals(6));
+        expect(taAlbCount, equals(6));
 
         // Regional artists derived from charts + albums, excluding Various Artists
         expect(artistProfileCalls, isNotEmpty);
@@ -1811,6 +1812,281 @@ void main() {
         expect(find.byType(PageView), findsOneWidget);
         expect(find.text('Workout Albums'), findsOneWidget);
         expect(find.text('Workout Artists'), findsOneWidget);
+      },
+    );
+  });
+
+  group('Behavioral Artist Ranking, Acoustic Mood & Balanced Interleaver', () {
+    test(
+      'rankArtistsByBehaviorAndOnboarding scores behavior with 0.92^days recency decay and zero hardcoded fallbacks',
+      () async {
+        final now = DateTime(2026, 12, 9, 12);
+        final recentMs = now.millisecondsSinceEpoch;
+        final staleMs = now
+            .subtract(const Duration(days: 35))
+            .millisecondsSinceEpoch;
+
+        final ranked = HomeViewModel.rankArtistsByBehaviorAndOnboarding(
+          stats: [
+            SongPlayStatsModel(
+              songId: 'old_top',
+              title: 'Old Stale Track',
+              artist: 'Stale Voice',
+              playCount: 15,
+              completedCount: 10,
+              earlySkipCount: 0,
+              lastPlayedAtMs: staleMs,
+            ),
+            SongPlayStatsModel(
+              songId: 'recent_rise',
+              title: 'Current Favorite',
+              artist: 'Fresh Rising Star',
+              playCount: 5,
+              completedCount: 4,
+              earlySkipCount: 0,
+              lastPlayedAtMs: recentMs,
+            ),
+            SongPlayStatsModel(
+              songId: 'bad_skip_artist',
+              title: 'Early Skip Track',
+              artist: 'Skipped Voice',
+              playCount: 1,
+              completedCount: 0,
+              earlySkipCount: 3,
+              lastPlayedAtMs: recentMs,
+            ),
+          ],
+          likedSongs: [
+            _song(
+              id: 'liked_v',
+              title: 'Visited & Liked',
+              artist: 'Visited Singer',
+            ),
+          ],
+          tasteProfile: const TasteProfile(
+            languages: ['telugu', 'hindi', 'english'],
+            lovedArtists: ['Loved Seed Star'],
+            likedArtists: ['Liked Seed Star'],
+          ),
+          artistProfileVisits: const {'visited singer': 3},
+          now: now,
+        );
+
+        expect(
+          ranked.indexOf('Fresh Rising Star'),
+          lessThan(ranked.indexOf('Stale Voice')),
+        );
+        expect(ranked, containsAll(['Visited Singer', 'Loved Seed Star']));
+        expect(ranked, isNot(contains('Skipped Voice')));
+
+        // HomeCatalogRepositoryImpl never returns hardcoded artists when passed []
+        final emptyClient = MockClient((_) async => http.Response('[]', 200));
+        final repo = HomeCatalogRepositoryImpl(
+          client: emptyClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: emptyClient,
+          ),
+        );
+        expect(await repo.fetchArtistProfiles(const []), isEmpty);
+        expect(await repo.fetchAlbumsForTopArtists(const []), isEmpty);
+      },
+    );
+
+    test(
+      'Mood tabs ban literal mood query strings, block mood title traps, and keep < 15% cross-mood overlap',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final vm = HomeViewModel(
+          audioRepository: _ConfigurableAudioRepository(),
+        );
+        addTearDown(vm.dispose);
+
+        const bannedMoodWords = ['chill', 'focus', 'workout', 'night', 'party'];
+        for (final mood in vm.moodCategories.skip(1)) {
+          expect(
+            bannedMoodWords.contains(mood.resolveQuery('telugu').toLowerCase()),
+            isFalse,
+          );
+          for (final q in [
+            ...mood.fallbackEditorialQueries,
+            ...mood.languageEditorialQueries.values.expand((e) => e),
+          ]) {
+            expect(
+              q.toLowerCase(),
+              isNot(equals(mood.id)),
+              reason: '${mood.id} must not query raw mood word',
+            );
+            expect(
+              bannedMoodWords.any(
+                (w) => RegExp('\\b$w\\b', caseSensitive: false).hasMatch(q),
+              ),
+              isFalse,
+              reason: 'Query "$q" in ${mood.id} contains literal mood keyword',
+            );
+          }
+          expect(
+            mood.scoreAcousticFit(
+              _song(id: 'trap', title: 'Chill Beats Vol 1'),
+            ),
+            lessThanOrEqualTo(-10.0),
+          );
+        }
+
+        // Literal spam titles blocked
+        expect(
+          HomeViewModel.isCleanMoodSong(_song(id: 'l1', title: 'Chill Beats')),
+          isFalse,
+        );
+        expect(
+          HomeViewModel.isCleanMoodSong(_song(id: 'l2', title: 'Workout Mix')),
+          isFalse,
+        );
+
+        // Cross-mood mutual exclusion (< 15% overlap across Chill, Focus, Workout, Night, Party)
+        final repo = _ConfigurableAudioRepository();
+        repo.onSearchSongs = (query, _) async => [
+          // Shared across moods + unique pool per query
+          for (int i = 0; i < 6; i++)
+            _song(id: 'shared_$i', title: 'Shared Crossover $i', artist: 'A$i'),
+          for (int i = 0; i < 20; i++)
+            _song(
+              id: '${query.hashCode}_$i',
+              title: '${query.split(' ').first} Unique $i',
+              artist: 'Artist ${query.hashCode}_$i',
+            ),
+        ];
+        final moodVm = HomeViewModel(audioRepository: repo);
+        addTearDown(moodVm.dispose);
+        await moodVm.setPreferredLanguages(['hindi', 'english', 'telugu']);
+
+        final assignedByMood = <int, Set<String>>{};
+        for (final idx in [1, 2, 3, 4, 5]) {
+          await moodVm.selectMood(idx);
+          assignedByMood[idx] = moodVm.vibeRadioTracks.map((s) => s.id).toSet();
+          expect(assignedByMood[idx], isNotEmpty);
+        }
+
+        final seenPreviously = <String>{};
+        for (final idx in [1, 2, 3, 4, 5]) {
+          final current = assignedByMood[idx]!;
+          if (idx > 1 && current.length > 1) {
+            final overlap = current.intersection(seenPreviously).length;
+            expect(overlap / current.length, lessThan(0.15));
+          }
+          seenPreviously.addAll(current);
+        }
+      },
+    );
+
+    test(
+      'interleaveBalancedCandidates prevents single-language/genre monopoly on 3+ languages & onboarding live-refreshes caches',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        // Heavy Telugu skew in input (18 Telugu + 6 Hindi + 6 English = 30 candidates)
+        final skewedCandidates = <SongModel>[
+          for (int i = 0; i < 18; i++)
+            _song(
+              id: 'te_$i',
+              title: i.isEven
+                  ? 'Telugu Melody Love $i'
+                  : 'Telugu Rap Hip Hop $i',
+              artist: 'Artist TE $i',
+            ),
+          for (int i = 0; i < 6; i++)
+            _song(
+              id: 'hi_$i',
+              title: i.isEven
+                  ? 'Hindi Acoustic Ballad $i'
+                  : 'Hindi EDM Dance $i',
+              artist: 'Artist HI $i',
+            ),
+          for (int i = 0; i < 6; i++)
+            _song(
+              id: 'en_$i',
+              title: i.isEven
+                  ? 'English Lofi Piano $i'
+                  : 'English Pop Synth $i',
+              artist: 'Artist EN $i',
+            ),
+        ];
+        final hints = <String, String>{
+          for (int i = 0; i < 18; i++) 'te_$i': 'telugu',
+          for (int i = 0; i < 6; i++) 'hi_$i': 'hindi',
+          for (int i = 0; i < 6; i++) 'en_$i': 'english',
+        };
+
+        final balanced = HomeViewModel.interleaveBalancedCandidates(
+          scoredCandidates: skewedCandidates,
+          activeLanguages: const ['telugu', 'hindi', 'english'],
+          activeGenres: const ['melody', 'hip_hop', 'lofi', 'pop'],
+          trackLanguageHints: hints,
+          limit: 18,
+        );
+
+        expect(balanced.length, equals(18));
+        final teCount = balanced.where((s) => s.id.startsWith('te_')).length;
+        final hiCount = balanced.where((s) => s.id.startsWith('hi_')).length;
+        final enCount = balanced.where((s) => s.id.startsWith('en_')).length;
+        // Strictly <= 45% (8/18) for every language when >= 3 languages are active
+        expect(teCount / 18.0, lessThanOrEqualTo(0.45));
+        expect(hiCount / 18.0, lessThanOrEqualTo(0.45));
+        expect(enCount / 18.0, lessThanOrEqualTo(0.45));
+
+        // Genre balance: <= 40% (7/18) per classified genre
+        final genreCounts = <String, int>{};
+        for (final s in balanced) {
+          final g = TasteMatrixScorer.inferPrimaryGenre(
+            s,
+            preferredGenres: const ['melody', 'hip_hop', 'lofi', 'pop'],
+          );
+          if (g != 'general') {
+            genreCounts[g] = (genreCounts[g] ?? 0) + 1;
+          }
+        }
+        for (final entry in genreCounts.entries) {
+          expect(
+            entry.value / 18.0,
+            lessThanOrEqualTo(0.40),
+            reason: 'Genre ${entry.key} exceeded 40% share',
+          );
+        }
+
+        // Onboarding application invalidates caches & re-calibrates active mood & charts
+        final repo = _ConfigurableAudioRepository();
+        repo.onSearchSongs = (q, _) async => [
+          _song(id: 's_${q.hashCode}', title: 'Fresh $q', artist: 'Singer X'),
+        ];
+        final catalog = _ConfigurableCatalogRepository();
+        catalog.onFetchTopChartSongs = (lang, _) async => [
+          _song(
+            id: 'c_${lang ?? 'x'}',
+            title: 'Top $lang',
+            artist: 'Voice $lang',
+          ),
+        ];
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+        );
+        addTearDown(vm.dispose);
+
+        await vm.applyTasteOnboarding(
+          const TasteProfile(
+            languages: ['telugu', 'hindi', 'tamil', 'punjabi'],
+            lovedGenres: ['melody', 'hip_hop'],
+            lovedArtists: ['Anirudh Ravichander'],
+            preferredVibes: ['chill'],
+          ),
+        );
+        expect(
+          vm.preferredLanguages,
+          equals(['telugu', 'hindi', 'tamil', 'punjabi']),
+        );
+        expect(vm.selectedMoodIndex, equals(1));
+        expect(
+          catalog.chartLanguageCalls,
+          containsAll(['telugu', 'hindi', 'tamil', 'punjabi']),
+        );
       },
     );
   });

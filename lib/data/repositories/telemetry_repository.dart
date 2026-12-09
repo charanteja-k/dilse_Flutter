@@ -11,7 +11,9 @@ abstract class TelemetryRepository {
   Future<void> recordEarlySkip(SongModel song);
 
   Future<List<SongPlayStatsModel>> getAllStats();
-  Future<List<SongPlayStatsModel>> getTopPlayed({int limit = 5, String? language});
+  Future<List<SongPlayStatsModel>> getTopPlayed({
+    int limit = 5,
+    String? language,
+  });
   Future<void> clearAllStats();
 }
-

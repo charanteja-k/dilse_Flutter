@@ -60,8 +60,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       ),
                     )
                   : downloadsVm.downloadedSongs.isEmpty
-                      ? _buildEmptyState(context)
-                      : _buildDownloadedSongsList(context, songs, downloadsVm),
+                  ? _buildEmptyState(context)
+                  : _buildDownloadedSongsList(context, songs, downloadsVm),
             ),
           ],
         ),
@@ -346,10 +346,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               color: context.colors.textSecondary,
             ),
             SizedBox(height: context.spacing.sm),
-            Text(
-              'No downloads yet',
-              style: context.typography.headlineMedium,
-            ),
+            Text('No downloads yet', style: context.typography.headlineMedium),
             SizedBox(height: context.spacing.xs),
             Text(
               'Download songs to enjoy guaranteed 100% offline playback.',
@@ -375,7 +372,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         left: context.spacing.md,
         right: context.spacing.md,
         top: context.spacing.xs,
-        bottom: context.sizes.miniPlayerHeight +
+        bottom:
+            context.sizes.miniPlayerHeight +
             context.sizes.navDockHeight +
             context.spacing.xl,
       ),
@@ -416,11 +414,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                             ? Image.network(
                                 song.thumbnailUrl,
                                 fit: BoxFit.cover,
-                                errorBuilder:
-                                    (context, error, stackTrace) => Icon(
-                                  Icons.music_note_rounded,
-                                  color: context.colors.textSecondary,
-                                ),
+                                errorBuilder: (context, error, stackTrace) =>
+                                    Icon(
+                                      Icons.music_note_rounded,
+                                      color: context.colors.textSecondary,
+                                    ),
                               )
                             : Icon(
                                 Icons.music_note_rounded,
@@ -446,8 +444,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                             song.artist.isNotEmpty
                                 ? song.artist
                                 : (song.album.isNotEmpty
-                                    ? song.album
-                                    : 'Offline Song'),
+                                      ? song.album
+                                      : 'Offline Song'),
                             style: context.typography.captionMuted,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -470,11 +468,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                 ),
                                 child: Text(
                                   '320 KBPS',
-                                  style: context.typography.captionMuted.copyWith(
-                                    fontSize: 9,
-                                    letterSpacing: 0.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                  style: context.typography.captionMuted
+                                      .copyWith(
+                                        fontSize: 9,
+                                        letterSpacing: 0.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                 ),
                               ),
                               if (fileSizeStr != '0 MB') ...[
@@ -495,12 +494,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                   ),
                                   child: Text(
                                     fileSizeStr,
-                                    style:
-                                        context.typography.captionMuted.copyWith(
-                                      fontSize: 9,
-                                      letterSpacing: 0.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                    style: context.typography.captionMuted
+                                        .copyWith(
+                                          fontSize: 9,
+                                          letterSpacing: 0.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                   ),
                                 ),
                               ],

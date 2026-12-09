@@ -50,7 +50,9 @@ class PlaybackResumeSnapshot {
     final rawSong = json['song'];
     final songMap = rawSong is Map<String, dynamic>
         ? rawSong
-        : (rawSong is Map ? Map<String, dynamic>.from(rawSong) : <String, dynamic>{});
+        : (rawSong is Map
+              ? Map<String, dynamic>.from(rawSong)
+              : <String, dynamic>{});
     final posRaw = json['positionMs'];
     final durRaw = json['durationMs'];
     final savedRaw = json['savedAtMs'];
@@ -59,7 +61,9 @@ class PlaybackResumeSnapshot {
       song: SongModel.fromJson(songMap),
       positionMs: posRaw is num ? posRaw.toInt() : int.tryParse('$posRaw') ?? 0,
       durationMs: durRaw is num ? durRaw.toInt() : int.tryParse('$durRaw') ?? 0,
-      savedAtMs: savedRaw is num ? savedRaw.toInt() : int.tryParse('$savedRaw') ?? 0,
+      savedAtMs: savedRaw is num
+          ? savedRaw.toInt()
+          : int.tryParse('$savedRaw') ?? 0,
     );
   }
 

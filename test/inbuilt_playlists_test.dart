@@ -6,12 +6,20 @@ import 'package:dilse/data/models/playlist_model.dart';
 void main() {
   test('Inbuilt Playlists JSON structure and song counts verification', () {
     final file = File('assets/inbuilt_playlists.json');
-    expect(file.existsSync(), isTrue, reason: 'assets/inbuilt_playlists.json must exist');
+    expect(
+      file.existsSync(),
+      isTrue,
+      reason: 'assets/inbuilt_playlists.json must exist',
+    );
 
     final jsonStr = file.readAsStringSync();
     final decoded = jsonDecode(jsonStr) as List<dynamic>;
 
-    expect(decoded.length, equals(5), reason: 'Must contain 5 inbuilt playlists: liked1 through liked5');
+    expect(
+      decoded.length,
+      equals(5),
+      reason: 'Must contain 5 inbuilt playlists: liked1 through liked5',
+    );
 
     final playlists = decoded
         .map((p) => PlaylistModel.fromJson(p as Map<String, dynamic>))
@@ -31,9 +39,21 @@ void main() {
     expect(liked2.songs.length, greaterThan(350));
 
     // Language-specific playlists
-    expect(liked3.songs.length, greaterThan(300), reason: 'liked3 (Telugu) must have 300+ songs');
-    expect(liked4.songs.length, greaterThan(150), reason: 'liked4 (Hindi) must have 150+ songs');
-    expect(liked5.songs.length, greaterThan(150), reason: 'liked5 (English) must have 150+ songs');
+    expect(
+      liked3.songs.length,
+      greaterThan(300),
+      reason: 'liked3 (Telugu) must have 300+ songs',
+    );
+    expect(
+      liked4.songs.length,
+      greaterThan(150),
+      reason: 'liked4 (Hindi) must have 150+ songs',
+    );
+    expect(
+      liked5.songs.length,
+      greaterThan(150),
+      reason: 'liked5 (English) must have 150+ songs',
+    );
 
     // Verify all songs have valid IDs and non-empty titles
     for (final pl in playlists) {
@@ -45,4 +65,3 @@ void main() {
     }
   });
 }
-

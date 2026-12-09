@@ -8,14 +8,7 @@ import '../../../data/models/playlist_model.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
 
-enum LibrarySection {
-  all,
-  playlists,
-  liked,
-  albums,
-  artists,
-  history,
-}
+enum LibrarySection { all, playlists, liked, albums, artists, history }
 
 extension LibrarySectionExt on LibrarySection {
   String get label {
@@ -57,7 +50,9 @@ class LibraryViewModel extends ChangeNotifier {
       notifyListeners();
       unawaited(_resolveArtistProfiles());
     });
-    _favoriteAlbumsSub = storageDatasource.favoriteAlbumsStream.listen((albums) {
+    _favoriteAlbumsSub = storageDatasource.favoriteAlbumsStream.listen((
+      albums,
+    ) {
       if (_isDisposed) return;
       _favoriteAlbums = List.from(albums);
       notifyListeners();
@@ -89,7 +84,9 @@ class LibraryViewModel extends ChangeNotifier {
   List<PlaylistModel> get playlists {
     if (_searchFilter.isEmpty) return List.unmodifiable(_playlists);
     return _playlists
-        .where((p) => p.title.toLowerCase().contains(_searchFilter.toLowerCase()))
+        .where(
+          (p) => p.title.toLowerCase().contains(_searchFilter.toLowerCase()),
+        )
         .toList();
   }
 
@@ -97,7 +94,11 @@ class LibraryViewModel extends ChangeNotifier {
     if (_searchFilter.isEmpty) return List.unmodifiable(_likedSongs);
     final q = _searchFilter.toLowerCase();
     return _likedSongs
-        .where((s) => s.title.toLowerCase().contains(q) || s.artist.toLowerCase().contains(q))
+        .where(
+          (s) =>
+              s.title.toLowerCase().contains(q) ||
+              s.artist.toLowerCase().contains(q),
+        )
         .toList();
   }
 
@@ -105,9 +106,14 @@ class LibraryViewModel extends ChangeNotifier {
     if (_searchFilter.isEmpty) return List.unmodifiable(_history);
     final q = _searchFilter.toLowerCase();
     return _history
-        .where((s) => s.title.toLowerCase().contains(q) || s.artist.toLowerCase().contains(q))
+        .where(
+          (s) =>
+              s.title.toLowerCase().contains(q) ||
+              s.artist.toLowerCase().contains(q),
+        )
         .toList();
   }
+
   bool get isLoading => _isLoading;
 
   bool isLiked(String songId) => _likedSongs.any((s) => s.id == songId);
@@ -161,7 +167,9 @@ class LibraryViewModel extends ChangeNotifier {
     final seen = <String>{};
     final artists = <String>[];
     for (final s in all) {
-      for (final part in s.artist.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false))) {
+      for (final part in s.artist.split(
+        RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false),
+      )) {
         final name = part.trim();
         if (name.length < 2 || name.toLowerCase().contains('unknown')) continue;
         if (seen.add(name.toLowerCase())) {
@@ -186,9 +194,7 @@ class LibraryViewModel extends ChangeNotifier {
       ..._history,
       for (final p in _playlists) ...p.songs,
     ]);
-    return all
-        .where((s) => s.album.trim().toLowerCase() == target)
-        .toList();
+    return all.where((s) => s.album.trim().toLowerCase() == target).toList();
   }
 
   Future<void> _resolveArtistProfiles() async {
@@ -407,4 +413,3 @@ class LibraryViewModel extends ChangeNotifier {
     super.dispose();
   }
 }
-

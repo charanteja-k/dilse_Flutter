@@ -87,8 +87,9 @@ class _AlbumDetailView extends StatelessWidget {
               ),
               onPressed: () async {
                 HapticFeedback.lightImpact();
-                final effectiveCount =
-                    vm.tracks.isNotEmpty ? vm.tracks.length : album.songCount;
+                final effectiveCount = vm.tracks.isNotEmpty
+                    ? vm.tracks.length
+                    : album.songCount;
                 final normalizedAlbum = AlbumModel(
                   id: album.id,
                   title: album.title,
@@ -99,8 +100,9 @@ class _AlbumDetailView extends StatelessWidget {
                   thumbnailUrl: album.thumbnailUrl,
                   songCount: effectiveCount,
                 );
-                final saved =
-                    await libraryVm.toggleFavoriteAlbum(normalizedAlbum);
+                final saved = await libraryVm.toggleFavoriteAlbum(
+                  normalizedAlbum,
+                );
                 if (!context.mounted) return;
                 DilSeNotification.info(
                   context,

@@ -15,11 +15,7 @@ class DilSeLogo extends StatelessWidget {
   final double? size;
   final Color? color;
 
-  const DilSeLogo({
-    super.key,
-    this.size,
-    this.color,
-  });
+  const DilSeLogo({super.key, this.size, this.color});
 
   @override
   Widget build(BuildContext context) {

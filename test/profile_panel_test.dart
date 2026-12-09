@@ -75,135 +75,185 @@ class _StubDriver implements SoLoudAudioDriver {
 
 class _StubAudioRepo implements AudioRepository {
   @override
-  Future<List<SongModel>> searchSongs(String query, {int limit = 20, int page = 1}) async => [];
+  Future<List<SongModel>> searchSongs(
+    String query, {
+    int limit = 20,
+    int page = 1,
+  }) async => [];
   @override
-  Future<List<AlbumModel>> searchAlbums(String query, {int limit = 15, int page = 1}) async => [];
+  Future<List<AlbumModel>> searchAlbums(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async => [];
   @override
-  Future<List<ArtistModel>> searchArtists(String query, {int limit = 15, int page = 1}) async => [];
+  Future<List<ArtistModel>> searchArtists(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async => [];
   @override
   Future<List<SongModel>> getAlbumDetails(String albumId) async => [];
   @override
-  Future<({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})> getArtistDetails(String artistId) async =>
-      (topSongs: const <SongModel>[], topAlbums: const <AlbumModel>[], followerCount: 0);
+  Future<
+    ({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})
+  >
+  getArtistDetails(String artistId) async => (
+    topSongs: const <SongModel>[],
+    topAlbums: const <AlbumModel>[],
+    followerCount: 0,
+  );
   @override
-  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async => null;
+  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async =>
+      null;
   @override
-  Future<List<SongModel>> getRecommendations({String query = 'telugu', int limit = 15}) async => [];
+  Future<List<SongModel>> getRecommendations({
+    String query = 'telugu',
+    int limit = 15,
+  }) async => [];
   @override
-  Future<List<SongModel>> generateAlgorithmicQueue({required SongModel seedSong, int limit = 50}) async => [];
+  Future<List<SongModel>> generateAlgorithmicQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async => [];
   @override
-  Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({required SongModel seedSong, int limit = 50}) async => [];
+  Future<List<SongModel>> generateJioSaavnSingleLanguageQueue({
+    required SongModel seedSong,
+    int limit = 50,
+  }) async => [];
   @override
-  Future<List<SongModel>> fetchProportionalWeightedKnownPool({required List<SongPlayStatsModel> topPlayedStats, int targetCount = 15}) async => [];
+  Future<List<SongModel>> fetchProportionalWeightedKnownPool({
+    required List<SongPlayStatsModel> topPlayedStats,
+    int targetCount = 15,
+  }) async => [];
   @override
-  Future<({String? plainLyrics, String? syncedLyrics})> fetchLyrics({required String title, String? artist, Duration? duration, String? videoId}) async =>
-      (plainLyrics: null, syncedLyrics: null);
+  Future<({String? plainLyrics, String? syncedLyrics})> fetchLyrics({
+    required String title,
+    String? artist,
+    Duration? duration,
+    String? videoId,
+  }) async => (plainLyrics: null, syncedLyrics: null);
 }
 
 void main() {
   group('ProfileViewModel & Right-Sided Profile/Settings Panel Tests', () {
-    test('ProfileViewModel exposes zero plays and empty top artists for new users', () async {
-      final vm = ProfileViewModel(telemetryDatasource: _MemTelemetry(const []));
-      addTearDown(vm.dispose);
-      await vm.loadStats();
+    test(
+      'ProfileViewModel exposes zero plays and empty top artists for new users',
+      () async {
+        final vm = ProfileViewModel(
+          telemetryDatasource: _MemTelemetry(const []),
+        );
+        addTearDown(vm.dispose);
+        await vm.loadStats();
 
-      expect(vm.hasPlayHistory, isFalse);
-      expect(vm.totalPlays, equals(0));
-      expect(vm.uniqueSongsPlayed, equals(0));
-      expect(vm.topPlayedArtists, isEmpty);
-    });
+        expect(vm.hasPlayHistory, isFalse);
+        expect(vm.totalPlays, equals(0));
+        expect(vm.uniqueSongsPlayed, equals(0));
+        expect(vm.topPlayedArtists, isEmpty);
+      },
+    );
 
-    test('ProfileViewModel computes real play counts, song counts, and top artists', () async {
-      final vm = ProfileViewModel(
-        telemetryDatasource: _MemTelemetry(const [
-          SongPlayStatsModel(
-            songId: 's1',
-            title: 'Emai Poyave',
-            artist: 'Sid Sriram',
-            playCount: 4,
-            completedCount: 3,
-          ),
-          SongPlayStatsModel(
-            songId: 's2',
-            title: 'Yaanji',
-            artist: 'Anirudh',
-            playCount: 2,
-            completedCount: 2,
-          ),
-        ]),
-      );
-      addTearDown(vm.dispose);
-      await vm.loadStats();
+    test(
+      'ProfileViewModel computes real play counts, song counts, and top artists',
+      () async {
+        final vm = ProfileViewModel(
+          telemetryDatasource: _MemTelemetry(const [
+            SongPlayStatsModel(
+              songId: 's1',
+              title: 'Emai Poyave',
+              artist: 'Sid Sriram',
+              playCount: 4,
+              completedCount: 3,
+            ),
+            SongPlayStatsModel(
+              songId: 's2',
+              title: 'Yaanji',
+              artist: 'Anirudh',
+              playCount: 2,
+              completedCount: 2,
+            ),
+          ]),
+        );
+        addTearDown(vm.dispose);
+        await vm.loadStats();
 
-      expect(vm.hasPlayHistory, isTrue);
-      expect(vm.totalPlays, equals(6));
-      expect(vm.uniqueSongsPlayed, equals(2));
-      expect(vm.topPlayedArtists.first.name, equals('Sid Sriram'));
-      expect(vm.topPlayedArtists.first.plays, equals(4));
-    });
+        expect(vm.hasPlayHistory, isTrue);
+        expect(vm.totalPlays, equals(6));
+        expect(vm.uniqueSongsPlayed, equals(2));
+        expect(vm.topPlayedArtists.first.name, equals('Sid Sriram'));
+        expect(vm.topPlayedArtists.first.plays, equals(4));
+      },
+    );
 
     testWidgets(
-        'showRightPanel opens layered Profile & Settings navigation pushing full-screen Profile and Settings',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final profileVm = ProfileViewModel(telemetryDatasource: _MemTelemetry(const []));
-      final playerVm = AudioPlayerViewModel(
-        audioDriver: _StubDriver(),
-        queueManager: QueueManager(),
-        audioRepository: _StubAudioRepo(),
-      );
-      addTearDown(() {
-        profileVm.dispose();
-        playerVm.dispose();
-      });
+      'showRightPanel opens layered Profile & Settings navigation pushing full-screen Profile and Settings',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final profileVm = ProfileViewModel(
+          telemetryDatasource: _MemTelemetry(const []),
+        );
+        final playerVm = AudioPlayerViewModel(
+          audioDriver: _StubDriver(),
+          queueManager: QueueManager(),
+          audioRepository: _StubAudioRepo(),
+        );
+        addTearDown(() {
+          profileVm.dispose();
+          playerVm.dispose();
+        });
 
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider<ThemeViewModel>(create: (_) => ThemeViewModel()),
-            ChangeNotifierProvider<ProfileViewModel>.value(value: profileVm),
-            ChangeNotifierProvider<AudioPlayerViewModel>.value(value: playerVm),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.darkTheme,
-            home: Builder(
-              builder: (ctx) => Scaffold(
-                body: Center(
-                  child: ElevatedButton(
-                    onPressed: () => ProfileScreen.showRightPanel(ctx),
-                    child: const Text('Open Account'),
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<ProfileViewModel>.value(value: profileVm),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: playerVm,
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      onPressed: () => ProfileScreen.showRightPanel(ctx),
+                      child: const Text('Open Account'),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      // Layer 1: Right-sided layered menu with Profile & Settings tiles
-      await tester.tap(find.text('Open Account'));
-      await tester.pumpAndSettle();
+        // Layer 1: Right-sided layered menu with Profile & Settings tiles
+        await tester.tap(find.text('Open Account'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Account'), findsOneWidget);
-      expect(find.text('Profile'), findsOneWidget);
-      expect(find.text('Settings'), findsOneWidget);
-      expect(find.textContaining('No plays recorded yet'), findsOneWidget);
+        expect(find.text('Account'), findsOneWidget);
+        expect(find.text('Profile'), findsOneWidget);
+        expect(find.text('Settings'), findsOneWidget);
+        expect(find.textContaining('No plays recorded yet'), findsOneWidget);
 
-      // Tapping Profile pushes dedicated Full-Screen Profile
-      await tester.tap(find.text('Profile'));
-      await tester.pumpAndSettle();
+        // Tapping Profile pushes dedicated Full-Screen Profile
+        await tester.tap(find.text('Profile'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('YOUR LISTENING SNAPSHOT'), findsOneWidget);
-      expect(find.text('TOP ARTISTS'), findsOneWidget);
-      expect(find.textContaining('No plays recorded yet'), findsOneWidget);
+        expect(find.text('YOUR LISTENING SNAPSHOT'), findsOneWidget);
+        expect(find.text('TOP ARTISTS'), findsOneWidget);
+        expect(find.textContaining('No plays recorded yet'), findsOneWidget);
 
-      // Quick Settings shortcut in full-screen Profile pushes SettingsScreen
-      await tester.tap(find.byTooltip('Settings'));
-      await tester.pumpAndSettle();
+        // Quick Settings shortcut in full-screen Profile pushes SettingsScreen
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('PLAYBACK & STUDIO'), findsOneWidget);
-      expect(find.text('Queue Calibration Mode'), findsOneWidget);
-      expect(find.text('Crossfade Tracks'), findsOneWidget);
-    });
+        expect(find.text('PLAYBACK & STUDIO'), findsOneWidget);
+        expect(find.text('Queue Calibration Mode'), findsOneWidget);
+        expect(find.text('Crossfade Tracks'), findsOneWidget);
+      },
+    );
   });
 }

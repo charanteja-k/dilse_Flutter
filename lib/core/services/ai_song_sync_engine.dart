@@ -109,10 +109,13 @@ class AiSongSyncEngine {
     // 2. Align incoming opening phrase / skip excessive dead-air intro lead-in.
     if (inTimestampsMs.isNotEmpty) {
       final firstVocalMs = inTimestampsMs.first;
-      if (firstVocalMs >= 9000 && (inDurMs == 0 || firstVocalMs < inDurMs * 0.25)) {
+      if (firstVocalMs >= 9000 &&
+          (inDurMs == 0 || firstVocalMs < inDurMs * 0.25)) {
         // Cue gently before opening groove so full 100% power lands near first vocal.
         incomingStartMs = (firstVocalMs - fadeMs).clamp(0, 6500);
-        reasons.add('Intro cue +${(incomingStartMs / 1000).toStringAsFixed(1)}s');
+        reasons.add(
+          'Intro cue +${(incomingStartMs / 1000).toStringAsFixed(1)}s',
+        );
       } else if (firstVocalMs <= 2200) {
         // Incoming track starts singing immediately: keep overlap punchy.
         fadeMs = math.min(fadeMs, 3500);
@@ -124,7 +127,10 @@ class AiSongSyncEngine {
     // 3. Duration-aware adaptation for short edits or extended ballads.
     if (outDurMs > 0) {
       final maxSafeTrigger = (outDurMs * 0.30).round();
-      triggerRemainingMs = triggerRemainingMs.clamp(2200, math.max(2400, maxSafeTrigger));
+      triggerRemainingMs = triggerRemainingMs.clamp(
+        2200,
+        math.max(2400, maxSafeTrigger),
+      );
       fadeMs = fadeMs.clamp(2000, triggerRemainingMs);
     }
 
@@ -158,8 +164,8 @@ class AiSongSyncEngine {
       final int msFrac = fracRaw.length == 3
           ? (int.tryParse(fracRaw) ?? 0)
           : (fracRaw.length == 2
-              ? (int.tryParse(fracRaw) ?? 0) * 10
-              : (int.tryParse(fracRaw) ?? 0) * 100);
+                ? (int.tryParse(fracRaw) ?? 0) * 10
+                : (int.tryParse(fracRaw) ?? 0) * 100);
       out.add((min * 60 + sec) * 1000 + msFrac);
     }
     out.sort();
@@ -184,11 +190,13 @@ class AiSongSyncEngine {
         '${outgoingSong.title} ${outgoingSong.album} ${incomingSong.title} ${incomingSong.album}'
             .toLowerCase();
 
-    if (RegExp(r'\b(lofi|lo-fi|acoustic|unplugged|slowed|reverb|ballad|melody)\b')
-        .hasMatch(titleCombined)) {
+    if (RegExp(
+      r'\b(lofi|lo-fi|acoustic|unplugged|slowed|reverb|ballad|melody)\b',
+    ).hasMatch(titleCombined)) {
       samples.add(84.0);
-    } else if (RegExp(r'\b(remix|dj|club|edm|dance|party|mass|beat|beats|bass)\b')
-        .hasMatch(titleCombined)) {
+    } else if (RegExp(
+      r'\b(remix|dj|club|edm|dance|party|mass|beat|beats|bass)\b',
+    ).hasMatch(titleCombined)) {
       samples.add(126.0);
     }
 

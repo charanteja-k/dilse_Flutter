@@ -36,12 +36,19 @@ class SongActionsViewModel extends ChangeNotifier {
     final raw = song.artist.trim();
     if (raw.isEmpty) return const [];
     final parts = raw
-        .split(RegExp(r'\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b)\s*', caseSensitive: false))
+        .split(
+          RegExp(
+            r'\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b)\s*',
+            caseSensitive: false,
+          ),
+        )
         .map((e) => e.trim())
-        .where((e) =>
-            e.isNotEmpty &&
-            e.toLowerCase() != 'unknown artist' &&
-            e.toLowerCase() != 'dilse artist')
+        .where(
+          (e) =>
+              e.isNotEmpty &&
+              e.toLowerCase() != 'unknown artist' &&
+              e.toLowerCase() != 'dilse artist',
+        )
         .toList();
     final seen = <String>{};
     final unique = <String>[];

@@ -201,9 +201,7 @@ class ApiEndpoints {
     final cleanBase = baseUrl.endsWith('/')
         ? baseUrl.substring(0, baseUrl.length - 1)
         : baseUrl;
-    return Uri.parse(
-      '$cleanBase/dilse/radio?offset=$offset&limit=$limit',
-    );
+    return Uri.parse('$cleanBase/dilse/radio?offset=$offset&limit=$limit');
   }
 
   /// GitHub REST API endpoint for the latest published release.

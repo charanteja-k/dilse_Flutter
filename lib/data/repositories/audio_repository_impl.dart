@@ -105,13 +105,15 @@ class AudioRepositoryImpl implements AudioRepository {
         final existing = distinctSongs[idx];
         final existingArtists = _extractArtistTokens(existing.artist);
 
-        final artistsOverlap = candidateArtists.isEmpty ||
+        final artistsOverlap =
+            candidateArtists.isEmpty ||
             existingArtists.isEmpty ||
             candidateArtists.intersection(existingArtists).isNotEmpty;
 
         final durA = existing.duration.inSeconds;
         final durB = candidate.duration.inSeconds;
-        final durationsMatch = durA <= 0 || durB <= 0 || (durA - durB).abs() <= 5;
+        final durationsMatch =
+            durA <= 0 || durB <= 0 || (durA - durB).abs() <= 5;
 
         if (artistsOverlap && durationsMatch) {
           // Collision confirmed: replace in place if candidate has a cleaner title
@@ -165,7 +167,9 @@ class AudioRepositoryImpl implements AudioRepository {
     // Extract genuine musical variant markers before stripping release clutter
     final activeVariants = <String>[];
     for (final v in _preservedVariants) {
-      if (RegExp('(^|[^a-z0-9])${RegExp.escape(v)}([^a-z0-9]|\$)').hasMatch(normalized)) {
+      if (RegExp(
+        '(^|[^a-z0-9])${RegExp.escape(v)}([^a-z0-9]|\$)',
+      ).hasMatch(normalized)) {
         activeVariants.add(v == 'lo-fi' ? 'lofi' : v);
       }
     }
@@ -283,7 +287,9 @@ class AudioRepositoryImpl implements AudioRepository {
         final fallbackSongs = await searchSongs(fallbackTerm, limit: limit);
         for (final song in fallbackSongs) {
           final cleanKey = _normalizeTitleKey(song.title);
-          if (song.id != seedSong.id && cleanKey.isNotEmpty && !seenTitles.contains(cleanKey)) {
+          if (song.id != seedSong.id &&
+              cleanKey.isNotEmpty &&
+              !seenTitles.contains(cleanKey)) {
             seenTitles.add(cleanKey);
             queue.add(song);
             if (queue.length >= limit) break;
@@ -386,7 +392,9 @@ class AudioRepositoryImpl implements AudioRepository {
     int limit = 50,
   }) async {
     final targetCount = (limit - 1).clamp(1, 49);
-    final raw = await remoteDatasource.fetchJioSaavnWebRadio([seedSong], limit: targetCount);
+    final raw = await remoteDatasource.fetchJioSaavnWebRadio([
+      seedSong,
+    ], limit: targetCount);
     final seedLang = QueueCalibrator.inferSongLanguage(seedSong);
 
     final List<SongModel> queue = [seedSong];
@@ -403,7 +411,9 @@ class AudioRepositoryImpl implements AudioRepository {
           }
         }
         if (langCounts.isNotEmpty) {
-          effectiveLang = langCounts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+          effectiveLang = langCounts.entries
+              .reduce((a, b) => a.value >= b.value ? a : b)
+              .key;
         }
       }
 
@@ -454,7 +464,10 @@ class AudioRepositoryImpl implements AudioRepository {
       if (i == entries.length - 1) {
         allocations[lang] = (targetCount - allocated).clamp(1, targetCount);
       } else {
-        final share = ((count / totalEntries) * targetCount).round().clamp(1, targetCount - allocated);
+        final share = ((count / totalEntries) * targetCount).round().clamp(
+          1,
+          targetCount - allocated,
+        );
         allocations[lang] = share;
         allocated += share;
       }
@@ -468,16 +481,18 @@ class AudioRepositoryImpl implements AudioRepository {
       if (quota <= 0) return <SongModel>[];
 
       final seedModels = stats
-          .map((s) => SongModel(
-                id: s.songId,
-                title: s.title,
-                artist: s.artist,
-                album: s.album,
-                thumbnailUrl: s.thumbnailUrl,
-                streamUrl: '',
-                duration: Duration.zero,
-                source: 'local_telemetry',
-              ))
+          .map(
+            (s) => SongModel(
+              id: s.songId,
+              title: s.title,
+              artist: s.artist,
+              album: s.album,
+              thumbnailUrl: s.thumbnailUrl,
+              streamUrl: '',
+              duration: Duration.zero,
+              source: 'local_telemetry',
+            ),
+          )
           .toList();
 
       final radioItems = await remoteDatasource.fetchJioSaavnWebRadio(
@@ -499,7 +514,9 @@ class AudioRepositoryImpl implements AudioRepository {
 
       for (final item in radioItems) {
         if (bucketSongs.length >= quota) break;
-        if (lang != 'unknown' && item.language != 'unknown' && item.language != lang) {
+        if (lang != 'unknown' &&
+            item.language != 'unknown' &&
+            item.language != lang) {
           continue;
         }
         final key = _normalizeTitleKey(item.song.title);

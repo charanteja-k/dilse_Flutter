@@ -57,9 +57,12 @@ class ProfileViewModel extends ChangeNotifier {
     for (final s in _playedStats) {
       final raw = s.artist.trim();
       if (raw.isEmpty) continue;
-      final trackScore = s.affinityScore > 0 ? s.affinityScore : s.playCount.toDouble();
-      for (final part
-          in raw.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false))) {
+      final trackScore = s.affinityScore > 0
+          ? s.affinityScore
+          : s.playCount.toDouble();
+      for (final part in raw.split(
+        RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false),
+      )) {
         final clean = part.trim();
         final key = clean.toLowerCase();
         if (clean.length < 2 || key == 'unknown artist') continue;
@@ -69,17 +72,17 @@ class ProfileViewModel extends ChangeNotifier {
       }
     }
 
-    final entries = displayNames.keys.map((key) {
-      return (
-        name: displayNames[key]!,
-        plays: playCounts[key] ?? 0,
-        score: affinityScores[key] ?? 0.0,
-      );
-    }).toList()
-      ..sort((a, b) {
-        final playCmp = b.plays.compareTo(a.plays);
-        return playCmp != 0 ? playCmp : b.score.compareTo(a.score);
-      });
+    final entries =
+        displayNames.keys.map((key) {
+          return (
+            name: displayNames[key]!,
+            plays: playCounts[key] ?? 0,
+            score: affinityScores[key] ?? 0.0,
+          );
+        }).toList()..sort((a, b) {
+          final playCmp = b.plays.compareTo(a.plays);
+          return playCmp != 0 ? playCmp : b.score.compareTo(a.score);
+        });
 
     return entries.take(5).toList();
   }

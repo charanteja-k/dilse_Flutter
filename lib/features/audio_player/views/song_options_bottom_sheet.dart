@@ -145,15 +145,9 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
     final result = await downloadsVm.downloadSong(widget.song);
     if (!context.mounted) return;
     if (result.success) {
-      DilSeNotification.success(
-        context,
-        result.message,
-      );
+      DilSeNotification.success(context, result.message);
     } else {
-      DilSeNotification.info(
-        context,
-        result.message,
-      );
+      DilSeNotification.info(context, result.message);
     }
   }
 
@@ -169,10 +163,7 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
       child: Container(
-        padding: EdgeInsets.only(
-          top: spacing.sm,
-          bottom: spacing.xl,
-        ),
+        padding: EdgeInsets.only(top: spacing.sm, bottom: spacing.xl),
         decoration: BoxDecoration(
           color: colors.oledBackground,
           borderRadius: BorderRadius.vertical(
@@ -250,9 +241,7 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
     final sizes = context.sizes;
     final typography = context.typography;
     final durStr = _formatDuration(song.duration);
-    final albumSub = durStr.isNotEmpty
-        ? '${song.album} • $durStr'
-        : song.album;
+    final albumSub = durStr.isNotEmpty ? '${song.album} • $durStr' : song.album;
 
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: spacing.md),
@@ -334,11 +323,13 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
 
     final song = widget.song;
     final ctx = widget.sheetContext;
-    final showAlbum = actionsVm?.hasAlbumTarget(song) ??
+    final showAlbum =
+        actionsVm?.hasAlbumTarget(song) ??
         (song.album.trim().isNotEmpty &&
             song.album.trim().toLowerCase() != 'dilse' &&
             song.album.trim().toLowerCase() != 'dilse vault');
-    final artists = actionsVm?.extractArtistNames(song) ??
+    final artists =
+        actionsVm?.extractArtistNames(song) ??
         (song.artist.trim().isNotEmpty ? [song.artist.trim()] : const []);
     final isDownloaded = downloadsVm?.isSongDownloaded(song) ?? false;
     final isDownloading = downloadsVm?.isDownloading(song.id) ?? false;
@@ -346,7 +337,8 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
     final isResolvingArtist = actionsVm?.isResolvingArtist ?? false;
 
     final isLiveRadio = player?.isLiveRadioMode ?? false;
-    final isCurrentQueueRow = widget.queueIndex != null &&
+    final isCurrentQueueRow =
+        widget.queueIndex != null &&
         player != null &&
         widget.queueIndex == player.currentIndex;
 
@@ -521,18 +513,19 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
                 },
               ),
               Expanded(
-                child: Text(
-                  'Add to Playlist',
-                  style: typography.titleLarge,
-                ),
+                child: Text('Add to Playlist', style: typography.titleLarge),
               ),
               TextButton.icon(
                 onPressed: () {
                   HapticFeedback.lightImpact();
-                  setState(() => _showNewPlaylistInput = !_showNewPlaylistInput);
+                  setState(
+                    () => _showNewPlaylistInput = !_showNewPlaylistInput,
+                  );
                 },
                 icon: Icon(
-                  _showNewPlaylistInput ? Icons.close_rounded : Icons.add_rounded,
+                  _showNewPlaylistInput
+                      ? Icons.close_rounded
+                      : Icons.add_rounded,
                   color: colors.textPrimary,
                   size: sizes.iconSm,
                 ),
@@ -562,13 +555,13 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
                     controller: _playlistNameController,
                     autofocus: true,
                     maxLength: 120,
-                    buildCounter: (
-                      _, {
-                      required currentLength,
-                      required isFocused,
-                      maxLength,
-                    }) =>
-                        null,
+                    buildCounter:
+                        (
+                          _, {
+                          required currentLength,
+                          required isFocused,
+                          maxLength,
+                        }) => null,
                     style: typography.bodyLarge.copyWith(
                       color: colors.textPrimary,
                     ),
@@ -616,11 +609,8 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
                           final name = _playlistNameController.text.trim();
                           if (name.isEmpty) return;
                           setState(() => _isCreatingPlaylist = true);
-                          final created =
-                              await libraryVm.createPlaylistWithSongs(
-                            name,
-                            [widget.song],
-                          );
+                          final created = await libraryVm
+                              .createPlaylistWithSongs(name, [widget.song]);
                           if (!context.mounted) return;
                           setState(() => _isCreatingPlaylist = false);
                           if (created != null) {
@@ -678,7 +668,9 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
                     alreadyIn
                         ? Icons.check_circle_rounded
                         : Icons.queue_music_rounded,
-                    color: alreadyIn ? colors.textPrimary : colors.textSecondary,
+                    color: alreadyIn
+                        ? colors.textPrimary
+                        : colors.textSecondary,
                     size: sizes.iconMd,
                   ),
                   title: Text(pl.title, style: typography.titleMedium),
@@ -797,11 +789,7 @@ class _ActionRow extends StatelessWidget {
                 color: colors.textPrimary,
               ),
             )
-          : Icon(
-              icon,
-              color: tint,
-              size: context.sizes.iconMd,
-            ),
+          : Icon(icon, color: tint, size: context.sizes.iconMd),
       title: Text(
         label,
         style: context.typography.titleMedium.copyWith(color: tint),

@@ -183,7 +183,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         itemCount: LibrarySection.values.length,
-        separatorBuilder: (context, index) => SizedBox(width: context.spacing.xs),
+        separatorBuilder: (context, index) =>
+            SizedBox(width: context.spacing.xs),
         itemBuilder: (context, index) {
           final section = LibrarySection.values[index];
           final isSelected = section == vm.currentSection;
@@ -260,7 +261,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         left: context.spacing.md,
         right: context.spacing.md,
         top: context.spacing.md,
-        bottom: context.sizes.miniPlayerHeight +
+        bottom:
+            context.sizes.miniPlayerHeight +
             context.sizes.navDockHeight +
             context.spacing.xl,
       ),
@@ -277,16 +279,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onTap: () {
                   HapticFeedback.lightImpact();
                   Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const LikedSongsScreen(),
-                    ),
+                    MaterialPageRoute(builder: (_) => const LikedSongsScreen()),
                   );
                 },
                 onPlay: likedSongs.isEmpty
                     ? null
                     : () {
                         HapticFeedback.lightImpact();
-                        context.read<AudioPlayerViewModel>().playFromQueue(likedSongs);
+                        context.read<AudioPlayerViewModel>().playFromQueue(
+                          likedSongs,
+                        );
                       },
               ),
             ),
@@ -295,14 +297,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child: _buildHeroCard(
                 context,
                 title: 'On Repeat',
-                subtitle: history.isEmpty ? 'No history' : '${history.length} Recent',
+                subtitle: history.isEmpty
+                    ? 'No history'
+                    : '${history.length} Recent',
                 icon: Icons.history_rounded,
                 onTap: () => vm.selectSection(LibrarySection.history),
                 onPlay: history.isEmpty
                     ? null
                     : () {
                         HapticFeedback.lightImpact();
-                        context.read<AudioPlayerViewModel>().playFromQueue(history);
+                        context.read<AudioPlayerViewModel>().playFromQueue(
+                          history,
+                        );
                       },
               ),
             ),
@@ -432,7 +438,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
               itemCount: artists.length > 8 ? 8 : artists.length,
-              separatorBuilder: (context, index) => SizedBox(width: context.spacing.sm),
+              separatorBuilder: (context, index) =>
+                  SizedBox(width: context.spacing.sm),
               itemBuilder: (context, index) {
                 final artistName = artists[index];
                 return _buildArtistBubble(context, artistName, vm);
@@ -548,7 +555,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         left: context.spacing.md,
         right: context.spacing.md,
         top: context.spacing.md,
-        bottom: context.sizes.miniPlayerHeight +
+        bottom:
+            context.sizes.miniPlayerHeight +
             context.sizes.navDockHeight +
             context.spacing.xl,
       ),
@@ -670,7 +678,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             fit: BoxFit.cover,
             errorBuilder: (context, error, stackTrace) => Container(
               color: context.colors.cardDarkSurface,
-              child: Icon(Icons.music_note_rounded, color: context.colors.textSecondary, size: 16),
+              child: Icon(
+                Icons.music_note_rounded,
+                color: context.colors.textSecondary,
+                size: 16,
+              ),
             ),
           );
         }).toList(),
@@ -679,7 +691,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return Image.network(
         thumbs.first,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) => _buildPlaceholderIcon(context, Icons.queue_music_rounded),
+        errorBuilder: (context, error, stackTrace) =>
+            _buildPlaceholderIcon(context, Icons.queue_music_rounded),
       );
     }
 
@@ -703,7 +716,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         left: context.spacing.md,
         right: context.spacing.md,
         top: context.spacing.md,
-        bottom: context.sizes.miniPlayerHeight +
+        bottom:
+            context.sizes.miniPlayerHeight +
             context.sizes.navDockHeight +
             context.spacing.xl,
       ),
@@ -773,7 +787,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               fit: BoxFit.cover,
                               errorBuilder: (context, error, stackTrace) =>
                                   _buildPlaceholderIcon(
-                                      context, Icons.album_rounded),
+                                    context,
+                                    Icons.album_rounded,
+                                  ),
                             )
                           : _buildPlaceholderIcon(context, Icons.album_rounded),
                     ),
@@ -840,7 +856,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (artists.isEmpty) {
       return _buildEmptyCard(
         context,
-        message: 'No artists in vault yet. Like or play songs to collect artists here.',
+        message:
+            'No artists in vault yet. Like or play songs to collect artists here.',
       );
     }
 
@@ -850,12 +867,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         left: context.spacing.md,
         right: context.spacing.md,
         top: context.spacing.md,
-        bottom: context.sizes.miniPlayerHeight +
+        bottom:
+            context.sizes.miniPlayerHeight +
             context.sizes.navDockHeight +
             context.spacing.xl,
       ),
       itemCount: artists.length,
-      separatorBuilder: (context, index) => SizedBox(height: context.spacing.xs),
+      separatorBuilder: (context, index) =>
+          SizedBox(height: context.spacing.xs),
       itemBuilder: (context, index) {
         final artistName = artists[index];
         return _buildArtistRow(context, artistName, vm);
@@ -863,7 +882,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Widget _buildArtistBubble(BuildContext context, String artistName, LibraryViewModel vm) {
+  Widget _buildArtistBubble(
+    BuildContext context,
+    String artistName,
+    LibraryViewModel vm,
+  ) {
     final profile = vm.artistProfileFor(artistName);
     final avatarUrl = profile?.thumbnailUrl ?? '';
 
@@ -873,7 +896,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => ArtistDetailScreen(
-              artist: profile ??
+              artist:
+                  profile ??
                   ArtistModel(
                     id: artistName,
                     name: artistName,
@@ -903,7 +927,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? Image.network(
                     avatarUrl,
                     fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => _buildPlaceholderIcon(context, Icons.person_rounded),
+                    errorBuilder: (context, error, stackTrace) =>
+                        _buildPlaceholderIcon(context, Icons.person_rounded),
                   )
                 : _buildPlaceholderIcon(context, Icons.person_rounded),
           ),
@@ -926,7 +951,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Widget _buildArtistRow(BuildContext context, String artistName, LibraryViewModel vm) {
+  Widget _buildArtistRow(
+    BuildContext context,
+    String artistName,
+    LibraryViewModel vm,
+  ) {
     final profile = vm.artistProfileFor(artistName);
     final avatarUrl = profile?.thumbnailUrl ?? '';
 
@@ -936,7 +965,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => ArtistDetailScreen(
-              artist: profile ??
+              artist:
+                  profile ??
                   ArtistModel(
                     id: artistName,
                     name: artistName,
@@ -979,7 +1009,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? Image.network(
                       avatarUrl,
                       fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => _buildPlaceholderIcon(context, Icons.person_rounded),
+                      errorBuilder: (context, error, stackTrace) =>
+                          _buildPlaceholderIcon(context, Icons.person_rounded),
                     )
                   : _buildPlaceholderIcon(context, Icons.person_rounded),
             ),
@@ -990,14 +1021,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 children: [
                   Text(
                     artistName,
-                    style: context.typography.titleMedium.copyWith(fontWeight: FontWeight.w700),
+                    style: context.typography.titleMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   SizedBox(height: context.spacing.xxs),
                   Text(
                     'Artist Profile',
-                    style: context.typography.captionMuted.copyWith(color: context.colors.textSecondary),
+                    style: context.typography.captionMuted.copyWith(
+                      color: context.colors.textSecondary,
+                    ),
                   ),
                 ],
               ),
@@ -1020,7 +1055,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (songs.isEmpty) {
       return _buildEmptyCard(
         context,
-        message: 'No liked songs yet. Heart songs while listening to save them here.',
+        message:
+            'No liked songs yet. Heart songs while listening to save them here.',
       );
     }
 
@@ -1030,7 +1066,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         left: context.spacing.md,
         right: context.spacing.md,
         top: context.spacing.md,
-        bottom: context.sizes.miniPlayerHeight +
+        bottom:
+            context.sizes.miniPlayerHeight +
             context.sizes.navDockHeight +
             context.spacing.xl,
       ),
@@ -1039,10 +1076,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              '${songs.length} Tracks',
-              style: context.typography.eyebrow,
-            ),
+            Text('${songs.length} Tracks', style: context.typography.eyebrow),
             Row(
               children: [
                 IconButton(
@@ -1054,7 +1088,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onPressed: () {
                     HapticFeedback.lightImpact();
                     final shuffled = List<SongModel>.from(songs)..shuffle();
-                    context.read<AudioPlayerViewModel>().playFromQueue(shuffled);
+                    context.read<AudioPlayerViewModel>().playFromQueue(
+                      shuffled,
+                    );
                   },
                 ),
                 SizedBox(width: context.spacing.xs),
@@ -1093,10 +1129,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final history = vm.history;
 
     if (history.isEmpty) {
-      return _buildEmptyCard(
-        context,
-        message: 'No listening history yet.',
-      );
+      return _buildEmptyCard(context, message: 'No listening history yet.');
     }
 
     return ListView.builder(
@@ -1105,7 +1138,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         left: context.spacing.md,
         right: context.spacing.md,
         top: context.spacing.md,
-        bottom: context.sizes.miniPlayerHeight +
+        bottom:
+            context.sizes.miniPlayerHeight +
             context.sizes.navDockHeight +
             context.spacing.xl,
       ),
@@ -1273,7 +1307,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     child: Container(
                       width: 40,
                       height: 4,
-                      margin: EdgeInsets.symmetric(vertical: context.spacing.sm),
+                      margin: EdgeInsets.symmetric(
+                        vertical: context.spacing.sm,
+                      ),
                       decoration: BoxDecoration(
                         color: context.colors.solidMatteBorder,
                         borderRadius: BorderRadius.circular(2),
@@ -1307,7 +1343,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               onPressed: () {
                                 HapticFeedback.lightImpact();
                                 Navigator.pop(ctx);
-                                context.read<AudioPlayerViewModel>().playSong(pl.songs.first);
+                                context.read<AudioPlayerViewModel>().playSong(
+                                  pl.songs.first,
+                                );
                               },
                             ),
                             IconButton(
@@ -1320,7 +1358,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               onPressed: () {
                                 HapticFeedback.lightImpact();
                                 Navigator.pop(ctx);
-                                context.read<AudioPlayerViewModel>().playFromQueue(pl.songs);
+                                context
+                                    .read<AudioPlayerViewModel>()
+                                    .playFromQueue(pl.songs);
                               },
                             ),
                           ],
@@ -1358,8 +1398,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     height: context.sizes.thumbnailMd,
                                     color: context.colors.oledBackground,
                                     child: song.thumbnailUrl.isNotEmpty
-                                        ? Image.network(song.thumbnailUrl, fit: BoxFit.cover)
-                                        : Icon(Icons.music_note_rounded, color: context.colors.textSecondary),
+                                        ? Image.network(
+                                            song.thumbnailUrl,
+                                            fit: BoxFit.cover,
+                                          )
+                                        : Icon(
+                                            Icons.music_note_rounded,
+                                            color: context.colors.textSecondary,
+                                          ),
                                   ),
                                 ),
                                 title: Text(
@@ -1378,7 +1424,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     IconButton(
-                                      tooltip: 'Start Auto Queue from this Seed',
+                                      tooltip:
+                                          'Start Auto Queue from this Seed',
                                       icon: Icon(
                                         Icons.sensors_rounded,
                                         color: context.colors.textSecondary,
@@ -1387,7 +1434,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       onPressed: () {
                                         HapticFeedback.lightImpact();
                                         Navigator.pop(ctx);
-                                        context.read<AudioPlayerViewModel>().playSong(song);
+                                        context
+                                            .read<AudioPlayerViewModel>()
+                                            .playSong(song);
                                       },
                                     ),
                                     if (!pl.id.startsWith('inbuilt_'))
@@ -1398,7 +1447,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                           size: context.sizes.iconSm,
                                         ),
                                         onPressed: () {
-                                          vm.removeSongFromPlaylist(pl.id, song.id);
+                                          vm.removeSongFromPlaylist(
+                                            pl.id,
+                                            song.id,
+                                          );
                                           Navigator.pop(ctx);
                                         },
                                       ),
@@ -1414,7 +1466,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                         SongOptionsBottomSheet.show(
                                           context,
                                           song,
-                                          sheetContext: SongOptionsContext.browse,
+                                          sheetContext:
+                                              SongOptionsContext.browse,
                                         );
                                       },
                                     ),
@@ -1423,7 +1476,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 onTap: () {
                                   HapticFeedback.lightImpact();
                                   Navigator.pop(ctx);
-                                  context.read<AudioPlayerViewModel>().playFromQueue(
+                                  context
+                                      .read<AudioPlayerViewModel>()
+                                      .playFromQueue(
                                         pl.songs,
                                         initialIndex: idx,
                                       );
@@ -1454,22 +1509,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
             width: context.sizes.borderThin,
           ),
         ),
-        title: Text(
-          'New Playlist',
-          style: context.typography.titleLarge,
-        ),
+        title: Text('New Playlist', style: context.typography.titleLarge),
         content: TextField(
           controller: controller,
           style: context.typography.titleMedium,
           autofocus: true,
           maxLength: 120,
-          buildCounter: (
-            _, {
-            required currentLength,
-            required isFocused,
-            maxLength,
-          }) =>
-              null,
+          buildCounter:
+              (_, {required currentLength, required isFocused, maxLength}) =>
+                  null,
           decoration: InputDecoration(
             hintText: 'Playlist name',
             hintStyle: context.typography.captionMuted,

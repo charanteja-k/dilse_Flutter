@@ -266,7 +266,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       _buildSectionHeader(
                                         context,
                                         'Frequently Visited Artists',
-                                        'Your top voices on rotation',
+                                        homeVm.frequentArtistsSubtitle,
                                       ),
                                       SizedBox(height: context.spacing.sm),
                                       _buildFrequentArtists(
@@ -1207,6 +1207,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           return GestureDetector(
             onTap: () {
               HapticFeedback.lightImpact();
+              unawaited(
+                context.read<HomeViewModel?>()?.recordArtistVisit(artist.name),
+              );
               Navigator.of(context).push(
                 MaterialPageRoute(
                   builder: (_) => ArtistDetailScreen(artist: artist),

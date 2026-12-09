@@ -7,12 +7,7 @@ import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 
-enum DownloadSortOption {
-  all,
-  recent,
-  largest,
-  alphabetical,
-}
+enum DownloadSortOption { all, recent, largest, alphabetical }
 
 /// Pure business ViewModel managing downloaded offline tracks and storage telemetry.
 /// Strictly adheres to AGENTS.md Invariants 1 & 3.
@@ -64,10 +59,12 @@ class DownloadsViewModel extends ChangeNotifier {
     if (_searchFilter.trim().isNotEmpty) {
       final q = _searchFilter.toLowerCase();
       result = result
-          .where((s) =>
-              s.title.toLowerCase().contains(q) ||
-              s.artist.toLowerCase().contains(q) ||
-              s.album.toLowerCase().contains(q))
+          .where(
+            (s) =>
+                s.title.toLowerCase().contains(q) ||
+                s.artist.toLowerCase().contains(q) ||
+                s.album.toLowerCase().contains(q),
+          )
           .toList();
     }
 
@@ -85,7 +82,9 @@ class DownloadsViewModel extends ChangeNotifier {
         });
         break;
       case DownloadSortOption.alphabetical:
-        result.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        result.sort(
+          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+        );
         break;
     }
 
@@ -238,10 +237,7 @@ class DownloadsViewModel extends ChangeNotifier {
             message: 'Saved ${song.title} for offline playback.',
           );
         }
-        return (
-          success: false,
-          message: 'Source audio file not found.',
-        );
+        return (success: false, message: 'Source audio file not found.');
       }
 
       final client = httpClient ?? (ephemeralClient = http.Client());
@@ -256,7 +252,8 @@ class DownloadsViewModel extends ChangeNotifier {
         );
       }
 
-      final basePath = overrideDirectoryPath ??
+      final basePath =
+          overrideDirectoryPath ??
           (await getApplicationDocumentsDirectory()).path;
       final downloadsDir = Directory('$basePath/dilse_downloads');
       if (!await downloadsDir.exists()) {
@@ -315,4 +312,3 @@ class DownloadsViewModel extends ChangeNotifier {
     super.dispose();
   }
 }
-

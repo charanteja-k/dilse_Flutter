@@ -120,8 +120,10 @@ class _WelcomeSignInScreenState extends State<WelcomeSignInScreen>
           Positioned.fill(
             child: IgnorePointer(
               child: FadeTransition(
-                opacity: Tween<double>(begin: 0.0, end: 0.24)
-                    .animate(_chromeFadeAnim),
+                opacity: Tween<double>(
+                  begin: 0.0,
+                  end: 0.24,
+                ).animate(_chromeFadeAnim),
                 child: Padding(
                   padding: EdgeInsets.symmetric(vertical: spacing.xxl),
                   child: Column(
@@ -160,8 +162,8 @@ class _WelcomeSignInScreenState extends State<WelcomeSignInScreen>
                       ]),
                       builder: (context, _) {
                         final riseOffsetY = -sizes.avatarLg * _riseAnim.value;
-                        final pulseOpacity =
-                            ((_riseAnim.value - 0.35) / 0.65).clamp(0.0, 1.0);
+                        final pulseOpacity = ((_riseAnim.value - 0.35) / 0.65)
+                            .clamp(0.0, 1.0);
 
                         return Center(
                           child: Transform.translate(
@@ -202,16 +204,21 @@ class _WelcomeSignInScreenState extends State<WelcomeSignInScreen>
                                             children: [
                                               if (_fillAnim.value < 0.99)
                                                 CustomPaint(
-                                                  size: Size(logoSize, logoSize),
+                                                  size: Size(
+                                                    logoSize,
+                                                    logoSize,
+                                                  ),
                                                   painter: DilSeLogoPainter(
                                                     color: colors.textPrimary,
-                                                    traceProgress: _traceAnim.value,
+                                                    traceProgress:
+                                                        _traceAnim.value,
                                                     fillProgress: 0.0,
                                                   ),
                                                 ),
                                               if (_fillAnim.value > 0.01)
                                                 Opacity(
-                                                  opacity: _fillAnim.value.clamp(0.0, 1.0),
+                                                  opacity: _fillAnim.value
+                                                      .clamp(0.0, 1.0),
                                                   child: DilSeLogo(
                                                     size: logoSize,
                                                     color: colors.textPrimary,
@@ -334,8 +341,8 @@ class _WelcomeSignInScreenState extends State<WelcomeSignInScreen>
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: colors.textPrimary,
                                 foregroundColor: colors.oledBackground,
-                                disabledBackgroundColor:
-                                    colors.textPrimary.withValues(alpha: 0.7),
+                                disabledBackgroundColor: colors.textPrimary
+                                    .withValues(alpha: 0.7),
                                 elevation: 0,
                                 padding: EdgeInsets.symmetric(
                                   vertical: spacing.md,
@@ -409,10 +416,7 @@ class _SongMarqueeRow extends StatelessWidget {
     final typography = context.typography;
 
     final shift = (rowIndex * 2) % tracks.length;
-    final ordered = [
-      ...tracks.sublist(shift),
-      ...tracks.sublist(0, shift),
-    ];
+    final ordered = [...tracks.sublist(shift), ...tracks.sublist(0, shift)];
     final doubled = [...ordered, ...ordered];
 
     final cardWidth = sizes.heroCardWidth * 0.56;
@@ -427,15 +431,14 @@ class _SongMarqueeRow extends StatelessWidget {
           animation: controller,
           builder: (context, child) {
             final t = controller.value;
-            final dx = reverseDirection ? (-loopSpan + loopSpan * t) : (-loopSpan * t);
+            final dx = reverseDirection
+                ? (-loopSpan + loopSpan * t)
+                : (-loopSpan * t);
             return OverflowBox(
               alignment: Alignment.centerLeft,
               minWidth: 0,
               maxWidth: double.infinity,
-              child: Transform.translate(
-                offset: Offset(dx, 0),
-                child: child,
-              ),
+              child: Transform.translate(offset: Offset(dx, 0), child: child),
             );
           },
           child: Row(

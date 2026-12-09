@@ -16,9 +16,7 @@ class GoogleBrandMark extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: CustomPaint(
-        painter: _GoogleBrandMarkPainter(),
-      ),
+      child: CustomPaint(painter: _GoogleBrandMarkPainter()),
     );
   }
 }
@@ -47,40 +45,16 @@ class _GoogleBrandMarkPainter extends CustomPainter {
     double rad(double deg) => deg * math.pi / 180.0;
 
     // Top-right to top-left red arc (-148 deg to -42 deg)
-    canvas.drawArc(
-      arcRect,
-      rad(-150),
-      rad(110),
-      false,
-      ringPaint(_googleRed),
-    );
+    canvas.drawArc(arcRect, rad(-150), rad(110), false, ringPaint(_googleRed));
 
     // Left yellow arc (146 deg to 212 deg)
-    canvas.drawArc(
-      arcRect,
-      rad(145),
-      rad(68),
-      false,
-      ringPaint(_googleYellow),
-    );
+    canvas.drawArc(arcRect, rad(145), rad(68), false, ringPaint(_googleYellow));
 
     // Bottom green arc (36 deg to 148 deg)
-    canvas.drawArc(
-      arcRect,
-      rad(34),
-      rad(114),
-      false,
-      ringPaint(_googleGreen),
-    );
+    canvas.drawArc(arcRect, rad(34), rad(114), false, ringPaint(_googleGreen));
 
     // Right blue arc (-4 deg to +44 deg) + horizontal blue bar
-    canvas.drawArc(
-      arcRect,
-      rad(-4),
-      rad(48),
-      false,
-      ringPaint(_googleBlue),
-    );
+    canvas.drawArc(arcRect, rad(-4), rad(48), false, ringPaint(_googleBlue));
 
     final barPaint = Paint()
       ..color = _googleBlue

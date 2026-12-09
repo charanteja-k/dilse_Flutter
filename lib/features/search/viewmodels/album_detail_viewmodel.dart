@@ -61,4 +61,3 @@ class AlbumDetailViewModel extends ChangeNotifier {
     super.dispose();
   }
 }
-

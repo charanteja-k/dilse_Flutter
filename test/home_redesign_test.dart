@@ -468,7 +468,8 @@ class _FakeStorageDatasource implements StorageDatasource {
   @override
   Stream<List<SongModel>> get likedSongsStream => _likedCtrl.stream;
   @override
-  Stream<List<AlbumModel>> get favoriteAlbumsStream => _favoriteAlbumsCtrl.stream;
+  Stream<List<AlbumModel>> get favoriteAlbumsStream =>
+      _favoriteAlbumsCtrl.stream;
   @override
   Stream<PlaybackResumeSnapshot?> get playbackResumeSnapshotStream =>
       _resumeCtrl.stream;

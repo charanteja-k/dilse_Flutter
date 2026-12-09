@@ -16,7 +16,8 @@ import '../../../core/utils/song_identity.dart';
 
 export '../../../core/services/ai_song_sync_engine.dart' show AiTransitionPlan;
 export '../../../data/datasources/local/queue_manager.dart' show RepeatMode;
-export '../../../core/services/queue_calibrator.dart' show QueueMode, QueueTrackBadge;
+export '../../../core/services/queue_calibrator.dart'
+    show QueueMode, QueueTrackBadge;
 
 enum ArtworkStyle { card, vinyl }
 
@@ -60,7 +61,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
   int _crossfadeSeconds = 4;
   bool _isCrossfadeTransitioning = false;
   bool _isPrewarmingNextTrack = false;
-  final Map<String, ({String? plainLyrics, String? syncedLyrics})> _lyricsCache = {};
+  final Map<String, ({String? plainLyrics, String? syncedLyrics})>
+  _lyricsCache = {};
   final Set<String> _prefetchingLyricsIds = {};
   QueueMode _queueMode = QueueMode.mix6040;
   final Map<String, QueueTrackBadge> _trackBadges = {};
@@ -303,11 +305,14 @@ class AudioPlayerViewModel extends ChangeNotifier {
     SongModel outgoing,
     SongModel incoming,
   ) {
-    final outgoingLrc = (_lyricsSongId == outgoing.id && _currentLyricsSynced != null)
+    final outgoingLrc =
+        (_lyricsSongId == outgoing.id && _currentLyricsSynced != null)
         ? _currentLyricsSynced
         : _lyricsCache[outgoing.id]?.syncedLyrics;
     final incomingLrc = _lyricsCache[incoming.id]?.syncedLyrics;
-    final effectiveOutDur = _duration > Duration.zero ? _duration : outgoing.duration;
+    final effectiveOutDur = _duration > Duration.zero
+        ? _duration
+        : outgoing.duration;
 
     return aiSyncEngine.computePlan(
       outgoingSong: outgoing,
@@ -321,7 +326,10 @@ class AudioPlayerViewModel extends ChangeNotifier {
   }
 
   void _checkContinuousPlaybackSync(Duration pos) {
-    if (!isPlaying || _isCrossfadeTransitioning || isCrossfading || _isDisposed) {
+    if (!isPlaying ||
+        _isCrossfadeTransitioning ||
+        isCrossfading ||
+        _isDisposed) {
       return;
     }
     if (_duration.inSeconds <= 15) return;
@@ -334,8 +342,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
     if (activeSong == null || nextTrack == null) return;
 
     final plan = _computeTransitionPlan(activeSong, nextTrack);
-    final int effectiveCrossfadeSec =
-        _crossfadeEnabled ? plan.triggerAtRemaining.inSeconds : 0;
+    final int effectiveCrossfadeSec = _crossfadeEnabled
+        ? plan.triggerAtRemaining.inSeconds
+        : 0;
     final int urlPrewarmSec = (effectiveCrossfadeSec + 20).clamp(25, 45);
     final int standbyPrewarmSec = (effectiveCrossfadeSec + 12).clamp(18, 35);
 
@@ -346,8 +355,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
       if (nextTrack.streamUrl.trim().isEmpty && !_isPrewarmingNextTrack) {
         _prewarmNextTrack(
           alsoPrimeStandby: remaining <= Duration(seconds: standbyPrewarmSec),
-          standbyInitialPosition:
-              _crossfadeEnabled ? plan.incomingStartPosition : Duration.zero,
+          standbyInitialPosition: _crossfadeEnabled
+              ? plan.incomingStartPosition
+              : Duration.zero,
         );
       }
     }
@@ -362,8 +372,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
         unawaited(
           crossfadeDriver.prewarmStandbyTrack(
             nextTrack,
-            initialPosition:
-                _crossfadeEnabled ? plan.incomingStartPosition : Duration.zero,
+            initialPosition: _crossfadeEnabled
+                ? plan.incomingStartPosition
+                : Duration.zero,
           ),
         );
       }
@@ -404,7 +415,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
   void _checkAndRecordEarlySkip() {
     final prev = currentSong;
     if (prev == null || _activeTelemetrySongId != prev.id) return;
-    if (!_completionRecordedForActiveSong && _duration.inSeconds >= 30 && _position.inSeconds < 20) {
+    if (!_completionRecordedForActiveSong &&
+        _duration.inSeconds >= 30 &&
+        _position.inSeconds < 20) {
       telemetryRepository?.recordEarlySkip(prev);
     }
   }
@@ -472,7 +485,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
       if (resolved != null && resolved.streamUrl.isNotEmpty) {
         playableSong = playableSong.copyWith(
           streamUrl: resolved.streamUrl,
-          album: resolved.album.isNotEmpty ? resolved.album : playableSong.album,
+          album: resolved.album.isNotEmpty
+              ? resolved.album
+              : playableSong.album,
           thumbnailUrl: resolved.thumbnailUrl.isNotEmpty
               ? resolved.thumbnailUrl
               : playableSong.thumbnailUrl,
@@ -562,21 +577,23 @@ class AudioPlayerViewModel extends ChangeNotifier {
     _prefetchingLyricsIds.add(nextSong.id);
     audioRepository
         .fetchLyrics(
-      title: nextSong.title,
-      artist: nextSong.artist,
-      duration: nextSong.duration,
-      videoId: nextSong.id,
-    )
+          title: nextSong.title,
+          artist: nextSong.artist,
+          duration: nextSong.duration,
+          videoId: nextSong.id,
+        )
         .then((res) {
-      if (_isDisposed) return;
-      if (_lyricsCache.length >= 25) {
-        _lyricsCache.remove(_lyricsCache.keys.first);
-      }
-      _lyricsCache[nextSong.id] = res;
-      notifyListeners();
-    }).catchError((_) {}).whenComplete(() {
-      _prefetchingLyricsIds.remove(nextSong.id);
-    });
+          if (_isDisposed) return;
+          if (_lyricsCache.length >= 25) {
+            _lyricsCache.remove(_lyricsCache.keys.first);
+          }
+          _lyricsCache[nextSong.id] = res;
+          notifyListeners();
+        })
+        .catchError((_) {})
+        .whenComplete(() {
+          _prefetchingLyricsIds.remove(nextSong.id);
+        });
   }
 
   void _prewarmNextTrack({
@@ -607,40 +624,41 @@ class AudioPlayerViewModel extends ChangeNotifier {
     _isPrewarmingNextTrack = true;
 
     audioRepository
-        .resolveSingleTrack(
-      nextSong.title,
-      artist: nextSong.artist,
-    )
+        .resolveSingleTrack(nextSong.title, artist: nextSong.artist)
         .then((resolved) {
-      if (resolved != null && resolved.streamUrl.isNotEmpty) {
-        final updated = nextSong.copyWith(
-          streamUrl: resolved.streamUrl,
-          album: resolved.album.isNotEmpty ? resolved.album : nextSong.album,
-          thumbnailUrl: resolved.thumbnailUrl.isNotEmpty
-              ? resolved.thumbnailUrl
-              : nextSong.thumbnailUrl,
-          duration: resolved.duration > Duration.zero
-              ? resolved.duration
-              : nextSong.duration,
-        );
-        queueManager.updateSong(updated);
-        if (alsoPrimeStandby &&
-            !_isDisposed &&
-            audioDriver is CrossfadeAudioDriver) {
-          final driver = audioDriver as CrossfadeAudioDriver;
-          if (!driver.isStandbyPrepared(updated.id)) {
-            unawaited(
-              driver.prewarmStandbyTrack(
-                updated,
-                initialPosition: standbyInitialPosition,
-              ),
+          if (resolved != null && resolved.streamUrl.isNotEmpty) {
+            final updated = nextSong.copyWith(
+              streamUrl: resolved.streamUrl,
+              album: resolved.album.isNotEmpty
+                  ? resolved.album
+                  : nextSong.album,
+              thumbnailUrl: resolved.thumbnailUrl.isNotEmpty
+                  ? resolved.thumbnailUrl
+                  : nextSong.thumbnailUrl,
+              duration: resolved.duration > Duration.zero
+                  ? resolved.duration
+                  : nextSong.duration,
             );
+            queueManager.updateSong(updated);
+            if (alsoPrimeStandby &&
+                !_isDisposed &&
+                audioDriver is CrossfadeAudioDriver) {
+              final driver = audioDriver as CrossfadeAudioDriver;
+              if (!driver.isStandbyPrepared(updated.id)) {
+                unawaited(
+                  driver.prewarmStandbyTrack(
+                    updated,
+                    initialPosition: standbyInitialPosition,
+                  ),
+                );
+              }
+            }
           }
-        }
-      }
-    }).catchError((_) {}).whenComplete(() {
-      _isPrewarmingNextTrack = false;
-    });
+        })
+        .catchError((_) {})
+        .whenComplete(() {
+          _isPrewarmingNextTrack = false;
+        });
   }
 
   Future<void> togglePlayPause() async {
@@ -784,7 +802,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
     final discovery = <SongModel>[];
     for (final s in deduped) {
       final badge = getTrackBadge(s.id);
-      final isKnown = badge == QueueTrackBadge.topArtist ||
+      final isKnown =
+          badge == QueueTrackBadge.topArtist ||
           badge == QueueTrackBadge.inLibrary ||
           _likedSongIds.contains(s.id);
       if (isKnown) {
@@ -1009,7 +1028,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
         targetMode: mode,
       );
 
-      if (requestId != _recalibrateRequestId || _queueMode != mode || _isDisposed) {
+      if (requestId != _recalibrateRequestId ||
+          _queueMode != mode ||
+          _isDisposed) {
         return;
       }
 
@@ -1020,7 +1041,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
         _trackBadges[item.song.id] = item.badge;
       }
       queueManager.replaceUpcoming(newUpcoming);
-    } catch (_) {} finally {
+    } catch (_) {
+    } finally {
       if (requestId == _recalibrateRequestId) {
         _isAutoQueueLoading = false;
         notifyListeners();
@@ -1028,7 +1050,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
     }
   }
 
-  Future<List<({SongModel song, QueueTrackBadge badge})>> _buildCalibratedTracks({
+  Future<List<({SongModel song, QueueTrackBadge badge})>>
+  _buildCalibratedTracks({
     required SongModel seedSong,
     required QueueMode targetMode,
   }) async {
@@ -1037,11 +1060,11 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
     if (targetMode == QueueMode.singleLanguage) {
       if (_lastJioSingleLangCandidates.isEmpty) {
-        final jioQueue = await audioRepository.generateJioSaavnSingleLanguageQueue(
-          seedSong: seedSong,
-          limit: 50,
-        );
-        _lastJioSingleLangCandidates = jioQueue.length > 1 ? jioQueue.sublist(1) : <SongModel>[];
+        final jioQueue = await audioRepository
+            .generateJioSaavnSingleLanguageQueue(seedSong: seedSong, limit: 50);
+        _lastJioSingleLangCandidates = jioQueue.length > 1
+            ? jioQueue.sublist(1)
+            : <SongModel>[];
       }
       return calibrator.calibrate(
         seedSong: seedSong,
@@ -1056,7 +1079,9 @@ class AudioPlayerViewModel extends ChangeNotifier {
         seedSong: seedSong,
         limit: 50,
       );
-      _lastRawCandidates = radioTracks.length > 1 ? radioTracks.sublist(1) : <SongModel>[];
+      _lastRawCandidates = radioTracks.length > 1
+          ? radioTracks.sublist(1)
+          : <SongModel>[];
     }
 
     if (targetMode == QueueMode.aiQueue) {
@@ -1069,10 +1094,18 @@ class AudioPlayerViewModel extends ChangeNotifier {
 
     // Mode 1: 60% Unknown (AI) / 40% Known (Case 2 proportional Top 1..5 local plays + library)
     final results = await Future.wait([
-      storageDatasource != null ? storageDatasource!.getLikedSongs() : Future.value(<SongModel>[]),
-      storageDatasource != null ? storageDatasource!.getListeningHistory() : Future.value(<SongModel>[]),
-      telemetryRepository != null ? telemetryRepository!.getAllStats() : Future.value(<SongPlayStatsModel>[]),
-      telemetryRepository != null ? telemetryRepository!.getTopPlayed(limit: 5) : Future.value(<SongPlayStatsModel>[]),
+      storageDatasource != null
+          ? storageDatasource!.getLikedSongs()
+          : Future.value(<SongModel>[]),
+      storageDatasource != null
+          ? storageDatasource!.getListeningHistory()
+          : Future.value(<SongModel>[]),
+      telemetryRepository != null
+          ? telemetryRepository!.getAllStats()
+          : Future.value(<SongPlayStatsModel>[]),
+      telemetryRepository != null
+          ? telemetryRepository!.getTopPlayed(limit: 5)
+          : Future.value(<SongPlayStatsModel>[]),
     ]);
 
     final likedSongs = results[0] as List<SongModel>;
@@ -1081,10 +1114,11 @@ class AudioPlayerViewModel extends ChangeNotifier {
     final top5Stats = results[3] as List<SongPlayStatsModel>;
 
     if (_lastWeightedKnownPool.isEmpty && top5Stats.isNotEmpty) {
-      _lastWeightedKnownPool = await audioRepository.fetchProportionalWeightedKnownPool(
-        topPlayedStats: top5Stats,
-        targetCount: 15,
-      );
+      _lastWeightedKnownPool = await audioRepository
+          .fetchProportionalWeightedKnownPool(
+            topPlayedStats: top5Stats,
+            targetCount: 15,
+          );
     }
 
     return calibrator.calibrate(
@@ -1205,7 +1239,10 @@ class AudioPlayerViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> _triggerBackgroundRadio(SongModel seedSong, int requestId) async {
+  Future<void> _triggerBackgroundRadio(
+    SongModel seedSong,
+    int requestId,
+  ) async {
     _isAutoQueueLoading = true;
     notifyListeners();
 
@@ -1231,7 +1268,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
       // Verify that the currently active song in the player still matches this seed
       final activeSong = queueManager.currentSong;
       if (activeSong == null ||
-          (activeSong.id != seedSong.id && activeSong.title != seedSong.title)) {
+          (activeSong.id != seedSong.id &&
+              activeSong.title != seedSong.title)) {
         return;
       }
 
@@ -1245,7 +1283,8 @@ class AudioPlayerViewModel extends ChangeNotifier {
         queueManager.replaceUpcoming(upcoming);
         notifyListeners();
       }
-    } catch (_) {} finally {
+    } catch (_) {
+    } finally {
       if (requestId == _autoQueueRequestId) {
         _isAutoQueueLoading = false;
         notifyListeners();

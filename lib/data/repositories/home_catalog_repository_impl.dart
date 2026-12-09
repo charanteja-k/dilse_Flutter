@@ -38,17 +38,6 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     caseSensitive: false,
   );
 
-  static const List<String> _fallbackTopArtists = [
-    'Arijit Singh',
-    'Anirudh Ravichander',
-    'Sid Sriram',
-    'A.R. Rahman',
-    'Shreya Ghoshal',
-    'The Weeknd',
-    'Pritam',
-    'Devi Sri Prasad',
-  ];
-
   static String _normalizeKey(String title) {
     final stripped = title
         .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), '')
@@ -459,8 +448,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     final rng = math.Random();
     final sourceArtists = <String>[];
     final seenSourceArtists = <String>{};
-    for (final a
-        in (artistNames.isNotEmpty ? artistNames : _fallbackTopArtists)) {
+    for (final a in artistNames) {
       final first = a.split(RegExp(r'[,;&]')).first.trim();
       final normalized =
           PlaylistArtistFilter.normalizeArtistName(first) ?? first;
@@ -469,6 +457,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
         sourceArtists.add(normalized);
       }
     }
+    if (sourceArtists.isEmpty) return const [];
 
     // Keep ordering fair on first load, rotate candidate artists on later refreshes
     final targets = sourceArtists.take(limit).toList();
@@ -691,8 +680,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   }) async {
     final normalizedTargets = <String>[];
     final seenTargetKeys = <String>{};
-    final source = artistNames.isNotEmpty ? artistNames : _fallbackTopArtists;
-    for (final raw in source) {
+    for (final raw in artistNames) {
       final cleaned =
           PlaylistArtistFilter.normalizeArtistName(raw) ?? raw.trim();
       final key = PlaylistArtistFilter.canonicalKey(cleaned);
@@ -705,6 +693,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       normalizedTargets.add(cleaned);
       if (normalizedTargets.length >= limit) break;
     }
+    if (normalizedTargets.isEmpty) return const [];
 
     final results = await Future.wait(
       normalizedTargets.map(

@@ -93,15 +93,13 @@ class AlbumColorDeriver {
     }
 
     try {
-      final provider = ResizeImage(
-        NetworkImage(url),
-        width: 16,
-        height: 16,
+      final provider = ResizeImage(NetworkImage(url), width: 16, height: 16);
+      final uiImage = await _resolveUiImage(
+        provider,
+      ).timeout(const Duration(seconds: 4));
+      final byteData = await uiImage.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
       );
-      final uiImage = await _resolveUiImage(provider).timeout(
-        const Duration(seconds: 4),
-      );
-      final byteData = await uiImage.toByteData(format: ui.ImageByteFormat.rawRgba);
       uiImage.dispose();
 
       if (byteData == null) return _neutralFallback;
@@ -127,7 +125,13 @@ class AlbumColorDeriver {
 
         final existing = buckets[bucketKey];
         if (existing == null) {
-          buckets[bucketKey] = _ColorBucket(r.toDouble(), g.toDouble(), b.toDouble(), weight, 1);
+          buckets[bucketKey] = _ColorBucket(
+            r.toDouble(),
+            g.toDouble(),
+            b.toDouble(),
+            weight,
+            1,
+          );
         } else {
           existing.rSum += r;
           existing.gSum += g;
@@ -172,7 +176,9 @@ class AlbumColorDeriver {
 
   static Future<ui.Image> _resolveUiImage(ImageProvider provider) {
     final completer = Completer<ui.Image>();
-    final stream = provider.resolve(const ImageConfiguration(size: Size(16, 16)));
+    final stream = provider.resolve(
+      const ImageConfiguration(size: Size(16, 16)),
+    );
     late ImageStreamListener listener;
     listener = ImageStreamListener(
       (ImageInfo info, bool _) {
@@ -207,9 +213,9 @@ class _ColorBucket {
   _ColorBucket(this.rSum, this.gSum, this.bSum, this.weight, this.count);
 
   Color get averageColor => Color.fromARGB(
-        255,
-        (rSum / count).round().clamp(0, 255),
-        (gSum / count).round().clamp(0, 255),
-        (bSum / count).round().clamp(0, 255),
-      );
+    255,
+    (rSum / count).round().clamp(0, 255),
+    (gSum / count).round().clamp(0, 255),
+    (bSum / count).round().clamp(0, 255),
+  );
 }

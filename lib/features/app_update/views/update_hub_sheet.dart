@@ -16,11 +16,7 @@ class UpdateHubSheet extends StatefulWidget {
 
   static Future<void> show(BuildContext context) {
     final updateVm = context.read<UpdateViewModel>();
-    updateVm.checkForUpdate(
-      silent: false,
-      includeReleases: true,
-      force: true,
-    );
+    updateVm.checkForUpdate(silent: false, includeReleases: true, force: true);
 
     return showModalBottomSheet<void>(
       context: context,

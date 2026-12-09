@@ -16,7 +16,8 @@ class MockStorageDatasource implements StorageDatasource {
   List<AlbumModel> _favoriteAlbums = [];
   final _likedController = StreamController<List<SongModel>>.broadcast();
   final _albumsController = StreamController<List<AlbumModel>>.broadcast();
-  final _resumeController = StreamController<PlaybackResumeSnapshot?>.broadcast();
+  final _resumeController =
+      StreamController<PlaybackResumeSnapshot?>.broadcast();
 
   @override
   Stream<List<SongModel>> get likedSongsStream => _likedController.stream;
@@ -165,86 +166,95 @@ void main() {
     duration: Duration(seconds: 222),
   );
 
-  test('Cross-ViewModel Liked Synchronization: Player heart adds to Library Liked Songs in real time', () async {
-    final storage = MockStorageDatasource();
-    final queueManager = QueueManager();
+  test(
+    'Cross-ViewModel Liked Synchronization: Player heart adds to Library Liked Songs in real time',
+    () async {
+      final storage = MockStorageDatasource();
+      final queueManager = QueueManager();
 
-    final playerVm = AudioPlayerViewModel(
-      audioDriver: FakeAudioDriver(),
-      queueManager: queueManager,
-      audioRepository: FakeAudioRepo(),
-      storageDatasource: storage,
-    );
+      final playerVm = AudioPlayerViewModel(
+        audioDriver: FakeAudioDriver(),
+        queueManager: queueManager,
+        audioRepository: FakeAudioRepo(),
+        storageDatasource: storage,
+      );
 
-    final libraryVm = LibraryViewModel(storageDatasource: storage);
-    await libraryVm.loadLibrary();
+      final libraryVm = LibraryViewModel(storageDatasource: storage);
+      await libraryVm.loadLibrary();
 
-    // Initial state: Library Liked Songs is empty
-    expect(libraryVm.likedSongs, isEmpty);
-    expect(playerVm.isLiked(sampleSong.id), isFalse);
+      // Initial state: Library Liked Songs is empty
+      expect(libraryVm.likedSongs, isEmpty);
+      expect(playerVm.isLiked(sampleSong.id), isFalse);
 
-    // 1. User taps heart button in Player screen
-    await playerVm.toggleLike(sampleSong);
+      // 1. User taps heart button in Player screen
+      await playerVm.toggleLike(sampleSong);
 
-    // Pump stream events
-    await Future.delayed(const Duration(milliseconds: 10));
+      // Pump stream events
+      await Future.delayed(const Duration(milliseconds: 10));
 
-    // Player heart is active
-    expect(playerVm.isLiked(sampleSong.id), isTrue);
+      // Player heart is active
+      expect(playerVm.isLiked(sampleSong.id), isTrue);
 
-    // 2. Library Liked section immediately contains the song with full metadata!
-    expect(libraryVm.likedSongs.length, 1);
-    expect(libraryVm.likedSongs.first.id, equals(sampleSong.id));
-    expect(libraryVm.likedSongs.first.title, equals('Chuttamalle'));
-    expect(libraryVm.likedSongs.first.artist, equals('Anirudh Ravichander, Shilpa Rao'));
+      // 2. Library Liked section immediately contains the song with full metadata!
+      expect(libraryVm.likedSongs.length, 1);
+      expect(libraryVm.likedSongs.first.id, equals(sampleSong.id));
+      expect(libraryVm.likedSongs.first.title, equals('Chuttamalle'));
+      expect(
+        libraryVm.likedSongs.first.artist,
+        equals('Anirudh Ravichander, Shilpa Rao'),
+      );
 
-    // 3. User unlikes song from Library screen
-    await libraryVm.toggleLike(sampleSong);
-    await Future.delayed(const Duration(milliseconds: 10));
+      // 3. User unlikes song from Library screen
+      await libraryVm.toggleLike(sampleSong);
+      await Future.delayed(const Duration(milliseconds: 10));
 
-    // Library is empty
-    expect(libraryVm.likedSongs, isEmpty);
+      // Library is empty
+      expect(libraryVm.likedSongs, isEmpty);
 
-    // Player heart is also updated to unliked
-    expect(playerVm.isLiked(sampleSong.id), isFalse);
+      // Player heart is also updated to unliked
+      expect(playerVm.isLiked(sampleSong.id), isFalse);
 
-    playerVm.dispose();
-    libraryVm.dispose();
-  });
+      playerVm.dispose();
+      libraryVm.dispose();
+    },
+  );
 
-  test('AudioPlayerViewModel cycleQueueMode smoothly cycles through all 3 QueueModes and updates queue', () async {
-    final storage = MockStorageDatasource();
-    final queueManager = QueueManager();
+  test(
+    'AudioPlayerViewModel cycleQueueMode smoothly cycles through all 3 QueueModes and updates queue',
+    () async {
+      final storage = MockStorageDatasource();
+      final queueManager = QueueManager();
 
-    final playerVm = AudioPlayerViewModel(
-      audioDriver: FakeAudioDriver(),
-      queueManager: queueManager,
-      audioRepository: FakeAudioRepo(),
-      storageDatasource: storage,
-    );
+      final playerVm = AudioPlayerViewModel(
+        audioDriver: FakeAudioDriver(),
+        queueManager: queueManager,
+        audioRepository: FakeAudioRepo(),
+        storageDatasource: storage,
+      );
 
-    queueManager.setQueue([sampleSong], initialIndex: 0);
+      queueManager.setQueue([sampleSong], initialIndex: 0);
 
-    // Initial default is mix6040
-    expect(playerVm.queueMode, equals(QueueMode.mix6040));
+      // Initial default is mix6040
+      expect(playerVm.queueMode, equals(QueueMode.mix6040));
 
-    // 1st cycle -> aiQueue
-    expect(playerVm.cycleQueueMode(), equals(QueueMode.aiQueue));
-    expect(playerVm.queueMode, equals(QueueMode.aiQueue));
-    await Future.delayed(const Duration(milliseconds: 30));
-    expect(playerVm.queue.any((s) => s.id == 'ai_1'), isTrue);
+      // 1st cycle -> aiQueue
+      expect(playerVm.cycleQueueMode(), equals(QueueMode.aiQueue));
+      expect(playerVm.queueMode, equals(QueueMode.aiQueue));
+      await Future.delayed(const Duration(milliseconds: 30));
+      expect(playerVm.queue.any((s) => s.id == 'ai_1'), isTrue);
 
-    // 2nd cycle -> singleLanguage
-    expect(playerVm.cycleQueueMode(), equals(QueueMode.singleLanguage));
-    expect(playerVm.queueMode, equals(QueueMode.singleLanguage));
-    await Future.delayed(const Duration(milliseconds: 30));
-    expect(playerVm.queue.any((s) => s.id == 'jio_1'), isTrue);
-    expect(playerVm.queue.any((s) => s.id == 'ai_1'), isFalse);
+      // 2nd cycle -> singleLanguage
+      expect(playerVm.cycleQueueMode(), equals(QueueMode.singleLanguage));
+      expect(playerVm.queueMode, equals(QueueMode.singleLanguage));
+      await Future.delayed(const Duration(milliseconds: 30));
+      expect(playerVm.queue.any((s) => s.id == 'jio_1'), isTrue);
+      expect(playerVm.queue.any((s) => s.id == 'ai_1'), isFalse);
 
-    // 3rd cycle -> mix6040
-    expect(playerVm.cycleQueueMode(), equals(QueueMode.mix6040));
-    expect(playerVm.queueMode, equals(QueueMode.mix6040));
+      // 3rd cycle -> mix6040
+      expect(playerVm.cycleQueueMode(), equals(QueueMode.mix6040));
+      expect(playerVm.queueMode, equals(QueueMode.mix6040));
 
-    playerVm.dispose();
-  });
+      playerVm.dispose();
+    },
+  );
 }

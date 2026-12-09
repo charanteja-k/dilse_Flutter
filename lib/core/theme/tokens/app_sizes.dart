@@ -162,10 +162,14 @@ class AppSizes extends ThemeExtension<AppSizes> {
       playerScrubberHeight: playerScrubberHeight ?? this.playerScrubberHeight,
       queueItemHeight: queueItemHeight ?? this.queueItemHeight,
       floatingCdSize: floatingCdSize ?? this.floatingCdSize,
-      playerSeekBadgeIconSize: playerSeekBadgeIconSize ?? this.playerSeekBadgeIconSize,
-      playerProgressTrackThin: playerProgressTrackThin ?? this.playerProgressTrackThin,
-      playerProgressTrackActive: playerProgressTrackActive ?? this.playerProgressTrackActive,
-      playerControlPillSize: playerControlPillSize ?? this.playerControlPillSize,
+      playerSeekBadgeIconSize:
+          playerSeekBadgeIconSize ?? this.playerSeekBadgeIconSize,
+      playerProgressTrackThin:
+          playerProgressTrackThin ?? this.playerProgressTrackThin,
+      playerProgressTrackActive:
+          playerProgressTrackActive ?? this.playerProgressTrackActive,
+      playerControlPillSize:
+          playerControlPillSize ?? this.playerControlPillSize,
     );
   }
 
@@ -239,10 +243,26 @@ class AppSizes extends ThemeExtension<AppSizes> {
       )!,
       queueItemHeight: lerpDouble(queueItemHeight, other.queueItemHeight, t)!,
       floatingCdSize: lerpDouble(floatingCdSize, other.floatingCdSize, t)!,
-      playerSeekBadgeIconSize: lerpDouble(playerSeekBadgeIconSize, other.playerSeekBadgeIconSize, t)!,
-      playerProgressTrackThin: lerpDouble(playerProgressTrackThin, other.playerProgressTrackThin, t)!,
-      playerProgressTrackActive: lerpDouble(playerProgressTrackActive, other.playerProgressTrackActive, t)!,
-      playerControlPillSize: lerpDouble(playerControlPillSize, other.playerControlPillSize, t)!,
+      playerSeekBadgeIconSize: lerpDouble(
+        playerSeekBadgeIconSize,
+        other.playerSeekBadgeIconSize,
+        t,
+      )!,
+      playerProgressTrackThin: lerpDouble(
+        playerProgressTrackThin,
+        other.playerProgressTrackThin,
+        t,
+      )!,
+      playerProgressTrackActive: lerpDouble(
+        playerProgressTrackActive,
+        other.playerProgressTrackActive,
+        t,
+      )!,
+      playerControlPillSize: lerpDouble(
+        playerControlPillSize,
+        other.playerControlPillSize,
+        t,
+      )!,
     );
   }
 }

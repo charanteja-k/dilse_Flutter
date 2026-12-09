@@ -15,7 +15,8 @@ class CloudSyncEngine {
     Map<String, int> nextUpdatedAtMs,
     Map<String, int> nextTombstonesMs,
     bool localChanged,
-  }) mergeLikedSongs({
+  })
+  mergeLikedSongs({
     required List<SongModel> localSongs,
     required Map<String, int> localUpdatedAtMs,
     required Map<String, int> localTombstonesMs,
@@ -24,9 +25,7 @@ class CloudSyncEngine {
     int sinceMs = 0,
     bool isFullInitialSync = false,
   }) {
-    final localMap = <String, SongModel>{
-      for (final s in localSongs) s.id: s,
-    };
+    final localMap = <String, SongModel>{for (final s in localSongs) s.id: s};
     final updatedMap = Map<String, int>.from(localUpdatedAtMs);
     final tombstones = Map<String, int>.from(localTombstonesMs);
     final cloudMap = <String, SyncedLikedSong>{
@@ -118,7 +117,8 @@ class CloudSyncEngine {
         pushedIds.add(id);
         toPush.add(
           SyncedLikedSong(
-            song: cloud?.song ??
+            song:
+                cloud?.song ??
                 SongModel(
                   id: id,
                   title: '',
@@ -148,8 +148,9 @@ class CloudSyncEngine {
         final ta = updatedMap[a.id] ?? 0;
         final tb = updatedMap[b.id] ?? 0;
         if (ta != tb) return tb.compareTo(ta);
-        return (localOrder[a.id] ?? 999999)
-            .compareTo(localOrder[b.id] ?? 999999);
+        return (localOrder[a.id] ?? 999999).compareTo(
+          localOrder[b.id] ?? 999999,
+        );
       });
 
     return (
@@ -167,7 +168,8 @@ class CloudSyncEngine {
     Map<String, int> nextUpdatedAtMs,
     Map<String, int> nextTombstonesMs,
     bool localChanged,
-  }) mergePlaylists({
+  })
+  mergePlaylists({
     required List<PlaylistModel> localPlaylists,
     required Map<String, int> localUpdatedAtMs,
     required Map<String, int> localTombstonesMs,
@@ -229,11 +231,7 @@ class CloudSyncEngine {
       final cloud = cloudMap[pl.id];
       if (cloud == null || (!cloud.deleted && localTs > cloud.updatedAtMs)) {
         toPush.add(
-          SyncedPlaylist(
-            playlist: pl,
-            updatedAtMs: localTs,
-            deleted: false,
-          ),
+          SyncedPlaylist(playlist: pl, updatedAtMs: localTs, deleted: false),
         );
       }
     }
@@ -273,7 +271,8 @@ class CloudSyncEngine {
     List<SongPlayStatsModel> mergedStats,
     List<SongPlayStatsModel> toPushToCloud,
     bool localChanged,
-  }) mergeTelemetry({
+  })
+  mergeTelemetry({
     required List<SongPlayStatsModel> localStats,
     required List<SongPlayStatsModel> cloudDeltas,
   }) {
@@ -293,7 +292,9 @@ class CloudSyncEngine {
         localChanged = true;
       } else {
         final merged = local.copyWith(
-          playCount: local.playCount > c.playCount ? local.playCount : c.playCount,
+          playCount: local.playCount > c.playCount
+              ? local.playCount
+              : c.playCount,
           completedCount: local.completedCount > c.completedCount
               ? local.completedCount
               : c.completedCount,

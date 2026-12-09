@@ -37,7 +37,9 @@ class LocalPlayTelemetryDatasourceImpl implements PlayTelemetryDatasource {
         if (map is Map<String, dynamic>) {
           parsed.add(SongPlayStatsModel.fromJson(map));
         } else if (map is Map) {
-          parsed.add(SongPlayStatsModel.fromJson(Map<String, dynamic>.from(map)));
+          parsed.add(
+            SongPlayStatsModel.fromJson(Map<String, dynamic>.from(map)),
+          );
         }
       } catch (_) {}
     }
@@ -59,7 +61,9 @@ class LocalPlayTelemetryDatasourceImpl implements PlayTelemetryDatasource {
     if (current.length > _maxStoredEntries) {
       current.sort((a, b) {
         final scoreCmp = b.affinityScore.compareTo(a.affinityScore);
-        return scoreCmp != 0 ? scoreCmp : b.lastPlayedAtMs.compareTo(a.lastPlayedAtMs);
+        return scoreCmp != 0
+            ? scoreCmp
+            : b.lastPlayedAtMs.compareTo(a.lastPlayedAtMs);
       });
       current.removeRange(_maxStoredEntries, current.length);
     }
@@ -81,4 +85,3 @@ class LocalPlayTelemetryDatasourceImpl implements PlayTelemetryDatasource {
     _controller.add(const []);
   }
 }
-

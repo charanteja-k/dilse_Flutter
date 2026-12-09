@@ -32,16 +32,16 @@ class SyncedLikedSong {
   });
 
   Map<String, dynamic> toFirestore() => {
-        'id': _clampStr(song.id, 128),
-        'title': _clampStr(song.title, 200),
-        'artist': _clampStr(song.artist, 200),
-        'album': _clampStr(song.album, 200),
-        'thumbnailUrl': _sanitizeHttpUrl(song.thumbnailUrl),
-        'durationSeconds': song.duration.inSeconds.clamp(0, 86400),
-        'likedAtMs': likedAtMs < 0 ? 0 : likedAtMs,
-        'updatedAtMs': updatedAtMs < 0 ? 0 : updatedAtMs,
-        'deleted': deleted,
-      };
+    'id': _clampStr(song.id, 128),
+    'title': _clampStr(song.title, 200),
+    'artist': _clampStr(song.artist, 200),
+    'album': _clampStr(song.album, 200),
+    'thumbnailUrl': _sanitizeHttpUrl(song.thumbnailUrl),
+    'durationSeconds': song.duration.inSeconds.clamp(0, 86400),
+    'likedAtMs': likedAtMs < 0 ? 0 : likedAtMs,
+    'updatedAtMs': updatedAtMs < 0 ? 0 : updatedAtMs,
+    'deleted': deleted,
+  };
 
   factory SyncedLikedSong.fromFirestore(Map<String, dynamic> map) {
     final durSec = (map['durationSeconds'] as num?)?.toInt() ?? 0;
@@ -78,14 +78,14 @@ class SyncedPlaylist {
   });
 
   static Map<String, dynamic> _songWithoutStream(SongModel s) => {
-        'id': _clampStr(s.id, 128),
-        'title': _clampStr(s.title, 200),
-        'artist': _clampStr(s.artist, 200),
-        'album': _clampStr(s.album, 200),
-        'thumbnailUrl': _sanitizeHttpUrl(s.thumbnailUrl),
-        'durationSeconds': s.duration.inSeconds.clamp(0, 86400),
-        'source': _clampStr(s.source, 40),
-      };
+    'id': _clampStr(s.id, 128),
+    'title': _clampStr(s.title, 200),
+    'artist': _clampStr(s.artist, 200),
+    'album': _clampStr(s.album, 200),
+    'thumbnailUrl': _sanitizeHttpUrl(s.thumbnailUrl),
+    'durationSeconds': s.duration.inSeconds.clamp(0, 86400),
+    'source': _clampStr(s.source, 40),
+  };
 
   static SongModel _songFromMap(Map<String, dynamic> map) {
     final durSec = (map['durationSeconds'] as num?)?.toInt() ?? 0;

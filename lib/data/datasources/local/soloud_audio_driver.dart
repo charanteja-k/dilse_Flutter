@@ -92,15 +92,17 @@ class JustAudioDriverImpl
     ja.AudioPlayer? player,
     ja.AudioPlayer? standbyPlayer,
     DilSeAudioHandler? audioHandler,
-  })  : _playerA = player ??
-            audioHandler?.player ??
-            ja.AudioPlayer(handleInterruptions: false),
-        _playerB = standbyPlayer ??
-            ja.AudioPlayer(
-              handleInterruptions: false,
-              handleAudioSessionActivation: false,
-            ),
-        _audioHandler = audioHandler {
+  }) : _playerA =
+           player ??
+           audioHandler?.player ??
+           ja.AudioPlayer(handleInterruptions: false),
+       _playerB =
+           standbyPlayer ??
+           ja.AudioPlayer(
+             handleInterruptions: false,
+             handleAudioSessionActivation: false,
+           ),
+       _audioHandler = audioHandler {
     _activePlayer = _playerA;
     _standbyPlayer = _playerB;
     _attachPlayerListeners(_playerA);
@@ -227,8 +229,9 @@ class JustAudioDriverImpl
       await _standbyPlayer.setVolume(1.0);
       await _standbyPlayer.setAudioSource(
         _buildAudioSource(song),
-        initialPosition:
-            initialPosition > Duration.zero ? initialPosition : null,
+        initialPosition: initialPosition > Duration.zero
+            ? initialPosition
+            : null,
         preload: true,
       );
       if (!_isDisposed && session == _standbySession) {
@@ -237,7 +240,9 @@ class JustAudioDriverImpl
         debugPrint('[Gapless] Standby deck primed for "${song.title}"');
       }
     } catch (e) {
-      debugPrint('[Gapless] Standby pre-buffer skipped for "${song.title}": $e');
+      debugPrint(
+        '[Gapless] Standby pre-buffer skipped for "${song.title}": $e',
+      );
       if (session == _standbySession) {
         _standbyBufferedSongId = null;
         _standbyInitialPosition = Duration.zero;
@@ -258,8 +263,9 @@ class JustAudioDriverImpl
     Duration initialPosition = Duration.zero,
   }) async {
     try {
-      final safeInitialPos =
-          initialPosition > Duration.zero ? initialPosition : Duration.zero;
+      final safeInitialPos = initialPosition > Duration.zero
+          ? initialPosition
+          : Duration.zero;
       final bool usePreparedStandby = _standbyBufferedSongId == song.id;
       if (usePreparedStandby) {
         _fadeSession++;
@@ -318,8 +324,7 @@ class JustAudioDriverImpl
       await _activePlayer.setVolume(1.0);
       await _activePlayer.setAudioSource(
         _buildAudioSource(song),
-        initialPosition:
-            safeInitialPos > Duration.zero ? safeInitialPos : null,
+        initialPosition: safeInitialPos > Duration.zero ? safeInitialPos : null,
         preload: true,
       );
 
@@ -379,8 +384,9 @@ class JustAudioDriverImpl
         await incomingPlayer.stop();
         await incomingPlayer.setAudioSource(
           _buildAudioSource(song),
-          initialPosition:
-              initialPosition > Duration.zero ? initialPosition : null,
+          initialPosition: initialPosition > Duration.zero
+              ? initialPosition
+              : null,
           preload: true,
         );
       } else if (primedPos != initialPosition) {
@@ -456,13 +462,13 @@ class JustAudioDriverImpl
         if (_isDisposed || _fadeSession != session) {
           return;
         }
-        final double progress =
-            (fadeWatch.elapsedMilliseconds / effectiveMs).clamp(0.0, 1.0);
+        final double progress = (fadeWatch.elapsedMilliseconds / effectiveMs)
+            .clamp(0.0, 1.0);
         // Equal-power crossfade curve maintains constant acoustic energy across transition.
-        final double outVol =
-            math.cos(progress * 0.5 * math.pi).clamp(0.0, 1.0);
-        final double inVol =
-            math.sin(progress * 0.5 * math.pi).clamp(0.0, 1.0);
+        final double outVol = math
+            .cos(progress * 0.5 * math.pi)
+            .clamp(0.0, 1.0);
+        final double inVol = math.sin(progress * 0.5 * math.pi).clamp(0.0, 1.0);
 
         await Future.wait([
           outgoingPlayer.setVolume(outVol),
@@ -489,7 +495,9 @@ class JustAudioDriverImpl
           await incomingPlayer.setVolume(1.0);
         } catch (_) {}
         _audioHandler?.bindPlayer(_activePlayer);
-        debugPrint('[Crossfade] Equal-power transition completed for "${song.title}".');
+        debugPrint(
+          '[Crossfade] Equal-power transition completed for "${song.title}".',
+        );
       }
     }
   }

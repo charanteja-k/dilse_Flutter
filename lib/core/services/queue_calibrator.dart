@@ -14,12 +14,7 @@ enum QueueMode {
 }
 
 /// Metadata tag indicating why a track was recommended in the queue.
-enum QueueTrackBadge {
-  topArtist,
-  inLibrary,
-  discovery,
-  similarVibe,
-}
+enum QueueTrackBadge { topArtist, inLibrary, discovery, similarVibe }
 
 /// Pure Dart queue calibration engine.
 /// Calibrates candidate tracks against user listening telemetry, library anchors, and selected mode.
@@ -48,11 +43,15 @@ class QueueCalibrator {
       final out = <({SongModel song, QueueTrackBadge badge})>[];
       for (final candidate in rawCandidates) {
         final key = _normalizeTitleKey(candidate.title);
-        if (candidate.id == seedSong.id || key.isEmpty || !seen.add(key)) continue;
+        if (candidate.id == seedSong.id || key.isEmpty || !seen.add(key)) {
+          continue;
+        }
         final isSameLang = _isLanguageMatch(candidate, seedLang);
         out.add((
           song: candidate,
-          badge: isSameLang ? QueueTrackBadge.discovery : QueueTrackBadge.similarVibe,
+          badge: isSameLang
+              ? QueueTrackBadge.discovery
+              : QueueTrackBadge.similarVibe,
         ));
       }
       return out;
@@ -66,7 +65,9 @@ class QueueCalibrator {
 
       for (final candidate in rawCandidates) {
         final key = _normalizeTitleKey(candidate.title);
-        if (candidate.id == seedSong.id || key.isEmpty || !seen.add(key)) continue;
+        if (candidate.id == seedSong.id || key.isEmpty || !seen.add(key)) {
+          continue;
+        }
 
         final entry = (song: candidate, badge: QueueTrackBadge.discovery);
         allDeduped.add(entry);
@@ -98,7 +99,11 @@ class QueueCalibrator {
       if (stat.affinityScore >= 2.0) {
         final t = _normalizeTitleKey(stat.title);
         if (t.isNotEmpty) frequentPlayTitles.add(t);
-        _tallyArtists(stat.artist, artistAffinities, weight: stat.affinityScore.round().clamp(1, 10));
+        _tallyArtists(
+          stat.artist,
+          artistAffinities,
+          weight: stat.affinityScore.round().clamp(1, 10),
+        );
       }
     }
 
@@ -109,21 +114,30 @@ class QueueCalibrator {
     // 1. Add Case 2 proportional weighted known songs (from JioSaavn WebRadio / local Top 1..5)
     for (final knownSong in weightedKnownPool) {
       final key = _normalizeTitleKey(knownSong.title);
-      if (knownSong.id == seedSong.id || key.isEmpty || !seenTitles.add(key)) continue;
+      if (knownSong.id == seedSong.id || key.isEmpty || !seenTitles.add(key)) {
+        continue;
+      }
       knownPool.add((
         song: knownSong,
-        badge: likedSongTitles.contains(key) ? QueueTrackBadge.inLibrary : QueueTrackBadge.topArtist,
+        badge: likedSongTitles.contains(key)
+            ? QueueTrackBadge.inLibrary
+            : QueueTrackBadge.topArtist,
       ));
     }
 
     // 2. Partition Google ML rawCandidates into known vs unknown (deduped against weightedKnownPool)
     for (final candidate in rawCandidates) {
       final key = _normalizeTitleKey(candidate.title);
-      if (candidate.id == seedSong.id || key.isEmpty || !seenTitles.add(key)) continue;
+      if (candidate.id == seedSong.id || key.isEmpty || !seenTitles.add(key)) {
+        continue;
+      }
 
       final isLiked = likedSongTitles.contains(key);
       final isFrequentPlay = frequentPlayTitles.contains(key);
-      final hasTopArtist = _hasTopArtistMatch(candidate.artist, artistAffinities);
+      final hasTopArtist = _hasTopArtistMatch(
+        candidate.artist,
+        artistAffinities,
+      );
       final isSameLang = _isLanguageMatch(candidate, seedLang);
 
       // Only promote candidate from AI pool into known if we don't already have a full 15-song weightedKnownPool,
@@ -135,12 +149,16 @@ class QueueCalibrator {
       if (canPromoteFromAi) {
         knownPool.add((
           song: candidate,
-          badge: (hasTopArtist || isFrequentPlay) ? QueueTrackBadge.topArtist : QueueTrackBadge.inLibrary,
+          badge: (hasTopArtist || isFrequentPlay)
+              ? QueueTrackBadge.topArtist
+              : QueueTrackBadge.inLibrary,
         ));
       } else {
         unknownPool.add((
           song: candidate,
-          badge: isSameLang ? QueueTrackBadge.discovery : QueueTrackBadge.similarVibe,
+          badge: isSameLang
+              ? QueueTrackBadge.discovery
+              : QueueTrackBadge.similarVibe,
         ));
       }
     }
@@ -171,7 +189,11 @@ class QueueCalibrator {
     return result.take(49).toList();
   }
 
-  void _tallyArtists(String artistStr, Map<String, int> targetMap, {int weight = 1}) {
+  void _tallyArtists(
+    String artistStr,
+    Map<String, int> targetMap, {
+    int weight = 1,
+  }) {
     if (artistStr.isEmpty) return;
     final parts = artistStr.split(RegExp(r'[,;/|&]'));
     for (final p in parts) {
@@ -182,7 +204,10 @@ class QueueCalibrator {
     }
   }
 
-  bool _hasTopArtistMatch(String candidateArtist, Map<String, int> artistAffinities) {
+  bool _hasTopArtistMatch(
+    String candidateArtist,
+    Map<String, int> artistAffinities,
+  ) {
     if (candidateArtist.isEmpty || artistAffinities.isEmpty) return false;
     final parts = candidateArtist.split(RegExp(r'[,;/|&]'));
     for (final p in parts) {
@@ -207,7 +232,10 @@ class QueueCalibrator {
         .replaceAll('”', '"')
         .replaceAll('‘', "'")
         .replaceAll('’', "'");
-    s = s.replaceAll(RegExp(r'\b(?:feat\.?|ft\.?)\s+[^(\]]+', caseSensitive: false), ' ');
+    s = s.replaceAll(
+      RegExp(r'\b(?:feat\.?|ft\.?)\s+[^(\]]+', caseSensitive: false),
+      ' ',
+    );
     s = s.replaceAll(RegExp(r'\[.*?\]|\(.*?\)', caseSensitive: false), ' ');
     s = s.replaceAll(
       RegExp(
@@ -232,7 +260,9 @@ class QueueCalibrator {
   /// 3. Uses weighted scoring across Unicode scripts, explicit tags, movie/title markers, and artists.
   /// 4. Returns 'unknown' when no reliable signal exists (never blindly assumes 'english').
   static String inferSongLanguage(SongModel song) {
-    final cleanAlbum = song.album.trim().toLowerCase() == 'dilse radio' ? '' : song.album.trim();
+    final cleanAlbum = song.album.trim().toLowerCase() == 'dilse radio'
+        ? ''
+        : song.album.trim();
     final titleLower = song.title.toLowerCase();
     final artistLower = song.artist.toLowerCase();
     final albumLower = cleanAlbum.toLowerCase();
@@ -265,51 +295,167 @@ class QueueCalibrator {
 
     // 3. Regional title / film markers (word-boundary matched)
     const teluguTitles = [
-      'tollywood', 'aditya music', 'mango music', 'lahari',
-      'samajavaragamana', 'buttabomma', 'butta bomma', 'inkem', 'kaavaale',
-      'ramuloo ramulaa', 'oo antava', 'srivalli', 'chitti', 'kurchi madathapetti',
-      'priya mithunam', 'adiga', 'adigaa', 'chuttamalle', 'saranga dariya',
-      'devara', 'guntur kaaram', 'gunturu karam', 'ala vaikunthapurramuloo',
-      'pushpa', 'geetha govindam', 'rrr', 'kalki', 'salaar', 'hanuman',
-      'nuvvu', 'nenu', 'prema', 'priya', 'kanulu', 'naatu naatu',
-      'samayama', 'maate vinadhuga', 'taxiwaala', 'hi nanna', 'love story',
-      'hungry cheetah', 'og', 'fear song', 'daavudi', 'sooseki', 'kissik',
-      'idhedho bagundhe', 'arere yekkada', 'kalaavathi', 'uppenantha', 'pillaa raa',
+      'tollywood',
+      'aditya music',
+      'mango music',
+      'lahari',
+      'samajavaragamana',
+      'buttabomma',
+      'butta bomma',
+      'inkem',
+      'kaavaale',
+      'ramuloo ramulaa',
+      'oo antava',
+      'srivalli',
+      'chitti',
+      'kurchi madathapetti',
+      'priya mithunam',
+      'adiga',
+      'adigaa',
+      'chuttamalle',
+      'saranga dariya',
+      'devara',
+      'guntur kaaram',
+      'gunturu karam',
+      'ala vaikunthapurramuloo',
+      'pushpa',
+      'geetha govindam',
+      'rrr',
+      'kalki',
+      'salaar',
+      'hanuman',
+      'nuvvu',
+      'nenu',
+      'prema',
+      'priya',
+      'kanulu',
+      'naatu naatu',
+      'samayama',
+      'maate vinadhuga',
+      'taxiwaala',
+      'hi nanna',
+      'love story',
+      'hungry cheetah',
+      'og',
+      'fear song',
+      'daavudi',
+      'sooseki',
+      'kissik',
+      'idhedho bagundhe',
+      'arere yekkada',
+      'kalaavathi',
+      'uppenantha',
+      'pillaa raa',
     ];
     for (final kw in teluguTitles) {
       if (_hasWord(allText, kw)) addScore('telugu', 6);
     }
 
     const hindiTitles = [
-      'bollywood', 't-series', 'zee music', 'yrf', 'kesariya', 'brahmastra',
-      'tum hi ho', 'channa mereya', 'apna bana le', 'bhediya', 'raataan lambiyan',
-      'shershaah', 'shayad', 'kalank', 'kabira', 'agar tum saath ho',
-      'tujh mein rab dikhta hai', 'aashiqui', 'sunn raha hai', 'sanam',
-      'jeena jeena', 'chaleya', 'tera', 'meri', 'hum', 'pyaar', 'ishq',
-      'mohabbat', 'zindagi', 'saathiya', 'kahani', 'khuda', 'aankhon',
-      'deewana', 'dhadkan', 'dil', 'tum', 'tere', 'mere',
-      'o maahi', 'satranga', 'heeriye', 've kamleya', 'pehle bhi main',
-      'jawan', 'dunki', 'animal', 'malang sajna', 'makhna', 'bulleya',
+      'bollywood',
+      't-series',
+      'zee music',
+      'yrf',
+      'kesariya',
+      'brahmastra',
+      'tum hi ho',
+      'channa mereya',
+      'apna bana le',
+      'bhediya',
+      'raataan lambiyan',
+      'shershaah',
+      'shayad',
+      'kalank',
+      'kabira',
+      'agar tum saath ho',
+      'tujh mein rab dikhta hai',
+      'aashiqui',
+      'sunn raha hai',
+      'sanam',
+      'jeena jeena',
+      'chaleya',
+      'tera',
+      'meri',
+      'hum',
+      'pyaar',
+      'ishq',
+      'mohabbat',
+      'zindagi',
+      'saathiya',
+      'kahani',
+      'khuda',
+      'aankhon',
+      'deewana',
+      'dhadkan',
+      'dil',
+      'tum',
+      'tere',
+      'mere',
+      'o maahi',
+      'satranga',
+      'heeriye',
+      've kamleya',
+      'pehle bhi main',
+      'jawan',
+      'dunki',
+      'animal',
+      'malang sajna',
+      'makhna',
+      'bulleya',
     ];
     for (final kw in hindiTitles) {
       if (_hasWord(allText, kw)) addScore('hindi', 6);
     }
 
     const tamilTitles = [
-      'kollywood', 'rowdy baby', 'vaathi coming', 'vaathi', 'arabic kuthu',
-      'halamithi habibo', 'enjoy enjaami', 'kutty pattas', 'chellamma',
-      'two two two', 'naan pizhai', 'naa ready', 'bigil', 'jailer',
-      'kaavaalaa', 'hukum', 'kaadhal', 'kadhal', 'kolaveri', 'kutti story',
-      'leo', 'vettaiyan', 'aasa kooda', 'think indie', 'manasilaayo',
+      'kollywood',
+      'rowdy baby',
+      'vaathi coming',
+      'vaathi',
+      'arabic kuthu',
+      'halamithi habibo',
+      'enjoy enjaami',
+      'kutty pattas',
+      'chellamma',
+      'two two two',
+      'naan pizhai',
+      'naa ready',
+      'bigil',
+      'jailer',
+      'kaavaalaa',
+      'hukum',
+      'kaadhal',
+      'kadhal',
+      'kolaveri',
+      'kutti story',
+      'leo',
+      'vettaiyan',
+      'aasa kooda',
+      'think indie',
+      'manasilaayo',
     ];
     for (final kw in tamilTitles) {
       if (_hasWord(allText, kw)) addScore('tamil', 6);
     }
 
     const punjabiTitles = [
-      'brown munde', 'majhail', 'tere te', 'born to shine', 'cheques',
-      'softly', 'tauba tauba', 'lahore', 'lehanga', 'prada', 'g.o.a.t',
-      '9:45', 'hass hass', 'insane', 'excuses', 'desires', 'california love',
+      'brown munde',
+      'majhail',
+      'tere te',
+      'born to shine',
+      'cheques',
+      'softly',
+      'tauba tauba',
+      'lahore',
+      'lehanga',
+      'prada',
+      'g.o.a.t',
+      '9:45',
+      'hass hass',
+      'insane',
+      'excuses',
+      'desires',
+      'california love',
     ];
     for (final kw in punjabiTitles) {
       if (_hasWord(allText, kw)) addScore('punjabi', 6);
@@ -317,66 +463,186 @@ class QueueCalibrator {
 
     // 4. Composers & Singers (word-boundary matched on artist string)
     const teluguArtists = [
-      'devi sri prasad', 'dsp', 'thaman', 'thaman s', 's. thaman',
-      'm.m. keeravaani', 'm. m. keeravani', 'keeravani', 'keeravaani',
-      'mani sharma', 'mickey j meyer', 'mickey j. meyer', 'vivek sagar',
-      'bheems ceciroleo', 'chaitan bharadwaj', 'anup rubens', 'chakri',
-      'ram miriyala', 'anurag kulkarni', 'mangli', 'geetha madhuri',
-      'sunitha', 'rahul sipligunj', 'penchal das', 'kaala bhairava',
-      'sri krishna', 'indravathi chauhan', 'sid sriram', 'vishal chandrashekhar',
+      'devi sri prasad',
+      'dsp',
+      'thaman',
+      'thaman s',
+      's. thaman',
+      'm.m. keeravaani',
+      'm. m. keeravani',
+      'keeravani',
+      'keeravaani',
+      'mani sharma',
+      'mickey j meyer',
+      'mickey j. meyer',
+      'vivek sagar',
+      'bheems ceciroleo',
+      'chaitan bharadwaj',
+      'anup rubens',
+      'chakri',
+      'ram miriyala',
+      'anurag kulkarni',
+      'mangli',
+      'geetha madhuri',
+      'sunitha',
+      'rahul sipligunj',
+      'penchal das',
+      'kaala bhairava',
+      'sri krishna',
+      'indravathi chauhan',
+      'sid sriram',
+      'vishal chandrashekhar',
     ];
     for (final a in teluguArtists) {
       if (_hasWord(artistLower, a)) addScore('telugu', 4);
     }
 
     const hindiArtists = [
-      'pritam', 'vishal-shekhar', 'sachin-jigar', 'shankar-ehsaan-loy',
-      'mithoon', 'amit trivedi', 'tanishk bagchi', 'rochak kohli',
-      'salim-sulaiman', 'himesh reshammiya', 'jatin-lalit', 'nadeem-shravan',
-      'anu malik', 'r.d. burman', 'b praak', 'jaani', 'badshah',
-      'yo yo honey singh', 'honey singh', 'raftaar', 'arijit singh',
-      'sonu nigam', 'atif aslam', 'mohit chauhan', 'jubin nautiyal',
-      'kumar sanu', 'udit narayan', 'alka yagnik', 'sunidhi chauhan',
-      'javed ali', 'kk', 'rahat fateh ali khan', 'lucky ali',
-      'darshan raval', 'vishal mishra', 'neha kakkar', 'tulsi kumar',
-      'monali thakur', 'sachet tandon', 'parampara tandon', 'stebin ben',
-      'shreya ghoshal', 'armaan malik', 'kailash kher', 'jasleen royal',
+      'pritam',
+      'vishal-shekhar',
+      'sachin-jigar',
+      'shankar-ehsaan-loy',
+      'mithoon',
+      'amit trivedi',
+      'tanishk bagchi',
+      'rochak kohli',
+      'salim-sulaiman',
+      'himesh reshammiya',
+      'jatin-lalit',
+      'nadeem-shravan',
+      'anu malik',
+      'r.d. burman',
+      'b praak',
+      'jaani',
+      'badshah',
+      'yo yo honey singh',
+      'honey singh',
+      'raftaar',
+      'arijit singh',
+      'sonu nigam',
+      'atif aslam',
+      'mohit chauhan',
+      'jubin nautiyal',
+      'kumar sanu',
+      'udit narayan',
+      'alka yagnik',
+      'sunidhi chauhan',
+      'javed ali',
+      'kk',
+      'rahat fateh ali khan',
+      'lucky ali',
+      'darshan raval',
+      'vishal mishra',
+      'neha kakkar',
+      'tulsi kumar',
+      'monali thakur',
+      'sachet tandon',
+      'parampara tandon',
+      'stebin ben',
+      'shreya ghoshal',
+      'armaan malik',
+      'kailash kher',
+      'jasleen royal',
     ];
     for (final a in hindiArtists) {
       if (_hasWord(artistLower, a)) addScore('hindi', 4);
     }
 
     const tamilArtists = [
-      'anirudh ravichander', 'anirudh', 'yuvan shankar raja', 'yuvan',
-      'harris jayaraj', 'ilaiyaraaja', 'ilayaraja', 'd. imman',
-      'g.v. prakash kumar', 'g. v. prakash', 'santhosh narayanan',
-      'sai abhyankkar', 'dhanush', 'dhee', 'arivu', 'gana balachandar',
+      'anirudh ravichander',
+      'anirudh',
+      'yuvan shankar raja',
+      'yuvan',
+      'harris jayaraj',
+      'ilaiyaraaja',
+      'ilayaraja',
+      'd. imman',
+      'g.v. prakash kumar',
+      'g. v. prakash',
+      'santhosh narayanan',
+      'sai abhyankkar',
+      'dhanush',
+      'dhee',
+      'arivu',
+      'gana balachandar',
     ];
     for (final a in tamilArtists) {
       if (_hasWord(artistLower, a)) addScore('tamil', 4);
     }
 
     const punjabiArtists = [
-      'ap dhillon', 'gurinder gill', 'shinda kahlon', 'shubh',
-      'sidhu moose wala', 'diljit dosanjh', 'karan aujla',
-      'guru randhawa', 'prabh singh', 'cheema y', 'harrdy sandhu',
+      'ap dhillon',
+      'gurinder gill',
+      'shinda kahlon',
+      'shubh',
+      'sidhu moose wala',
+      'diljit dosanjh',
+      'karan aujla',
+      'guru randhawa',
+      'prabh singh',
+      'cheema y',
+      'harrdy sandhu',
     ];
     for (final a in punjabiArtists) {
       if (_hasWord(artistLower, a)) addScore('punjabi', 5);
     }
 
     const englishArtists = [
-      'the weeknd', 'taylor swift', 'ed sheeran', 'drake', 'post malone',
-      'bruno mars', 'billie eilish', 'coldplay', 'imagine dragons', 'dua lipa',
-      'justin bieber', 'ariana grande', 'eminem', 'rihanna', 'katy perry',
-      'maroon 5', 'adele', 'sam smith', 'shawn mendes', 'the chainsmokers',
-      'chainsmokers', 'hans zimmer', 'alan walker', 'sia', 'charlie puth',
-      'selena gomez', 'kendrick lamar', 'akon', 'enya', 'david guetta',
-      'marshmello', 'avicii', 'calvin harris', 'travis scott', 'kanye west',
-      'twenty one pilots', 'one direction', 'harry styles', 'zayn', 'lady gaga',
-      'the kid laroi', 'lewis capaldi', 'dj snake', 'sean paul', 'daft punk',
-      'sabrina carpenter', 'olivia rodrigo', 'camila cabello', 'benson boone',
-      'teddy swims', 'hozier', 'doja cat', 'sza', 'onerepublic', 'khalid',
+      'the weeknd',
+      'taylor swift',
+      'ed sheeran',
+      'drake',
+      'post malone',
+      'bruno mars',
+      'billie eilish',
+      'coldplay',
+      'imagine dragons',
+      'dua lipa',
+      'justin bieber',
+      'ariana grande',
+      'eminem',
+      'rihanna',
+      'katy perry',
+      'maroon 5',
+      'adele',
+      'sam smith',
+      'shawn mendes',
+      'the chainsmokers',
+      'chainsmokers',
+      'hans zimmer',
+      'alan walker',
+      'sia',
+      'charlie puth',
+      'selena gomez',
+      'kendrick lamar',
+      'akon',
+      'enya',
+      'david guetta',
+      'marshmello',
+      'avicii',
+      'calvin harris',
+      'travis scott',
+      'kanye west',
+      'twenty one pilots',
+      'one direction',
+      'harry styles',
+      'zayn',
+      'lady gaga',
+      'the kid laroi',
+      'lewis capaldi',
+      'dj snake',
+      'sean paul',
+      'daft punk',
+      'sabrina carpenter',
+      'olivia rodrigo',
+      'camila cabello',
+      'benson boone',
+      'teddy swims',
+      'hozier',
+      'doja cat',
+      'sza',
+      'onerepublic',
+      'khalid',
     ];
     for (final a in englishArtists) {
       if (_hasWord(artistLower, a)) addScore('english', 6);
@@ -395,6 +661,8 @@ class QueueCalibrator {
 
   static bool _hasWord(String text, String phrase) {
     if (text.isEmpty || phrase.isEmpty) return false;
-    return RegExp('(^|[^a-z0-9])${RegExp.escape(phrase)}([^a-z0-9]|\$)').hasMatch(text);
+    return RegExp(
+      '(^|[^a-z0-9])${RegExp.escape(phrase)}([^a-z0-9]|\$)',
+    ).hasMatch(text);
   }
 }

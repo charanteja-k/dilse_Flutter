@@ -95,9 +95,12 @@ class QueueManager {
 
     final activeSong = currentSong;
     if (activeSong != null) {
-      final origActive = _originalQueue.indexWhere((s) => s.id == activeSong.id);
-      final origInsertAt =
-          origActive != -1 ? (origActive + 1).clamp(0, _originalQueue.length) : _originalQueue.length;
+      final origActive = _originalQueue.indexWhere(
+        (s) => s.id == activeSong.id,
+      );
+      final origInsertAt = origActive != -1
+          ? (origActive + 1).clamp(0, _originalQueue.length)
+          : _originalQueue.length;
       _originalQueue.insert(origInsertAt, song);
     } else {
       _originalQueue.add(song);

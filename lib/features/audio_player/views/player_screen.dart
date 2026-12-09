@@ -65,7 +65,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _onPageScrolled() {
     if (_pageController.hasClients &&
         _pageController.position.hasContentDimensions) {
-      final page = (_pageController.page ?? _activePageIndex.toDouble()).round();
+      final page = (_pageController.page ?? _activePageIndex.toDouble())
+          .round();
       if (page != _activePageIndex && page >= 0) {
         setState(() {
           _activePageIndex = page;
@@ -81,8 +82,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     playerVm.seekRelative(Duration(seconds: direction * 10));
     _doubleTapSeekTimer?.cancel();
     setState(() {
-      _doubleTapSeekCounter =
-          _doubleTapSeekDirection == direction ? _doubleTapSeekCounter + 1 : 1;
+      _doubleTapSeekCounter = _doubleTapSeekDirection == direction
+          ? _doubleTapSeekCounter + 1
+          : 1;
       _doubleTapSeekDirection = direction;
     });
     _doubleTapSeekTimer = Timer(const Duration(milliseconds: 650), () {
@@ -97,7 +99,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _syncCarouselWithPlayer(int currentIndex) {
     if (_isUserDraggingPage || _pendingSyncIndex == currentIndex) return;
-    final currentPage = (_pageController.hasClients &&
+    final currentPage =
+        (_pageController.hasClients &&
             _pageController.position.hasContentDimensions)
         ? (_pageController.page?.round() ?? _activePageIndex)
         : _activePageIndex;
@@ -249,11 +252,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [
-                      backdrop.top,
-                      backdrop.middle,
-                      backdrop.bottom,
-                    ],
+                    colors: [backdrop.top, backdrop.middle, backdrop.bottom],
                     stops: const [0.0, 0.48, 1.0],
                   ),
                 ),
@@ -268,7 +267,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   children: [
                     // Minimalist Top Header: Collapse Chevron + Queue Mode Pill + More
                     Padding(
-                      padding: EdgeInsets.symmetric(horizontal: context.spacing.sm),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: context.spacing.sm,
+                      ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -315,10 +316,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   SizedBox(width: context.spacing.xs),
                                   Text(
                                     '${_queueModeLabel(player.queueMode)} • ${queue.length}',
-                                    style: context.typography.captionMuted.copyWith(
-                                      color: context.colors.textPrimary,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                    style: context.typography.captionMuted
+                                        .copyWith(
+                                          color: context.colors.textPrimary,
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                   ),
                                 ],
                               ),
@@ -366,8 +368,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                     opacity: _showLyrics ? 0.0 : 1.0,
                                     child: NotificationListener<ScrollNotification>(
                                       onNotification: (notification) {
-                                        if (notification is ScrollStartNotification) {
-                                          if (notification.dragDetails != null) {
+                                        if (notification
+                                            is ScrollStartNotification) {
+                                          if (notification.dragDetails !=
+                                              null) {
                                             _isProgrammaticSync = false;
                                             _isUserDraggingPage = true;
                                           }
@@ -406,21 +410,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                           return AnimatedBuilder(
                                             animation: _pageController,
                                             builder: (context, child) {
-                                              double page =
-                                                  player.currentIndex.toDouble();
+                                              double page = player.currentIndex
+                                                  .toDouble();
                                               if (_pageController.hasClients &&
-                                                  _pageController.position
+                                                  _pageController
+                                                      .position
                                                       .hasContentDimensions) {
-                                                page = _pageController.page ??
+                                                page =
+                                                    _pageController.page ??
                                                     player.currentIndex
                                                         .toDouble();
                                               }
                                               final diff = (page - index).abs();
-                                              final scale = (1.0 - (diff * 0.14))
-                                                  .clamp(0.86, 1.0);
+                                              final scale =
+                                                  (1.0 - (diff * 0.14)).clamp(
+                                                    0.86,
+                                                    1.0,
+                                                  );
                                               final opacity =
-                                                  (1.0 - (diff * 0.45))
-                                                      .clamp(0.45, 1.0);
+                                                  (1.0 - (diff * 0.45)).clamp(
+                                                    0.45,
+                                                    1.0,
+                                                  );
 
                                               return Transform.scale(
                                                 scale: scale,
@@ -432,7 +443,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                             },
                                             child: Center(
                                               child: GestureDetector(
-                                                behavior: HitTestBehavior.opaque,
+                                                behavior:
+                                                    HitTestBehavior.opaque,
                                                 onDoubleTapDown: isCurrent
                                                     ? (details) {
                                                         if (details
@@ -440,20 +452,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                 .dx <
                                                             carouselSize / 2) {
                                                           _triggerDoubleTapSeek(
-                                                              -1);
+                                                            -1,
+                                                          );
                                                         } else {
                                                           _triggerDoubleTapSeek(
-                                                              1);
+                                                            1,
+                                                          );
                                                         }
                                                       }
                                                     : null,
                                                 child: AnimatedScale(
-                                                  scale: (isCurrent &&
+                                                  scale:
+                                                      (isCurrent &&
                                                           !player.isPlaying)
                                                       ? 0.94
                                                       : 1.0,
                                                   duration: const Duration(
-                                                      milliseconds: 350),
+                                                    milliseconds: 350,
+                                                  ),
                                                   curve: Curves.easeOutCubic,
                                                   child: Stack(
                                                     alignment: Alignment.center,
@@ -462,13 +478,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                               ArtworkStyle.vinyl
                                                           ? VinylRecordPlayer(
                                                               key: ValueKey(
-                                                                  'vinyl_${track.id}'),
+                                                                'vinyl_${track.id}',
+                                                              ),
                                                               imageUrl: track
                                                                   .thumbnailUrl,
                                                               isPlaying:
                                                                   isCurrent &&
-                                                                      player
-                                                                          .isPlaying,
+                                                                  player
+                                                                      .isPlaying,
                                                               dominantColor: context
                                                                   .colors
                                                                   .cardDarkSurface,
@@ -477,23 +494,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                   .textPrimary,
                                                               size:
                                                                   carouselSize *
-                                                                      0.94,
+                                                                  0.94,
                                                             )
                                                           : Container(
                                                               width:
                                                                   carouselSize,
                                                               height:
                                                                   carouselSize,
-                                                              decoration:
-                                                                  BoxDecoration(
+                                                              decoration: BoxDecoration(
                                                                 borderRadius:
-                                                                    BorderRadius
-                                                                        .circular(
-                                                                  context.sizes
-                                                                      .playerArtworkRadius,
-                                                                ),
-                                                                border:
-                                                                    Border.all(
+                                                                    BorderRadius.circular(
+                                                                      context
+                                                                          .sizes
+                                                                          .playerArtworkRadius,
+                                                                    ),
+                                                                border: Border.all(
                                                                   color: context
                                                                       .colors
                                                                       .solidMatteBorder,
@@ -507,43 +522,51 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                         .colors
                                                                         .oledBackground
                                                                         .withAlpha(
-                                                                            isDark
-                                                                                ? 110
-                                                                                : 32),
+                                                                          isDark
+                                                                              ? 110
+                                                                              : 32,
+                                                                        ),
                                                                     blurRadius:
                                                                         context
                                                                             .spacing
                                                                             .xl,
                                                                     offset: Offset(
-                                                                        0,
-                                                                        context
-                                                                            .spacing
-                                                                            .md),
+                                                                      0,
+                                                                      context
+                                                                          .spacing
+                                                                          .md,
+                                                                    ),
                                                                   ),
                                                                 ],
                                                               ),
                                                               child: ClipRRect(
                                                                 borderRadius:
-                                                                    BorderRadius
-                                                                        .circular(
-                                                                  context.sizes
-                                                                      .playerArtworkRadius,
-                                                                ),
-                                                                child: track
+                                                                    BorderRadius.circular(
+                                                                      context
+                                                                          .sizes
+                                                                          .playerArtworkRadius,
+                                                                    ),
+                                                                child:
+                                                                    track
                                                                         .thumbnailUrl
                                                                         .isNotEmpty
-                                                                    ? Image
-                                                                        .network(
+                                                                    ? Image.network(
                                                                         track
                                                                             .thumbnailUrl,
                                                                         fit: BoxFit
                                                                             .cover,
                                                                         errorBuilder:
-                                                                            (context, error, stackTrace) =>
-                                                                                _buildArtworkFallback(context),
+                                                                            (
+                                                                              context,
+                                                                              error,
+                                                                              stackTrace,
+                                                                            ) => _buildArtworkFallback(
+                                                                              context,
+                                                                            ),
                                                                       )
                                                                     : _buildArtworkFallback(
-                                                                        context),
+                                                                        context,
+                                                                      ),
                                                               ),
                                                             ),
 
@@ -554,24 +577,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                         Positioned.fill(
                                                           child: IgnorePointer(
                                                             child: Padding(
-                                                              padding: EdgeInsets
-                                                                  .symmetric(
-                                                                horizontal:
-                                                                    context
-                                                                        .spacing
-                                                                        .lg,
-                                                              ),
+                                                              padding:
+                                                                  EdgeInsets.symmetric(
+                                                                    horizontal:
+                                                                        context
+                                                                            .spacing
+                                                                            .lg,
+                                                                  ),
                                                               child: Align(
                                                                 alignment:
                                                                     _doubleTapSeekDirection ==
-                                                                            -1
-                                                                        ? Alignment
-                                                                            .centerLeft
-                                                                        : Alignment
-                                                                            .centerRight,
-                                                                child:
-                                                                    TweenAnimationBuilder<
-                                                                        double>(
+                                                                        -1
+                                                                    ? Alignment
+                                                                          .centerLeft
+                                                                    : Alignment
+                                                                          .centerRight,
+                                                                child: TweenAnimationBuilder<double>(
                                                                   key: ValueKey(
                                                                     '${_doubleTapSeekDirection}_$_doubleTapSeekCounter',
                                                                   ),
@@ -581,48 +602,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                   ),
                                                                   duration:
                                                                       const Duration(
-                                                                    milliseconds:
-                                                                        180,
-                                                                  ),
+                                                                        milliseconds:
+                                                                            180,
+                                                                      ),
                                                                   curve: Curves
                                                                       .easeOutBack,
-                                                                  builder: (context,
-                                                                          scale,
-                                                                          child) =>
-                                                                      Transform
-                                                                          .scale(
-                                                                    scale:
+                                                                  builder:
+                                                                      (
+                                                                        context,
                                                                         scale,
-                                                                    child:
                                                                         child,
-                                                                  ),
-                                                                  child:
-                                                                      Container(
-                                                                    padding: EdgeInsets
-                                                                        .symmetric(
+                                                                      ) => Transform.scale(
+                                                                        scale:
+                                                                            scale,
+                                                                        child:
+                                                                            child,
+                                                                      ),
+                                                                  child: Container(
+                                                                    padding: EdgeInsets.symmetric(
                                                                       horizontal:
                                                                           context
                                                                               .spacing
                                                                               .md,
-                                                                      vertical:
-                                                                          context
-                                                                              .spacing
-                                                                              .sm,
+                                                                      vertical: context
+                                                                          .spacing
+                                                                          .sm,
                                                                     ),
-                                                                    decoration:
-                                                                        BoxDecoration(
+                                                                    decoration: BoxDecoration(
                                                                       color: context
                                                                           .colors
                                                                           .cardDarkSurface
                                                                           .withAlpha(
-                                                                              235),
-                                                                      borderRadius:
-                                                                          context
-                                                                              .radius
-                                                                              .asBorderRadiusFull,
-                                                                      border:
-                                                                          Border
-                                                                              .all(
+                                                                            235,
+                                                                          ),
+                                                                      borderRadius: context
+                                                                          .radius
+                                                                          .asBorderRadiusFull,
+                                                                      border: Border.all(
                                                                         color: context
                                                                             .colors
                                                                             .solidMatteBorder,
@@ -640,11 +656,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                             -1) ...[
                                                                           Icon(
                                                                             Icons.replay_10_rounded,
-                                                                            color: context.colors.textPrimary,
-                                                                            size: context.sizes.iconMd,
+                                                                            color:
+                                                                                context.colors.textPrimary,
+                                                                            size:
+                                                                                context.sizes.iconMd,
                                                                           ),
                                                                           SizedBox(
-                                                                            width: context.spacing.xs,
+                                                                            width:
+                                                                                context.spacing.xs,
                                                                           ),
                                                                           Text(
                                                                             '-${_doubleTapSeekCounter * 10}s',
@@ -662,12 +681,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                             ),
                                                                           ),
                                                                           SizedBox(
-                                                                            width: context.spacing.xs,
+                                                                            width:
+                                                                                context.spacing.xs,
                                                                           ),
                                                                           Icon(
                                                                             Icons.forward_10_rounded,
-                                                                            color: context.colors.textPrimary,
-                                                                            size: context.sizes.iconMd,
+                                                                            color:
+                                                                                context.colors.textPrimary,
+                                                                            size:
+                                                                                context.sizes.iconMd,
                                                                           ),
                                                                         ],
                                                                       ],
@@ -706,8 +728,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                       decoration: BoxDecoration(
                                         color: context.colors.oledBackground
                                             .withAlpha(72),
-                                        borderRadius:
-                                            context.radius.asBorderRadiusArtwork,
+                                        borderRadius: context
+                                            .radius
+                                            .asBorderRadiusArtwork,
                                       ),
                                       child: player.isLoadingLyrics
                                           ? Center(
@@ -720,12 +743,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                             )
                                           : AnimatedLyrics(
                                               key: ValueKey(
-                                                  'lyrics_${shownSong.id}'),
+                                                'lyrics_${shownSong.id}',
+                                              ),
                                               rawLyrics:
                                                   player.currentLyricsSynced ??
-                                                      player
-                                                          .currentLyricsPlain ??
-                                                      '',
+                                                  player.currentLyricsPlain ??
+                                                  '',
                                               songTitle: shownSong.title,
                                               songArtist: shownSong.artist,
                                               positionStream:
@@ -736,7 +759,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                               onSeek: (target) {
                                                 context
                                                     .read<
-                                                        AudioPlayerViewModel>()
+                                                      AudioPlayerViewModel
+                                                    >()
                                                     .seek(target);
                                               },
                                             ),
@@ -754,8 +778,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
                     // Clean Apple Metadata Row: Title + Artist Left, Like + Circular Matte More Right
                     Padding(
-                      padding:
-                          EdgeInsets.symmetric(horizontal: context.spacing.lg),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: context.spacing.lg,
+                      ),
                       child: Row(
                         children: [
                           Expanded(
@@ -782,9 +807,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           _BorderlessScaleButton(
                             onTap: () {
                               HapticFeedback.lightImpact();
-                              context
-                                  .read<AudioPlayerViewModel>()
-                                  .toggleLike(shownSong);
+                              context.read<AudioPlayerViewModel>().toggleLike(
+                                shownSong,
+                              );
                               DilSeNotification.heart(
                                 context,
                                 isLiked
@@ -824,8 +849,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               height: context.sizes.playerControlPillSize,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: context.colors.cardDarkSurface
-                                    .withAlpha(200),
+                                color: context.colors.cardDarkSurface.withAlpha(
+                                  200,
+                                ),
                                 border: Border.all(
                                   color: context.colors.solidMatteBorder,
                                   width: context.sizes.borderThin,
@@ -848,8 +874,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
                     // Dual-Mode Scrubber (Apple Expanding Pill or Monochrome Waveform)
                     Padding(
-                      padding:
-                          EdgeInsets.symmetric(horizontal: context.spacing.lg),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: context.spacing.lg,
+                      ),
                       child: WaveformScrubber(
                         position: player.position,
                         duration: player.duration > Duration.zero
@@ -892,8 +919,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 child: Icon(
                                   Icons.skip_previous_rounded,
                                   color: player.isLiveRadioMode
-                                      ? context.colors.textSecondary
-                                          .withAlpha(90)
+                                      ? context.colors.textSecondary.withAlpha(
+                                          90,
+                                        )
                                       : context.colors.textPrimary,
                                   size: context.sizes.playerSkipIconSize,
                                 ),
@@ -920,24 +948,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                         child: CircularProgressIndicator(
                                           valueColor:
                                               AlwaysStoppedAnimation<Color>(
-                                            context.colors.textPrimary,
-                                          ),
+                                                context.colors.textPrimary,
+                                              ),
                                           strokeWidth: context.spacing.xxs,
                                         ),
                                       ),
                                     )
                                   : Center(
                                       child: AnimatedSwitcher(
-                                        duration:
-                                            const Duration(milliseconds: 200),
+                                        duration: const Duration(
+                                          milliseconds: 200,
+                                        ),
                                         transitionBuilder: (child, animation) =>
                                             ScaleTransition(
-                                          scale: animation,
-                                          child: FadeTransition(
-                                            opacity: animation,
-                                            child: child,
-                                          ),
-                                        ),
+                                              scale: animation,
+                                              child: FadeTransition(
+                                                opacity: animation,
+                                                child: child,
+                                              ),
+                                            ),
                                         child: Icon(
                                           player.isPlaying
                                               ? Icons.pause_rounded
@@ -945,7 +974,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                           key: ValueKey<bool>(player.isPlaying),
                                           color: context.colors.textPrimary,
                                           size: context
-                                              .sizes.playerHeroPlayIconSize,
+                                              .sizes
+                                              .playerHeroPlayIconSize,
                                         ),
                                       ),
                                     ),
@@ -969,8 +999,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 child: Icon(
                                   Icons.skip_next_rounded,
                                   color: player.isLiveRadioMode
-                                      ? context.colors.textSecondary
-                                          .withAlpha(90)
+                                      ? context.colors.textSecondary.withAlpha(
+                                          90,
+                                        )
                                       : context.colors.textPrimary,
                                   size: context.sizes.playerSkipIconSize,
                                 ),
@@ -1095,8 +1126,9 @@ class _FooterDockButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeColor =
-        isActive ? context.colors.textPrimary : context.colors.textSecondary;
+    final activeColor = isActive
+        ? context.colors.textPrimary
+        : context.colors.textSecondary;
 
     return Center(
       child: _BorderlessScaleButton(
@@ -1120,11 +1152,7 @@ class _FooterDockButton extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                color: activeColor,
-                size: context.sizes.iconMd,
-              ),
+              Icon(icon, color: activeColor, size: context.sizes.iconMd),
               SizedBox(height: context.spacing.xxs),
               Text(
                 label,

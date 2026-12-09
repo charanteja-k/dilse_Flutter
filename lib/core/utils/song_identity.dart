@@ -95,8 +95,7 @@ class SongIdentity {
       final existingTokenSets = byTitle[title];
       if (existingTokenSets != null) {
         final alreadySeen = existingTokenSets.any(
-          (set) =>
-              (set.isEmpty && tokens.isEmpty) || tokens.any(set.contains),
+          (set) => (set.isEmpty && tokens.isEmpty) || tokens.any(set.contains),
         );
         if (alreadySeen) continue;
         existingTokenSets.add(tokens);
