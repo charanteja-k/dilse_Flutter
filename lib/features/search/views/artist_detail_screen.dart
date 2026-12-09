@@ -254,7 +254,7 @@ class _ArtistDetailViewState extends State<_ArtistDetailView> {
                             size: context.sizes.iconMd,
                           ),
                           label: Text(
-                            'Play Top Hits',
+                            'Play All',
                             style: textTheme.titleMedium?.copyWith(
                               color: _kVoidCanvas,
                               fontWeight: FontWeight.w700,
@@ -439,6 +439,8 @@ class _ArtistDetailViewState extends State<_ArtistDetailView> {
                 ),
               ),
             ),
+            if (vm.totalSlides > 1)
+              SliverToBoxAdapter(child: _buildSlideFooterNav(context, vm)),
           ],
           if (topAlbums.isNotEmpty) ...[
             SliverToBoxAdapter(
@@ -529,6 +531,8 @@ class _ArtistDetailViewState extends State<_ArtistDetailView> {
               ),
             ),
           ),
+          if (vm.totalSlides > 1)
+            SliverToBoxAdapter(child: _buildSlideFooterNav(context, vm)),
         ] else if (vm.currentFilter == ArtistFilter.albums) ...[
           SliverPadding(
             padding: EdgeInsets.fromLTRB(
@@ -560,6 +564,72 @@ class _ArtistDetailViewState extends State<_ArtistDetailView> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSlideFooterNav(BuildContext context, ArtistDetailViewModel vm) {
+    final textTheme = Theme.of(context).textTheme;
+    final hasPrev = vm.currentSlideIndex > 0;
+    final hasNext = vm.currentSlideIndex < vm.totalSlides - 1;
+    final nextRange = hasNext ? vm.slideRange(vm.currentSlideIndex + 1) : null;
+    final prevRange = hasPrev ? vm.slideRange(vm.currentSlideIndex - 1) : null;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        context.spacing.md,
+        context.spacing.sm,
+        context.spacing.md,
+        context.spacing.xs,
+      ),
+      child: Row(
+        children: [
+          if (hasPrev && prevRange != null)
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _onSelectSlide(vm, vm.currentSlideIndex - 1),
+                icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                label: Text(
+                  'Page ${vm.currentSlideIndex} (${prevRange.start}–${prevRange.end})',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: _kTextPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: _kInactivePill,
+                  foregroundColor: _kTextPrimary,
+                  side: const BorderSide(color: _kHairlineBorder),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: context.radius.asBorderRadiusFull,
+                  ),
+                ),
+              ),
+            ),
+          if (hasPrev && hasNext) SizedBox(width: context.spacing.xs),
+          if (hasNext && nextRange != null)
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _onSelectSlide(vm, vm.currentSlideIndex + 1),
+                icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+                label: Text(
+                  'Next Slide (${nextRange.start}–${nextRange.end})',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: _kVoidCanvas,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: _kTextPrimary,
+                  foregroundColor: _kVoidCanvas,
+                  side: const BorderSide(color: _kTextPrimary),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: context.radius.asBorderRadiusFull,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 

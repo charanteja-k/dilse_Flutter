@@ -540,12 +540,19 @@ void main() {
         expect(scaffold.backgroundColor, equals(const Color(0xFF050505)));
         expect(find.byType(BackdropFilter), findsOneWidget);
 
+        expect(find.text('Play All'), findsOneWidget);
         expect(find.text('Top Tracks (42)'), findsOneWidget);
         expect(find.text('Albums & Singles (1)'), findsOneWidget);
         expect(find.text('Page 1 (1–30)'), findsOneWidget);
         expect(find.text('Page 2 (31–42)'), findsOneWidget);
         expect(find.text('Track Number 1'), findsOneWidget);
         expect(find.text('Track Number 31'), findsNothing);
+
+        // Play All queues full 42-track resolved artist catalog cleanly
+        await tester.tap(find.text('Play All'));
+        await tester.pump();
+        expect(playerVm.queue.length, equals(42));
+        expect(playerVm.currentSong?.id, equals('s_1'));
 
         // Switch to Slide 2 -> renders tracks 31-42 cleanly
         await tester.tap(find.text('Page 2 (31–42)'));
