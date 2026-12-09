@@ -392,20 +392,37 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 120));
 
-        // Tab switcher & Categories browse view
+        // Tab switcher & Categories browse view (no Albums filter pill)
         expect(find.byType(SearchBrowseTabs), findsOneWidget);
+        expect(find.text('Albums'), findsNothing);
         expect(find.text('Browse Categories'), findsOneWidget);
         expect(find.byType(CategoryCard), findsWidgets);
         expect(find.text('Bollywood Hits'), findsOneWidget);
 
-        // Switch to Artists tab -> renders Featured Artists & ArtistCard
+        // Switch to Artists tab -> renders Featured Artists & ArtistCard at index 1
         await tester.tap(find.text('Artists'));
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 60));
         }
-        expect(viewModel.browseTabIndex, equals(2));
+        expect(viewModel.browseTabIndex, equals(1));
         expect(find.text('Featured Artists'), findsOneWidget);
         expect(find.byType(ArtistCard), findsWidgets);
+
+        // Active search filter rail also omits the Albums pill while keeping All Results, Tracks & Artists
+        await tester.enterText(find.byType(TextField), 'Hit');
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(find.text('All Results'), findsOneWidget);
+        expect(find.text('Tracks'), findsOneWidget);
+        expect(find.text('Artists'), findsOneWidget);
+        expect(find.text('Albums'), findsNothing);
+
+        await tester.tap(find.byIcon(Icons.close_rounded).first);
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
 
         // Switch back to Categories and tap Bollywood Hits -> opens CollectionDetailScreen
         await tester.tap(find.text('Categories'));

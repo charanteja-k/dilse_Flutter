@@ -249,17 +249,20 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _buildFilterRail(BuildContext context, SearchViewModel searchVm) {
+    final visibleFilters = SearchFilter.values
+        .where((f) => f != SearchFilter.albums)
+        .toList(growable: false);
     return SizedBox(
       height: context.sizes.chipHeight,
       child: ListView.separated(
         padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
-        itemCount: SearchFilter.values.length,
+        itemCount: visibleFilters.length,
         separatorBuilder: (context, index) =>
             SizedBox(width: context.spacing.xs),
         itemBuilder: (context, index) {
-          final filter = SearchFilter.values[index];
+          final filter = visibleFilters[index];
           final isSelected = filter == searchVm.selectedFilter;
 
           return GestureDetector(
@@ -428,7 +431,6 @@ class _SearchScreenState extends State<SearchScreen> {
         onPageChanged: (index) => searchVm.setBrowseTabIndex(index),
         children: [
           _buildCategoriesGrid(context, searchVm),
-          _buildAlbumsBrowseGrid(context, searchVm),
           _buildArtistsGrid(context, searchVm),
         ],
       ),
@@ -532,125 +534,6 @@ class _SearchScreenState extends State<SearchScreen> {
             );
           },
         ),
-      ],
-    );
-  }
-
-  Widget _buildAlbumsBrowseGrid(
-    BuildContext context,
-    SearchViewModel searchVm,
-  ) {
-    final albums = searchVm.browseAlbums;
-    if (searchVm.isLoadingBrowseAlbums && albums.isEmpty) {
-      return const Center(
-        child: CircularProgressIndicator(color: Color(0xFFFA2D48)),
-      );
-    }
-
-    return ListView(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 160),
-      children: [
-        _buildBrowseSectionHeader(
-          context,
-          icon: Icons.album_rounded,
-          title: 'Trending Albums',
-          subtitle: 'Top regional releases & timeless soundtracks',
-        ),
-        const SizedBox(height: 14),
-        if (albums.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 48),
-            child: Center(
-              child: Text(
-                'Pull down or search to discover albums.',
-                style: context.typography.bodyMedium.copyWith(
-                  color: context.colors.textSecondary,
-                ),
-              ),
-            ),
-          )
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final cols = width > 900 ? 4 : (width > 600 ? 3 : 2);
-              return GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 16,
-                  childAspectRatio: 0.78,
-                ),
-                itemCount: albums.length,
-                itemBuilder: (context, index) {
-                  final album = albums[index];
-                  return GestureDetector(
-                    onTap: () => _onAlbumTapped(context, album),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Container(
-                            width: double.infinity,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF161618),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: const Color(0xFF2E2E32),
-                                width: 1,
-                              ),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: album.thumbnailUrl.isNotEmpty
-                                ? Image.network(
-                                    album.thumbnailUrl,
-                                    fit: BoxFit.cover,
-                                    cacheWidth: 320,
-                                    cacheHeight: 320,
-                                    errorBuilder: (_, _, _) => const Center(
-                                      child: Icon(
-                                        Icons.album_rounded,
-                                        color: Color(0xFF5A5A62),
-                                        size: 32,
-                                      ),
-                                    ),
-                                  )
-                                : const Center(
-                                    child: Icon(
-                                      Icons.album_rounded,
-                                      color: Color(0xFF5A5A62),
-                                      size: 32,
-                                    ),
-                                  ),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          album.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.titleMedium.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          album.artist.isNotEmpty
-                              ? album.artist
-                              : album.language,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.captionMuted,
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
       ],
     );
   }

@@ -187,21 +187,19 @@ class SearchViewModel extends ChangeNotifier {
   }
 
   void setBrowseTabIndex(int index) {
-    final clamped = index.clamp(0, 2);
+    final clamped = index.clamp(0, 1);
     if (_browseTabIndex == clamped) return;
     _browseTabIndex = clamped;
     _safeNotify();
   }
 
-  /// Refreshes personalized Artists, category cover art, and Browse Albums.
+  /// Refreshes personalized Artists and category cover art.
   Future<void> loadBrowseDiscoveries({
     List<String> preferredLanguages = const [],
   }) async {
     await Future.wait([
       refreshDynamicArtists(preferredLanguages: preferredLanguages),
       if (!_hasLoadedCategoryArtworks) resolveCategoryArtworks(),
-      if (_browseAlbums.isEmpty)
-        loadBrowseAlbums(preferredLanguages: preferredLanguages),
     ]);
   }
 

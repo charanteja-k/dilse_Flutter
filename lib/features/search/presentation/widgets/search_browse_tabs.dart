@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// 3-Box sliding segmented switcher (`Categories`, `Albums`, `Artists`) synced
+/// 2-Box sliding segmented switcher (`Categories`, `Artists`) synced
 /// bidirectionally with the Search browse `PageView`.
 /// Strictly adheres to Rule #9 Matte Obsidian + Solid Ruby (#FA2D48) accents.
 class SearchBrowseTabs extends StatelessWidget {
@@ -19,7 +19,6 @@ class SearchBrowseTabs extends StatelessWidget {
 
   static const List<({IconData icon, String label})> _tabs = [
     (icon: Icons.grid_view_rounded, label: 'Categories'),
-    (icon: Icons.album_rounded, label: 'Albums'),
     (icon: Icons.mic_external_on_rounded, label: 'Artists'),
   ];
 
