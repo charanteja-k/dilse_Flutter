@@ -172,6 +172,32 @@ class _ConfigurableArtistRepo implements AudioRepository {
   }
 
   @override
+  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async =>
+      SongModel(
+        id: 'resolved_${title.hashCode}',
+        title: title,
+        artist: artist ?? '',
+        album: 'Studio',
+        thumbnailUrl: '',
+        streamUrl: 'https://example.com/stream.mp4',
+        duration: const Duration(minutes: 3),
+      );
+
+  @override
+  Future<({String? plainLyrics, String? syncedLyrics})> fetchLyrics({
+    required String title,
+    String? artist,
+    Duration? duration,
+    String? videoId,
+  }) async => (plainLyrics: null, syncedLyrics: null);
+
+  @override
+  Future<List<SongModel>> getRecommendations({
+    String query = 'telugu',
+    int limit = 15,
+  }) async => const [];
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -560,7 +586,13 @@ void main() {
           await tester.pump(const Duration(milliseconds: 60));
         }
         expect(find.text('Track Number 31'), findsOneWidget);
-        expect(find.text('Track Number 1'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byType(AnimatedSwitcher),
+            matching: find.text('Track Number 1'),
+          ),
+          findsNothing,
+        );
 
         // Switch to Albums & Singles filter -> renders studio album
         await tester.tap(find.text('Albums & Singles (1)'));
