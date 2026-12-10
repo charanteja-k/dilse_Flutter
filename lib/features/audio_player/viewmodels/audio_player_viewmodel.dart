@@ -39,6 +39,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   final TelemetryRepository? telemetryRepository;
   final AiSongSyncEngine aiSyncEngine;
   final bool Function()? isAuthenticated;
+  final VoidCallback? onSyncDataChanged;
   final StreamController<SongModel?> _authRequiredController =
       StreamController<SongModel?>.broadcast();
 
@@ -120,6 +121,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     this.telemetryRepository,
     this.aiSyncEngine = const AiSongSyncEngine(),
     this.isAuthenticated,
+    this.onSyncDataChanged,
     DilSeAudioHandler? audioHandler,
   }) {
     _stateSub = audioDriver.stateStream.listen(_onStateChanged);
@@ -225,6 +227,11 @@ class AudioPlayerViewModel extends ChangeNotifier {
     }
   }
 
+  void _trackTelemetryAndSync(Future<void>? op) {
+    if (op == null) return;
+    unawaited(op.then((_) => onSyncDataChanged?.call()));
+  }
+
   void _onPositionChanged(Duration pos) {
     _position = pos;
     if (!_completionRecordedForActiveSong &&
@@ -233,7 +240,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
       final active = currentSong;
       if (active != null && active.id == _activeTelemetrySongId) {
         _completionRecordedForActiveSong = true;
-        telemetryRepository?.recordCompletion(active);
+        _trackTelemetryAndSync(telemetryRepository?.recordCompletion(active));
       }
     }
     _checkContinuousPlaybackSync(pos);
@@ -405,7 +412,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     final prev = currentSong;
     if (prev == null || _activeTelemetrySongId != prev.id) return;
     if (!_completionRecordedForActiveSong && _duration.inSeconds >= 30 && _position.inSeconds < 20) {
-      telemetryRepository?.recordEarlySkip(prev);
+      _trackTelemetryAndSync(telemetryRepository?.recordEarlySkip(prev));
     }
   }
 
@@ -511,7 +518,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     _position = initialPosition;
     _activeTelemetrySongId = playableSong.id;
     _completionRecordedForActiveSong = false;
-    telemetryRepository?.recordPlayStart(playableSong);
+    _trackTelemetryAndSync(telemetryRepository?.recordPlayStart(playableSong));
     if (!_isLiveRadioMode) {
       unawaited(_recordListeningHistory(playableSong));
     }
@@ -1106,6 +1113,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
       } else {
         _likedSongIds.remove(song.id);
       }
+      onSyncDataChanged?.call();
     } else {
       if (_likedSongIds.contains(song.id)) {
         _likedSongIds.remove(song.id);

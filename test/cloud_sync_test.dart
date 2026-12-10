@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dilse/core/services/cloud_sync_engine.dart';
@@ -16,6 +17,8 @@ import 'package:dilse/data/models/sync_models.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/data/repositories/cloud_sync_repository.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
+import 'package:dilse/features/auth/viewmodels/auth_viewmodel.dart';
+import 'package:dilse/features/library/viewmodels/library_viewmodel.dart';
 
 class _FakeCloudSyncDatasource implements CloudSyncDatasource {
   final Map<String, SyncedLikedSong> liked = {};
@@ -63,6 +66,13 @@ class _FakeCloudSyncDatasource implements CloudSyncDatasource {
   }
 
   @override
+  Future<void> deleteLikedSongDocs(String uid, List<String> songIds) async {
+    for (final id in songIds) {
+      liked.remove(id);
+    }
+  }
+
+  @override
   Future<List<SyncedPlaylist>> fetchPlaylistDeltas(
     String uid, {
     required int sinceMs,
@@ -76,6 +86,13 @@ class _FakeCloudSyncDatasource implements CloudSyncDatasource {
   ) async {
     for (final item in items) {
       playlists[item.playlist.id] = item;
+    }
+  }
+
+  @override
+  Future<void> deletePlaylistDocs(String uid, List<String> playlistIds) async {
+    for (final id in playlistIds) {
+      playlists.remove(id);
     }
   }
 
@@ -233,6 +250,86 @@ void main() {
       expect(localLikedAfter2.map((s) => s.id), equals(['song_a']));
     });
 
+    test(
+        'One-time legacy cloud purge hard-deletes spotify_import songs & inbuilt_ playlists even when lastSyncedMs > 0',
+        () async {
+      // Simulate an already-synced install (lastSyncedMs = 5000) before the purge flag exists.
+      SharedPreferences.setMockInitialValues({
+        'dilse_cloud_last_sync_uid_legacy': 5000,
+      });
+      final storage = StorageDatasourceImpl();
+      final telemetry = LocalPlayTelemetryDatasourceImpl();
+      final cloud = _FakeCloudSyncDatasource();
+      final repo = CloudSyncRepository(
+        storageDatasource: storage,
+        telemetryDatasource: telemetry,
+        cloudDatasource: cloud,
+      );
+
+      const legacySong = SongModel(
+        id: '4uLU6hMCjMI75M1A2tKUQC', // 22-char Spotify track ID
+        title: 'Legacy Spotify Track',
+        artist: 'Imported Artist',
+        album: 'Imported Album',
+        thumbnailUrl: 'https://example.com/legacy.jpg',
+        streamUrl: '',
+        duration: Duration(seconds: 200),
+        source: 'jiosaavn', // as returned by SyncedLikedSong.fromFirestore
+      );
+
+      // Cloud has old uploaded docs from before lastSyncedMs (updatedAtMs = 1000 < 5000)
+      cloud.liked[legacySong.id] = const SyncedLikedSong(
+        song: legacySong,
+        likedAtMs: 1000,
+        updatedAtMs: 1000,
+      );
+      cloud.liked[songA.id] = const SyncedLikedSong(
+        song: songA,
+        likedAtMs: 1000,
+        updatedAtMs: 1000,
+      );
+      cloud.playlists['inbuilt_bollywood'] = SyncedPlaylist(
+        playlist: PlaylistModel(
+          id: 'inbuilt_bollywood',
+          title: 'Bollywood Hits',
+          songs: const [legacySong],
+          createdAt: DateTime(2026, 1, 1),
+        ),
+        updatedAtMs: 1000,
+      );
+      cloud.playlists['pl_custom'] = SyncedPlaylist(
+        playlist: PlaylistModel(
+          id: 'pl_custom',
+          title: 'My Custom Mix',
+          songs: const [legacySong, songA],
+          createdAt: DateTime(2026, 1, 2),
+        ),
+        updatedAtMs: 1000,
+      );
+
+      await repo.syncUser(uid: 'uid_legacy', email: 'user@example.com');
+
+      // 1st sync after update forced sinceMs = 0 to catch pre-watermark legacy docs
+      expect(cloud.lastSinceMs, equals(0));
+      // Legacy Spotify song & inbuilt_ playlist are hard-deleted from Firestore
+      expect(cloud.liked.containsKey(legacySong.id), isFalse);
+      expect(cloud.playlists.containsKey('inbuilt_bollywood'), isFalse);
+      // Real user liked song & custom playlist remain, with legacy song stripped from custom playlist
+      expect(cloud.liked.containsKey(songA.id), isTrue);
+      expect(cloud.playlists['pl_custom']?.playlist.songs.map((s) => s.id),
+          equals([songA.id]));
+
+      final localLiked = await storage.getLikedSongs();
+      final localPlaylists = await storage.getPlaylists();
+      expect(localLiked.map((s) => s.id), equals([songA.id]));
+      expect(localPlaylists.map((p) => p.id), equals(['pl_custom']));
+      expect(localPlaylists.single.songs.map((s) => s.id), equals([songA.id]));
+
+      // 2nd sync must resume incremental delta fetching (sinceMs > 0)
+      await repo.syncUser(uid: 'uid_legacy', email: 'user@example.com');
+      expect(cloud.lastSinceMs, greaterThan(5000));
+    });
+
     test('AudioPlayerViewModel blocks playback and emits authRequiredStream when signed out',
         () async {
       SharedPreferences.setMockInitialValues({});
@@ -266,7 +363,166 @@ void main() {
       await vm.playFromQueue([songB]);
       expect(driver.playedIds, equals(['song_b']));
     });
+
+    test(
+        'SongPlayStatsModel.toFirestore clamps strings & sanitizes invalid URLs for firestore.rules',
+        () {
+      final stat = SongPlayStatsModel(
+        songId: 'id_' * 60, // 180 chars > 128
+        title: 'T' * 260,
+        artist: 'A' * 260,
+        album: 'B' * 260,
+        thumbnailUrl: 'file:///storage/emulated/0/cover.jpg',
+        language: 'telugu_classic_' * 5, // > 40
+        playCount: -3,
+        completedCount: 2,
+        earlySkipCount: -1,
+        lastPlayedAtMs: 123456,
+        lastNostalgicAtMs: -5,
+      );
+      final map = stat.toFirestore(updatedAtMs: 999999);
+      expect((map['songId'] as String).length, equals(128));
+      expect((map['title'] as String).length, equals(200));
+      expect((map['artist'] as String).length, equals(200));
+      expect((map['album'] as String).length, equals(200));
+      expect(map['thumbnailUrl'], equals(''));
+      expect((map['language'] as String).length, equals(40));
+      expect(map['playCount'], equals(0));
+      expect(map['completedCount'], equals(2));
+      expect(map['earlySkipCount'], equals(0));
+      expect(map['lastNostalgicAtMs'], equals(0));
+      expect(map['updatedAtMs'], equals(999999));
+    });
+
+    test('LibraryViewModel & AudioPlayerViewModel toggleLike trigger background sync callbacks',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StorageDatasourceImpl();
+
+      int libLikeSyncCalls = 0;
+      final libVm = LibraryViewModel(
+        storageDatasource: storage,
+        onLikesMutated: () => libLikeSyncCalls++,
+      );
+      addTearDown(libVm.dispose);
+
+      await libVm.toggleLike(songA);
+      expect(libLikeSyncCalls, equals(1));
+
+      int playerSyncCalls = 0;
+      final playerVm = AudioPlayerViewModel(
+        audioDriver: _GateTestDriver(),
+        queueManager: QueueManager(),
+        audioRepository: _GateStubRepo(),
+        storageDatasource: storage,
+        onSyncDataChanged: () => playerSyncCalls++,
+      );
+      addTearDown(playerVm.dispose);
+
+      await playerVm.toggleLike(songB);
+      expect(playerSyncCalls, equals(1));
+    });
+
+    test('AuthViewModel surfaces synced & error states and debounces scheduleBackgroundSync',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final fakeUser = _FakeUser(
+        uid: 'uid_status_test',
+        email: 'listener@example.com',
+        displayName: 'Test Listener',
+      );
+      final fakeAuth = _FakeFirebaseAuth(initialUser: fakeUser);
+      final cloud = _FakeCloudSyncDatasource();
+      final repo = CloudSyncRepository(
+        storageDatasource: StorageDatasourceImpl(),
+        telemetryDatasource: LocalPlayTelemetryDatasourceImpl(),
+        cloudDatasource: cloud,
+      );
+
+      final authVm = AuthViewModel(
+        firebaseAuth: fakeAuth,
+        cloudSyncRepository: repo,
+      );
+      addTearDown(() {
+        authVm.dispose();
+        fakeAuth.dispose();
+      });
+
+      // Wait for initial constructor sync
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(authVm.syncState, equals(CloudSyncState.synced));
+      expect(authVm.lastSyncedAt, isNotNull);
+      expect(authVm.syncErrorMessage, isNull);
+
+      // Debounced scheduleBackgroundSync collapses rapid triggers into 1 sync
+      authVm.scheduleBackgroundSync(delay: const Duration(milliseconds: 25));
+      authVm.scheduleBackgroundSync(delay: const Duration(milliseconds: 25));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(authVm.syncState, equals(CloudSyncState.synced));
+
+      // Failing cloud datasource exposes CloudSyncState.error with actionable message
+      final failingRepo = CloudSyncRepository(
+        storageDatasource: StorageDatasourceImpl(),
+        telemetryDatasource: LocalPlayTelemetryDatasourceImpl(),
+        cloudDatasource: _FailingCloudSyncDatasource(),
+      );
+      final failingAuth = _FakeFirebaseAuth(initialUser: fakeUser);
+      final failingVm = AuthViewModel(
+        firebaseAuth: failingAuth,
+        cloudSyncRepository: failingRepo,
+      );
+      addTearDown(() {
+        failingVm.dispose();
+        failingAuth.dispose();
+      });
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(failingVm.syncState, equals(CloudSyncState.error));
+      expect(failingVm.syncErrorMessage, contains('Cloud permission denied'));
+    });
   });
+}
+
+class _FakeUser extends Fake implements User {
+  @override
+  final String uid;
+  @override
+  final String? email;
+  @override
+  final String? displayName;
+  @override
+  String get photoURL => 'https://example.com/avatar.jpg';
+
+  _FakeUser({
+    required this.uid,
+    this.email,
+    this.displayName,
+  });
+}
+
+class _FakeFirebaseAuth extends Fake implements FirebaseAuth {
+  final _ctrl = StreamController<User?>.broadcast();
+  final User? _current;
+
+  _FakeFirebaseAuth({User? initialUser}) : _current = initialUser;
+
+  @override
+  User? get currentUser => _current;
+
+  @override
+  Stream<User?> authStateChanges() => _ctrl.stream;
+
+  void dispose() => _ctrl.close();
+}
+
+class _FailingCloudSyncDatasource extends _FakeCloudSyncDatasource {
+  @override
+  Future<List<SyncedLikedSong>> fetchLikedSongDeltas(
+    String uid, {
+    required int sinceMs,
+  }) async {
+    throw Exception('cloud_firestore/permission-denied: Missing permissions');
+  }
 }
 
 class _GateTestDriver implements SoLoudAudioDriver {

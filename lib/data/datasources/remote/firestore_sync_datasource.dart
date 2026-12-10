@@ -21,12 +21,16 @@ abstract class CloudSyncDatasource {
 
   Future<void> pushLikedSongDeltas(String uid, List<SyncedLikedSong> items);
 
+  Future<void> deleteLikedSongDocs(String uid, List<String> songIds);
+
   Future<List<SyncedPlaylist>> fetchPlaylistDeltas(
     String uid, {
     required int sinceMs,
   });
 
   Future<void> pushPlaylistDeltas(String uid, List<SyncedPlaylist> items);
+
+  Future<void> deletePlaylistDocs(String uid, List<String> playlistIds);
 
   Future<List<SongPlayStatsModel>> fetchTelemetryDeltas(
     String uid, {
@@ -70,12 +74,12 @@ class FirestoreSyncDatasourceImpl implements CloudSyncDatasource {
   }) async {
     await _userDoc(uid).set({
       'uid': uid,
-      'email': email,
-      'displayName': displayName,
-      'photoUrl': photoUrl,
+      'email': clampSyncString(email, 120),
+      'displayName': clampSyncString(displayName, 120),
+      'photoUrl': sanitizeSyncHttpUrl(photoUrl),
       'ageVerified13Plus': ageVerified13Plus,
-      'lastSyncedAtMs': lastSyncedAtMs,
-      'updatedAtMs': lastSyncedAtMs,
+      'lastSyncedAtMs': lastSyncedAtMs < 0 ? 0 : lastSyncedAtMs,
+      'updatedAtMs': lastSyncedAtMs < 0 ? 0 : lastSyncedAtMs,
     }, SetOptions(merge: true));
   }
 
@@ -184,9 +188,11 @@ class FirestoreSyncDatasourceImpl implements CloudSyncDatasource {
       final batch = firestore.batch();
       final end = (i + chunkSize < stats.length) ? i + chunkSize : stats.length;
       for (final stat in stats.sublist(i, end)) {
-        final payload = stat.toJson()..['updatedAtMs'] = nowMs;
+        final safeId = clampSyncString(stat.songId, 128);
+        if (safeId.isEmpty) continue;
+        final payload = stat.toFirestore(updatedAtMs: nowMs);
         batch.set(
-          _telemetryCol(uid).doc(stat.songId),
+          _telemetryCol(uid).doc(safeId),
           payload,
           SetOptions(merge: true),
         );
@@ -194,6 +200,31 @@ class FirestoreSyncDatasourceImpl implements CloudSyncDatasource {
       await batch.commit();
     }
   }
+
+  Future<void> _deleteDocIds(
+    CollectionReference<Map<String, dynamic>> col,
+    List<String> docIds,
+  ) async {
+    if (docIds.isEmpty) return;
+    const chunkSize = 400;
+    for (int i = 0; i < docIds.length; i += chunkSize) {
+      final batch = firestore.batch();
+      final end = (i + chunkSize < docIds.length) ? i + chunkSize : docIds.length;
+      for (final id in docIds.sublist(i, end)) {
+        if (id.trim().isEmpty) continue;
+        batch.delete(col.doc(id));
+      }
+      await batch.commit();
+    }
+  }
+
+  @override
+  Future<void> deleteLikedSongDocs(String uid, List<String> songIds) =>
+      _deleteDocIds(_likedCol(uid), songIds);
+
+  @override
+  Future<void> deletePlaylistDocs(String uid, List<String> playlistIds) =>
+      _deleteDocIds(_playlistsCol(uid), playlistIds);
 
   @override
   Future<void> purgeUserData(String uid) async {

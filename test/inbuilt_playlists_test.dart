@@ -1,48 +1,90 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
-import 'package:dilse/data/models/playlist_model.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:dilse/core/services/cloud_sync_engine.dart';
+import 'package:dilse/data/datasources/local/storage_datasource.dart';
+import 'package:dilse/data/models/song_model.dart';
+import 'package:dilse/data/models/sync_models.dart';
 
 void main() {
-  test('Inbuilt Playlists JSON structure and song counts verification', () {
+  test('Legacy hardcoded inbuilt_playlists.json bundle is removed and legacy 600+ seeded likes are purged', () async {
     final file = File('assets/inbuilt_playlists.json');
-    expect(file.existsSync(), isTrue, reason: 'assets/inbuilt_playlists.json must exist');
+    expect(
+      file.existsSync(),
+      isFalse,
+      reason: 'Deprecated 600+ song inbuilt_playlists.json must not ship in APK assets',
+    );
 
-    final jsonStr = file.readAsStringSync();
-    final decoded = jsonDecode(jsonStr) as List<dynamic>;
+    const legacySpotifySong1 = SongModel(
+      id: '6yKJ79xxOazt97C09GvxSK',
+      title: 'Old Seeded Track 1',
+      artist: 'Seed Artist',
+      album: 'Seed Album',
+      thumbnailUrl: '',
+      streamUrl: '',
+      duration: Duration(seconds: 210),
+      source: 'spotify_import',
+    );
+    const legacySpotifySong2 = SongModel(
+      id: '4u2Ao0pxwnKN7YwueqQnh2',
+      title: 'Old Seeded Track 2',
+      artist: 'Seed Artist 2',
+      album: 'Seed Album 2',
+      thumbnailUrl: '',
+      streamUrl: '',
+      duration: Duration(seconds: 195),
+      source: 'jiosaavn', // Even if source was defaulted on Firestore pull
+    );
+    const realUserLiked = SongModel(
+      id: 'gZsIAUmO',
+      title: 'Samajavaragamana - Male',
+      artist: 'Sid Sriram',
+      album: 'Ala Vaikunthapurramuloo',
+      thumbnailUrl: 'https://c.saavncdn.com/517/test-500x500.jpg',
+      streamUrl: '',
+      duration: Duration(seconds: 204),
+      source: 'jiosaavn',
+    );
 
-    expect(decoded.length, equals(5), reason: 'Must contain 5 inbuilt playlists: liked1 through liked5');
+    SharedPreferences.setMockInitialValues({
+      'dilse_liked_songs_v2': [
+        jsonEncode(legacySpotifySong1.toJson()),
+        jsonEncode(legacySpotifySong2.toJson()),
+        jsonEncode(realUserLiked.toJson()),
+      ],
+    });
 
-    final playlists = decoded
-        .map((p) => PlaylistModel.fromJson(p as Map<String, dynamic>))
-        .toList();
+    final storage = StorageDatasourceImpl();
+    final liked = await storage.getLikedSongs();
+    expect(liked.map((s) => s.id), equals(['gZsIAUmO']));
 
-    final titles = playlists.map((p) => p.title).toList();
-    expect(titles, equals(['liked1', 'liked2', 'liked3', 'liked4', 'liked5']));
+    // Verify persisted preferences were stripped too
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('dilse_liked_songs_v2')!.length, equals(1));
 
-    final liked1 = playlists.firstWhere((p) => p.title == 'liked1');
-    final liked2 = playlists.firstWhere((p) => p.title == 'liked2');
-    final liked3 = playlists.firstWhere((p) => p.title == 'liked3');
-    final liked4 = playlists.firstWhere((p) => p.title == 'liked4');
-    final liked5 = playlists.firstWhere((p) => p.title == 'liked5');
-
-    // Combination playlists (liked1 & liked2)
-    expect(liked1.songs.length, greaterThan(350));
-    expect(liked2.songs.length, greaterThan(350));
-
-    // Language-specific playlists
-    expect(liked3.songs.length, greaterThan(300), reason: 'liked3 (Telugu) must have 300+ songs');
-    expect(liked4.songs.length, greaterThan(150), reason: 'liked4 (Hindi) must have 150+ songs');
-    expect(liked5.songs.length, greaterThan(150), reason: 'liked5 (English) must have 150+ songs');
-
-    // Verify all songs have valid IDs and non-empty titles
-    for (final pl in playlists) {
-      for (final s in pl.songs) {
-        expect(s.id.isNotEmpty, isTrue);
-        expect(s.title.isNotEmpty, isTrue);
-        expect(s.artist.isNotEmpty, isTrue);
-      }
-    }
+    // Verify CloudSyncEngine rejects incoming hardcoded songs from Firestore and deletes them
+    final merge = CloudSyncEngine.mergeLikedSongs(
+      localSongs: liked,
+      localUpdatedAtMs: const {'gZsIAUmO': 1000},
+      localTombstonesMs: const {},
+      cloudDeltas: const [
+        SyncedLikedSong(
+          song: legacySpotifySong2,
+          likedAtMs: 500,
+          updatedAtMs: 500,
+          deleted: false,
+        ),
+      ],
+      nowMs: 2000,
+    );
+    expect(merge.mergedLocalSongs.map((s) => s.id), equals(['gZsIAUmO']));
+    expect(merge.legacyIdsToDelete, contains(legacySpotifySong2.id));
+    expect(
+      merge.toPushToCloud.any((d) => d.song.id == legacySpotifySong2.id),
+      isFalse,
+    );
   });
 }
-

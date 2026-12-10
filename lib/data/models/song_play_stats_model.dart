@@ -1,4 +1,5 @@
 import 'package:meta/meta.dart';
+import 'sync_models.dart';
 
 /// Pure immutable model tracking per-song listening telemetry.
 /// Structured cleanly for seamless migration from local storage to Cloud Firestore documents.
@@ -66,7 +67,7 @@ class SongPlayStatsModel {
     );
   }
 
-  /// Serializes to a flat JSON/Firestore-compatible map.
+  /// Serializes to a flat JSON map for local telemetry storage.
   Map<String, dynamic> toJson() {
     return {
       'songId': songId,
@@ -80,6 +81,25 @@ class SongPlayStatsModel {
       'earlySkipCount': earlySkipCount,
       'lastPlayedAtMs': lastPlayedAtMs,
       'lastNostalgicAtMs': lastNostalgicAtMs,
+    };
+  }
+
+  /// Serializes with strict clamping & URL sanitization matching `firestore.rules`
+  /// (`isValidTelemetry`).
+  Map<String, dynamic> toFirestore({required int updatedAtMs}) {
+    return {
+      'songId': clampSyncString(songId, 128),
+      'title': clampSyncString(title, 200),
+      'artist': clampSyncString(artist, 200),
+      'album': clampSyncString(album, 200),
+      'thumbnailUrl': sanitizeSyncHttpUrl(thumbnailUrl),
+      'language': clampSyncString(language, 40),
+      'playCount': playCount < 0 ? 0 : playCount,
+      'completedCount': completedCount < 0 ? 0 : completedCount,
+      'earlySkipCount': earlySkipCount < 0 ? 0 : earlySkipCount,
+      'lastPlayedAtMs': lastPlayedAtMs < 0 ? 0 : lastPlayedAtMs,
+      'lastNostalgicAtMs': lastNostalgicAtMs < 0 ? 0 : lastNostalgicAtMs,
+      'updatedAtMs': updatedAtMs < 0 ? 0 : updatedAtMs,
     };
   }
 

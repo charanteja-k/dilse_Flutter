@@ -148,6 +148,19 @@ class SettingsScreen extends StatelessWidget {
 
             Text('ACCOUNT & DATA', style: typography.eyebrow),
             SizedBox(height: spacing.sm),
+            if (authVm != null && authVm.isSignedIn) ...[
+              _buildActionTile(
+                context,
+                icon: _syncStatusIcon(authVm.syncState),
+                title: authVm.syncState == CloudSyncState.error
+                    ? 'Cloud Backup Issue'
+                    : 'Cloud Backup & Sync',
+                subtitle: _syncStatusSubtitle(authVm),
+                isDestructive: authVm.syncState == CloudSyncState.error,
+                onTap: () => _handleManualSync(context, authVm),
+              ),
+              SizedBox(height: spacing.xs),
+            ],
             _buildActionTile(
               context,
               icon: Icons.delete_outline_rounded,
@@ -723,6 +736,54 @@ class SettingsScreen extends StatelessWidget {
       } else if (authVm.errorMessage != null) {
         DilSeNotification.info(context, authVm.errorMessage!);
       }
+    }
+  }
+
+  IconData _syncStatusIcon(CloudSyncState state) {
+    switch (state) {
+      case CloudSyncState.syncing:
+        return Icons.cloud_upload_rounded;
+      case CloudSyncState.synced:
+        return Icons.cloud_done_rounded;
+      case CloudSyncState.error:
+        return Icons.cloud_off_rounded;
+      case CloudSyncState.idle:
+        return Icons.cloud_sync_rounded;
+    }
+  }
+
+  String _syncStatusSubtitle(AuthViewModel authVm) {
+    switch (authVm.syncState) {
+      case CloudSyncState.syncing:
+        return 'Syncing library & listening stats...';
+      case CloudSyncState.synced:
+        final t = authVm.lastSyncedAt;
+        if (t == null) return 'All data backed up • Tap to sync now';
+        final hh = t.hour.toString().padLeft(2, '0');
+        final mm = t.minute.toString().padLeft(2, '0');
+        return 'Backed up at $hh:$mm • Tap to sync now';
+      case CloudSyncState.error:
+        return '${authVm.syncErrorMessage ?? 'Sync failed'} • Tap to retry';
+      case CloudSyncState.idle:
+        return 'Tap to sync likes, playlists & play stats';
+    }
+  }
+
+  Future<void> _handleManualSync(
+    BuildContext context,
+    AuthViewModel authVm,
+  ) async {
+    if (authVm.syncState == CloudSyncState.syncing) return;
+    HapticFeedback.lightImpact();
+    await authVm.triggerBackgroundSync();
+    if (!context.mounted) return;
+    if (authVm.syncState == CloudSyncState.error) {
+      DilSeNotification.info(
+        context,
+        authVm.syncErrorMessage ?? 'Cloud backup failed',
+      );
+    } else if (authVm.syncState == CloudSyncState.synced) {
+      DilSeNotification.info(context, 'Cloud backup is up to date');
     }
   }
 }

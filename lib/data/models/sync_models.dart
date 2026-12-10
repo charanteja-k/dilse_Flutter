@@ -2,12 +2,14 @@ import 'package:meta/meta.dart';
 import 'playlist_model.dart';
 import 'song_model.dart';
 
-String _clampStr(String val, int maxLen) {
+/// Clamps [val] to [maxLen] characters after trimming whitespace.
+String clampSyncString(String val, int maxLen) {
   final t = val.trim();
   return t.length <= maxLen ? t : t.substring(0, maxLen);
 }
 
-String _sanitizeHttpUrl(String val, {int maxLen = 500}) {
+/// Validates and clamps an HTTP/HTTPS URL for Firestore rules (`isValidOptionalUrl`).
+String sanitizeSyncHttpUrl(String val, {int maxLen = 500}) {
   final t = val.trim();
   if (t.isEmpty || t.length > maxLen) return '';
   if (t.startsWith('https://') || t.startsWith('http://')) return t;
@@ -32,11 +34,11 @@ class SyncedLikedSong {
   });
 
   Map<String, dynamic> toFirestore() => {
-        'id': _clampStr(song.id, 128),
-        'title': _clampStr(song.title, 200),
-        'artist': _clampStr(song.artist, 200),
-        'album': _clampStr(song.album, 200),
-        'thumbnailUrl': _sanitizeHttpUrl(song.thumbnailUrl),
+        'id': clampSyncString(song.id, 128),
+        'title': clampSyncString(song.title, 200),
+        'artist': clampSyncString(song.artist, 200),
+        'album': clampSyncString(song.album, 200),
+        'thumbnailUrl': sanitizeSyncHttpUrl(song.thumbnailUrl),
         'durationSeconds': song.duration.inSeconds.clamp(0, 86400),
         'likedAtMs': likedAtMs < 0 ? 0 : likedAtMs,
         'updatedAtMs': updatedAtMs < 0 ? 0 : updatedAtMs,
@@ -78,13 +80,13 @@ class SyncedPlaylist {
   });
 
   static Map<String, dynamic> _songWithoutStream(SongModel s) => {
-        'id': _clampStr(s.id, 128),
-        'title': _clampStr(s.title, 200),
-        'artist': _clampStr(s.artist, 200),
-        'album': _clampStr(s.album, 200),
-        'thumbnailUrl': _sanitizeHttpUrl(s.thumbnailUrl),
+        'id': clampSyncString(s.id, 128),
+        'title': clampSyncString(s.title, 200),
+        'artist': clampSyncString(s.artist, 200),
+        'album': clampSyncString(s.album, 200),
+        'thumbnailUrl': sanitizeSyncHttpUrl(s.thumbnailUrl),
         'durationSeconds': s.duration.inSeconds.clamp(0, 86400),
-        'source': _clampStr(s.source, 40),
+        'source': clampSyncString(s.source, 40),
       };
 
   static SongModel _songFromMap(Map<String, dynamic> map) {
@@ -102,13 +104,13 @@ class SyncedPlaylist {
   }
 
   Map<String, dynamic> toFirestore() {
-    final safeTitle = _clampStr(playlist.title, 120);
+    final safeTitle = clampSyncString(playlist.title, 120);
     final createdMs = playlist.createdAt.millisecondsSinceEpoch;
     return {
-      'id': _clampStr(playlist.id, 128),
+      'id': clampSyncString(playlist.id, 128),
       'title': safeTitle.isEmpty ? 'Playlist' : safeTitle,
-      'description': _clampStr(playlist.description, 500),
-      'thumbnailUrl': _sanitizeHttpUrl(playlist.thumbnailUrl),
+      'description': clampSyncString(playlist.description, 500),
+      'thumbnailUrl': sanitizeSyncHttpUrl(playlist.thumbnailUrl),
       'createdAtMs': createdMs < 0 ? 0 : createdMs,
       'updatedAtMs': updatedAtMs < 0 ? 0 : updatedAtMs,
       'deleted': deleted,

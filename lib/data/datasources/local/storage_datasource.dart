@@ -66,7 +66,9 @@ class StorageDatasourceImpl implements StorageDatasource {
     final parsed = raw
         .map((str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
         .toList();
-    final deduped = SongIdentity.deduplicate(parsed);
+    final deduped = SongIdentity.deduplicate(
+      parsed.where((s) => !SongIdentity.isLegacyHardcodedSeed(s)),
+    );
     if (deduped.length != parsed.length) {
       await prefs.setStringList(
         _likedKey,
@@ -78,7 +80,9 @@ class StorageDatasourceImpl implements StorageDatasource {
 
   @override
   Future<void> saveLikedSongs(List<SongModel> songs) async {
-    final deduped = SongIdentity.deduplicate(songs);
+    final deduped = SongIdentity.deduplicate(
+      songs.where((s) => !SongIdentity.isLegacyHardcodedSeed(s)),
+    );
     final prefs = await SharedPreferences.getInstance();
     final raw = deduped.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(_likedKey, raw);
@@ -115,7 +119,9 @@ class StorageDatasourceImpl implements StorageDatasource {
         changed = true;
         continue;
       }
-      final cleanSongs = SongIdentity.deduplicate(p.songs);
+      final cleanSongs = SongIdentity.deduplicate(
+        p.songs.where((s) => !SongIdentity.isLegacyHardcodedSeed(s)),
+      );
       if (cleanSongs.length != p.songs.length) {
         changed = true;
         filtered.add(p.copyWith(songs: cleanSongs));
@@ -134,8 +140,17 @@ class StorageDatasourceImpl implements StorageDatasource {
 
   @override
   Future<void> savePlaylists(List<PlaylistModel> playlists) async {
+    final cleaned = <PlaylistModel>[
+      for (final p in playlists)
+        if (!p.id.startsWith('inbuilt_'))
+          p.copyWith(
+            songs: SongIdentity.deduplicate(
+              p.songs.where((s) => !SongIdentity.isLegacyHardcodedSeed(s)),
+            ),
+          ),
+    ];
     final prefs = await SharedPreferences.getInstance();
-    final raw = playlists.map((p) => jsonEncode(p.toJson())).toList();
+    final raw = cleaned.map((p) => jsonEncode(p.toJson())).toList();
     await prefs.setStringList(_playlistsKey, raw);
   }
 
@@ -146,7 +161,9 @@ class StorageDatasourceImpl implements StorageDatasource {
     final parsed = raw
         .map((str) => SongModel.fromJson(jsonDecode(str) as Map<String, dynamic>))
         .toList();
-    final deduped = SongIdentity.deduplicate(parsed);
+    final deduped = SongIdentity.deduplicate(
+      parsed.where((s) => !SongIdentity.isLegacyHardcodedSeed(s)),
+    );
     if (deduped.length != parsed.length) {
       await prefs.setStringList(
         _historyKey,

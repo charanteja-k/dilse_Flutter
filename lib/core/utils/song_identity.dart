@@ -21,6 +21,19 @@ class SongIdentity {
     caseSensitive: false,
   );
 
+  static final RegExp _legacySpotifyIdPattern = RegExp(r'^[A-Za-z0-9]{22}$');
+
+  /// Returns `true` when [id] matches the 22-character Base62 Spotify track ID format.
+  static bool isLegacyId(String id) => _legacySpotifyIdPattern.hasMatch(id.trim());
+
+  /// Returns `true` for tracks originating from the deprecated hardcoded
+  /// `spotify_import` pre-seed (~719 songs with 22-char Spotify IDs),
+  /// including cloud-synced copies where `fromFirestore` defaulted `source`.
+  static bool isLegacyHardcodedSeed(SongModel song) {
+    if (song.source.trim().toLowerCase() == 'spotify_import') return true;
+    return isLegacyId(song.id);
+  }
+
   /// Returns a normalized canonical key (`title|primaryArtist`) for [song]
   /// so identical tracks with different provider IDs are recognized as the same song.
   static String canonicalKey(SongModel song) {

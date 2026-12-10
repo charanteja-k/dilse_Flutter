@@ -18,6 +18,8 @@ class CloudSyncRepository {
 
   static const String _syncMetaKey = 'dilse_cloud_sync_meta_v1';
   static const String _lastSyncPrefix = 'dilse_cloud_last_sync_';
+  static const String _legacyPurgeFlagPrefix =
+      'dilse_legacy_spotify_cloud_purged_v1_';
 
   bool _isSyncing = false;
 
@@ -71,6 +73,9 @@ class CloudSyncRepository {
       final prefs = await SharedPreferences.getInstance();
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       final lastSyncedMs = prefs.getInt('$_lastSyncPrefix$uid') ?? 0;
+      final needsLegacyCloudPurge =
+          !(prefs.getBool('$_legacyPurgeFlagPrefix$uid') ?? false);
+      final collectionSinceMs = needsLegacyCloudPurge ? 0 : lastSyncedMs;
       final meta = await _loadMeta(prefs);
 
       // 1. Load current local snapshots + sync metadata
@@ -126,10 +131,10 @@ class CloudSyncRepository {
         playlistTombstones.remove(p.id);
       }
 
-      // 2. Fetch incremental cloud deltas concurrently
+      // 2. Fetch incremental cloud deltas concurrently (or full scan on one-time legacy purge)
       final cloudResults = await Future.wait([
-        cloudDatasource.fetchLikedSongDeltas(uid, sinceMs: lastSyncedMs),
-        cloudDatasource.fetchPlaylistDeltas(uid, sinceMs: lastSyncedMs),
+        cloudDatasource.fetchLikedSongDeltas(uid, sinceMs: collectionSinceMs),
+        cloudDatasource.fetchPlaylistDeltas(uid, sinceMs: collectionSinceMs),
         cloudDatasource.fetchTelemetryDeltas(uid, sinceMs: lastSyncedMs),
       ]);
 
@@ -139,8 +144,8 @@ class CloudSyncRepository {
         localTombstonesMs: likedTombstones,
         cloudDeltas: cloudResults[0] as dynamic,
         nowMs: nowMs,
-        sinceMs: lastSyncedMs,
-        isFullInitialSync: lastSyncedMs == 0,
+        sinceMs: collectionSinceMs,
+        isFullInitialSync: collectionSinceMs == 0,
       );
 
       final playlistMerge = CloudSyncEngine.mergePlaylists(
@@ -169,10 +174,12 @@ class CloudSyncRepository {
         }
       }
 
-      // 4. Push local-only / newer updates & tombstones to Firestore
+      // 4. Push local-only / newer updates & hard-delete legacy seeds from Firestore
       await Future.wait([
         cloudDatasource.pushLikedSongDeltas(uid, likedMerge.toPushToCloud),
+        cloudDatasource.deleteLikedSongDocs(uid, likedMerge.legacyIdsToDelete),
         cloudDatasource.pushPlaylistDeltas(uid, playlistMerge.toPushToCloud),
+        cloudDatasource.deletePlaylistDocs(uid, playlistMerge.legacyIdsToDelete),
         cloudDatasource.pushTelemetryDeltas(
           uid,
           telemetryMerge.toPushToCloud,
@@ -187,7 +194,7 @@ class CloudSyncRepository {
         ),
       ]);
 
-      // 5. Save updated local sync metadata & high-water mark
+      // 5. Save updated local sync metadata, one-time purge flag & high-water mark
       final nextDigests = <String, String>{
         for (final p in playlistMerge.mergedLocalPlaylists)
           p.id: _playlistDigest(p),
@@ -203,6 +210,9 @@ class CloudSyncRepository {
         }),
       );
       await prefs.setInt('$_lastSyncPrefix$uid', nowMs);
+      if (needsLegacyCloudPurge) {
+        await prefs.setBool('$_legacyPurgeFlagPrefix$uid', true);
+      }
 
       final pushed = likedMerge.toPushToCloud.length +
           playlistMerge.toPushToCloud.length +
@@ -222,6 +232,7 @@ class CloudSyncRepository {
     await cloudDatasource.purgeUserData(uid);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('$_lastSyncPrefix$uid');
+    await prefs.remove('$_legacyPurgeFlagPrefix$uid');
     await prefs.remove(_syncMetaKey);
   }
 }

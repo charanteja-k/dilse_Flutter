@@ -2,6 +2,7 @@ import '../../data/models/playlist_model.dart';
 import '../../data/models/song_model.dart';
 import '../../data/models/song_play_stats_model.dart';
 import '../../data/models/sync_models.dart';
+import '../utils/song_identity.dart';
 
 /// Pure deterministic delta-merge engine for Local-First <-> Firestore sync.
 /// Handles intersection/union with Last-Write-Wins timestamps and deletion tombstones
@@ -12,6 +13,7 @@ class CloudSyncEngine {
   static ({
     List<SongModel> mergedLocalSongs,
     List<SyncedLikedSong> toPushToCloud,
+    List<String> legacyIdsToDelete,
     Map<String, int> nextUpdatedAtMs,
     Map<String, int> nextTombstonesMs,
     bool localChanged,
@@ -25,16 +27,24 @@ class CloudSyncEngine {
     bool isFullInitialSync = false,
   }) {
     final localMap = <String, SongModel>{
-      for (final s in localSongs) s.id: s,
+      for (final s in localSongs)
+        if (!SongIdentity.isLegacyHardcodedSeed(s)) s.id: s,
     };
-    final updatedMap = Map<String, int>.from(localUpdatedAtMs);
-    final tombstones = Map<String, int>.from(localTombstonesMs);
+    final updatedMap = <String, int>{
+      for (final e in localUpdatedAtMs.entries)
+        if (!SongIdentity.isLegacyId(e.key)) e.key: e.value,
+    };
+    final tombstones = <String, int>{
+      for (final e in localTombstonesMs.entries)
+        if (!SongIdentity.isLegacyId(e.key)) e.key: e.value,
+    };
     final cloudMap = <String, SyncedLikedSong>{
       for (final c in cloudDeltas) c.song.id: c,
     };
 
-    bool localChanged = false;
+    bool localChanged = localMap.length != localSongs.length;
     final toPush = <SyncedLikedSong>[];
+    final legacyIdsToDelete = <String>[];
     final pushedIds = <String>{};
 
     // 1. Apply incoming cloud deltas against local items and local tombstones.
@@ -44,6 +54,13 @@ class CloudSyncEngine {
       final localSong = localMap[id];
       final localTs = updatedMap[id] ?? 0;
       final localDelTs = tombstones[id] ?? 0;
+
+      // Permanently delete legacy hardcoded spotify_import pre-seeds from Firestore
+      // instead of keeping tombstone docs.
+      if (SongIdentity.isLegacyHardcodedSeed(cloud.song)) {
+        legacyIdsToDelete.add(id);
+        continue;
+      }
 
       if (cloud.deleted) {
         if (localSong != null && cloud.updatedAtMs >= localTs) {
@@ -155,15 +172,29 @@ class CloudSyncEngine {
     return (
       mergedLocalSongs: merged,
       toPushToCloud: toPush,
+      legacyIdsToDelete: legacyIdsToDelete,
       nextUpdatedAtMs: updatedMap,
       nextTombstonesMs: tombstones,
       localChanged: localChanged,
     );
   }
 
+  static ({PlaylistModel cleaned, bool changed}) _stripLegacySongs(
+    PlaylistModel pl,
+  ) {
+    final cleanSongs = SongIdentity.deduplicate(
+      pl.songs.where((s) => !SongIdentity.isLegacyHardcodedSeed(s)),
+    );
+    if (cleanSongs.length == pl.songs.length) {
+      return (cleaned: pl, changed: false);
+    }
+    return (cleaned: pl.copyWith(songs: cleanSongs), changed: true);
+  }
+
   static ({
     List<PlaylistModel> mergedLocalPlaylists,
     List<SyncedPlaylist> toPushToCloud,
+    List<String> legacyIdsToDelete,
     Map<String, int> nextUpdatedAtMs,
     Map<String, int> nextTombstonesMs,
     bool localChanged,
@@ -174,17 +205,32 @@ class CloudSyncEngine {
     required List<SyncedPlaylist> cloudDeltas,
     required int nowMs,
   }) {
-    final localMap = <String, PlaylistModel>{
-      for (final p in localPlaylists) p.id: p,
+    final localMap = <String, PlaylistModel>{};
+    bool localChanged = false;
+    for (final p in localPlaylists) {
+      if (p.id.startsWith('inbuilt_')) {
+        localChanged = true;
+        continue;
+      }
+      final stripped = _stripLegacySongs(p);
+      if (stripped.changed) localChanged = true;
+      localMap[p.id] = stripped.cleaned;
+    }
+
+    final updatedMap = <String, int>{
+      for (final e in localUpdatedAtMs.entries)
+        if (!e.key.startsWith('inbuilt_')) e.key: e.value,
     };
-    final updatedMap = Map<String, int>.from(localUpdatedAtMs);
-    final tombstones = Map<String, int>.from(localTombstonesMs);
+    final tombstones = <String, int>{
+      for (final e in localTombstonesMs.entries)
+        if (!e.key.startsWith('inbuilt_')) e.key: e.value,
+    };
     final cloudMap = <String, SyncedPlaylist>{
       for (final c in cloudDeltas) c.playlist.id: c,
     };
 
-    bool localChanged = false;
     final toPush = <SyncedPlaylist>[];
+    final legacyIdsToDelete = <String>[];
 
     for (final entry in cloudMap.entries) {
       final id = entry.key;
@@ -192,6 +238,11 @@ class CloudSyncEngine {
       final localPl = localMap[id];
       final localTs = updatedMap[id] ?? 0;
       final localDelTs = tombstones[id] ?? 0;
+
+      if (id.startsWith('inbuilt_')) {
+        legacyIdsToDelete.add(id);
+        continue;
+      }
 
       if (cloud.deleted) {
         if (localPl != null && cloud.updatedAtMs >= localTs) {
@@ -214,16 +265,41 @@ class CloudSyncEngine {
         continue;
       }
 
+      final cleanedCloud = _stripLegacySongs(cloud.playlist);
       if (localPl == null || cloud.updatedAtMs > localTs) {
-        localMap[id] = cloud.playlist;
-        updatedMap[id] = cloud.updatedAtMs;
+        localMap[id] = cleanedCloud.cleaned;
+        updatedMap[id] = cleanedCloud.changed
+            ? (nowMs > cloud.updatedAtMs ? nowMs : cloud.updatedAtMs + 1)
+            : cloud.updatedAtMs;
         tombstones.remove(id);
         localChanged = true;
+        if (cleanedCloud.changed) {
+          toPush.add(
+            SyncedPlaylist(
+              playlist: cleanedCloud.cleaned,
+              updatedAtMs: updatedMap[id]!,
+              deleted: false,
+            ),
+          );
+        }
+      } else if (cleanedCloud.changed) {
+        // Cloud still holds legacy spotify_import tracks inside this custom playlist;
+        // push the cleaned local version to scrub Firestore.
+        final pushTs =
+            nowMs > cloud.updatedAtMs ? nowMs : cloud.updatedAtMs + 1;
+        updatedMap[id] = pushTs;
+        toPush.add(
+          SyncedPlaylist(
+            playlist: localPl,
+            updatedAtMs: pushTs,
+            deleted: false,
+          ),
+        );
       }
     }
 
-    for (final pl in localPlaylists) {
-      if (!localMap.containsKey(pl.id)) continue;
+    for (final entry in localMap.entries) {
+      final pl = entry.value;
       final localTs = updatedMap[pl.id] ?? nowMs;
       updatedMap[pl.id] = localTs;
       final cloud = cloudMap[pl.id];
@@ -262,6 +338,7 @@ class CloudSyncEngine {
     return (
       mergedLocalPlaylists: merged,
       toPushToCloud: toPush,
+      legacyIdsToDelete: legacyIdsToDelete,
       nextUpdatedAtMs: updatedMap,
       nextTombstonesMs: tombstones,
       localChanged: localChanged,
@@ -278,15 +355,17 @@ class CloudSyncEngine {
     required List<SongPlayStatsModel> cloudDeltas,
   }) {
     final map = <String, SongPlayStatsModel>{
-      for (final s in localStats) s.songId: s,
+      for (final s in localStats)
+        if (!SongIdentity.isLegacyId(s.songId)) s.songId: s,
     };
     final cloudMap = <String, SongPlayStatsModel>{
-      for (final c in cloudDeltas) c.songId: c,
+      for (final c in cloudDeltas)
+        if (!SongIdentity.isLegacyId(c.songId)) c.songId: c,
     };
-    bool localChanged = false;
+    bool localChanged = map.length != localStats.length;
     final toPush = <SongPlayStatsModel>[];
 
-    for (final c in cloudDeltas) {
+    for (final c in cloudMap.values) {
       final local = map[c.songId];
       if (local == null) {
         map[c.songId] = c;
@@ -323,7 +402,7 @@ class CloudSyncEngine {
       }
     }
 
-    for (final local in localStats) {
+    for (final local in map.values) {
       if (!cloudMap.containsKey(local.songId)) {
         toPush.add(local);
       }

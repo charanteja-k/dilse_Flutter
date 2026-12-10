@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../../../data/repositories/cloud_sync_repository.dart';
 
+/// Discrete cloud synchronization status exposed to Settings/Profile views.
+enum CloudSyncState { idle, syncing, synced, error }
+
 /// Pure business ViewModel managing Google Sign-In, Firebase Auth state,
 /// automatic Cloud Firestore sync on login/launch, and account deletion.
 /// Strictly adheres to AGENTS.md Invariants 1 & 3 (Provider only, zero BuildContext).
@@ -13,11 +16,15 @@ class AuthViewModel extends ChangeNotifier {
   final CloudSyncRepository? cloudSyncRepository;
 
   StreamSubscription<User?>? _authSub;
+  Timer? _syncDebounceTimer;
   User? _user;
   bool _isBusy = false;
   bool _isDisposed = false;
   bool _hasDeferredWelcome = false;
   String? _errorMessage;
+  CloudSyncState _syncState = CloudSyncState.idle;
+  DateTime? _lastSyncedAt;
+  String? _syncErrorMessage;
 
   AuthViewModel({
     this.firebaseAuth,
@@ -47,6 +54,9 @@ class AuthViewModel extends ChangeNotifier {
   bool get shouldShowWelcomeGate =>
       firebaseAuth != null && !isSignedIn && !_hasDeferredWelcome;
   String? get errorMessage => _errorMessage;
+  CloudSyncState get syncState => _syncState;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+  String? get syncErrorMessage => _syncErrorMessage;
 
   /// Allows a signed-out listener to dismiss the welcome intro and browse
   /// the main app ("Login Later").
@@ -64,8 +74,22 @@ class AuthViewModel extends ChangeNotifier {
   String get email => _user?.email ?? '';
   String get photoUrl => _user?.photoURL ?? '';
 
+  String _friendlySyncError(Object error) {
+    final msg = error.toString().toLowerCase();
+    if (msg.contains('permission-denied')) {
+      return 'Cloud permission denied. Please update or sign in again.';
+    }
+    if (msg.contains('unavailable') || msg.contains('network')) {
+      return 'Offline — backup will retry when connected.';
+    }
+    return 'Cloud backup failed. Tap Sync Now to retry.';
+  }
+
   Future<void> _syncForUser(User user) async {
-    if (cloudSyncRepository == null) return;
+    if (cloudSyncRepository == null || _isDisposed) return;
+    _syncState = CloudSyncState.syncing;
+    _syncErrorMessage = null;
+    notifyListeners();
     try {
       await cloudSyncRepository!.syncUser(
         uid: user.uid,
@@ -73,17 +97,42 @@ class AuthViewModel extends ChangeNotifier {
         displayName: user.displayName ?? '',
         photoUrl: user.photoURL ?? '',
       );
+      _syncState = CloudSyncState.synced;
+      _lastSyncedAt = DateTime.now();
+      _syncErrorMessage = null;
     } catch (e) {
-      debugPrint('[CloudSync] Background sync note: $e');
+      _syncState = CloudSyncState.error;
+      _syncErrorMessage = _friendlySyncError(e);
+      debugPrint('[CloudSync] Background sync failed: $e');
+    } finally {
+      if (!_isDisposed) {
+        notifyListeners();
+      }
     }
   }
 
   /// Triggers an immediate non-blocking cloud sync for the signed-in user
-  /// (e.g. after playlist creation/modification).
+  /// (e.g. after playlist creation/modification or manual retry).
   Future<void> triggerBackgroundSync() async {
+    _syncDebounceTimer?.cancel();
     final current = _user ?? firebaseAuth?.currentUser;
     if (current == null || _isDisposed) return;
     await _syncForUser(current);
+  }
+
+  /// Debounces frequent mutations (likes, play counts, completions, skips)
+  /// into a single Cloud Firestore sync after [delay].
+  void scheduleBackgroundSync({
+    Duration delay = const Duration(seconds: 4),
+  }) {
+    final current = _user ?? firebaseAuth?.currentUser;
+    if (current == null || _isDisposed || cloudSyncRepository == null) return;
+    _syncDebounceTimer?.cancel();
+    _syncDebounceTimer = Timer(delay, () {
+      if (!_isDisposed) {
+        unawaited(triggerBackgroundSync());
+      }
+    });
   }
 
   Future<bool> signInWithGoogle() async {
@@ -137,11 +186,15 @@ class AuthViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
+      _syncDebounceTimer?.cancel();
       if (!kIsWeb && googleSignIn != null) {
         await googleSignIn!.signOut().catchError((_) => null);
       }
       await firebaseAuth!.signOut();
       _user = null;
+      _syncState = CloudSyncState.idle;
+      _lastSyncedAt = null;
+      _syncErrorMessage = null;
     } catch (e) {
       _errorMessage = 'Sign out failed. Please try again.';
     } finally {
@@ -163,12 +216,16 @@ class AuthViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
+      _syncDebounceTimer?.cancel();
       await cloudSyncRepository?.purgeCloudAndSyncMeta(current.uid);
       await current.delete();
       if (!kIsWeb && googleSignIn != null) {
         await googleSignIn!.signOut().catchError((_) => null);
       }
       _user = null;
+      _syncState = CloudSyncState.idle;
+      _lastSyncedAt = null;
+      _syncErrorMessage = null;
       return true;
     } catch (e) {
       _errorMessage =
@@ -186,6 +243,7 @@ class AuthViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _syncDebounceTimer?.cancel();
     _authSub?.cancel();
     super.dispose();
   }
