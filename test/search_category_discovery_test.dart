@@ -1,15 +1,65 @@
+import 'dart:async';
+import 'package:dilse/core/theme/app_theme.dart';
+import 'package:dilse/core/theme/theme_viewmodel.dart';
+import 'package:dilse/data/datasources/local/queue_manager.dart';
+import 'package:dilse/data/datasources/local/soloud_audio_driver.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/dilse_radio_state.dart';
+import 'package:dilse/data/models/quick_access_item.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/models/taste_profile_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/data/repositories/home_catalog_repository.dart';
+import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
+import 'package:dilse/features/home/views/collection_detail_screen.dart';
 import 'package:dilse/features/search/domain/usecases/resolve_category_songs_usecase.dart';
 import 'package:dilse/features/search/viewmodels/search_viewmodel.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeDetailDriver implements SoLoudAudioDriver {
+  final _stateCtrl = StreamController<PlaybackState>.broadcast();
+  final _posCtrl = StreamController<Duration>.broadcast();
+  final _durCtrl = StreamController<Duration>.broadcast();
+
+  @override
+  PlaybackState get currentState => PlaybackState.idle;
+  @override
+  Duration get currentPosition => Duration.zero;
+  @override
+  Duration get currentDuration => Duration.zero;
+  @override
+  Stream<PlaybackState> get stateStream => _stateCtrl.stream;
+  @override
+  Stream<Duration> get positionStream => _posCtrl.stream;
+  @override
+  Stream<Duration> get durationStream => _durCtrl.stream;
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<void> playSong(SongModel song) async {}
+  @override
+  Future<void> pause() async {}
+  @override
+  Future<void> resume() async {}
+  @override
+  Future<void> stop() async {}
+  @override
+  Future<void> seek(Duration position) async {}
+  @override
+  void dispose() {
+    _stateCtrl.close();
+    _posCtrl.close();
+    _durCtrl.close();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _CategoryFakeAudioRepo implements AudioRepository {
   final List<String> searchedQueries = [];
@@ -426,18 +476,42 @@ void main() {
         expect(q0.first, isNot(equals(q1.first)));
         expect(q0.any((q) => q.contains('Seedhe Maut')), isTrue);
 
-        // Consecutive SearchViewModel opens advance pagination/rotation
-        final repo = _CategoryFakeAudioRepo();
+        // Short-TTL cache prevents duplicate bursts; forceRefresh advances page & rotation
+        final repo = _CategoryFakeAudioRepo()
+          ..fallbackSongs = [
+            _song('hh_1', 'Not Like Us', 'Kendrick Lamar'),
+            _song('hh_2', 'Kohinoor', 'DIVINE'),
+          ];
         final vm = SearchViewModel(audioRepository: repo);
         addTearDown(vm.dispose);
+
         await vm.openCategorySongs(hipHop);
         final firstPages = List<int>.from(repo.searchedPages);
-        repo.searchedPages.clear();
-        await vm.openCategorySongs(hipHop);
-        final secondPages = List<int>.from(repo.searchedPages);
-
         expect(firstPages.contains(1), isTrue);
-        expect(secondPages.contains(2), isTrue);
+
+        repo.searchedPages.clear();
+        final cachedAgain = await vm.openCategorySongs(hipHop);
+        expect(repo.searchedPages, isEmpty);
+        expect(cachedAgain.length, equals(2));
+
+        // forceRefresh bypasses TTL and advances rotationSeed + page
+        await vm.openCategorySongs(hipHop, forceRefresh: true);
+        final refreshedPages = List<int>.from(repo.searchedPages);
+        expect(refreshedPages.contains(2), isTrue);
+
+        // loadMoreCategorySongs merges unseen canonical tracks while deduping existing ones
+        repo.fallbackSongs = [
+          _song('hh_2', 'Kohinoor', 'DIVINE'),
+          _song('hh_3', 'Big Dawgs', 'Hanumankind'),
+        ];
+        final merged = await vm.loadMoreCategorySongs(
+          hipHop,
+          existingSongs: cachedAgain,
+        );
+        expect(
+          merged.map((s) => s.title).toList(),
+          equals(['Not Like Us', 'Kohinoor', 'Big Dawgs']),
+        );
       },
     );
 
@@ -541,6 +615,124 @@ void main() {
         final sleepArt = vm.categoryArtworkFor('sleep');
         expect(sleepArt, contains('einaudi_500x500.jpg'));
         expect(sleepArt, isNot(contains('cat_spam')));
+      },
+    );
+  });
+
+  group('CollectionDetailScreen — Pagination, Refresh Mix & Hero Art Sync', () {
+    testWidgets(
+      'Syncs empty/low-res hero art to resolved track art, appends Load Next 35 Tracks, and swaps on Refresh Mix',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final playerVm = AudioPlayerViewModel(
+          audioDriver: _FakeDetailDriver(),
+          queueManager: QueueManager(),
+          audioRepository: _CategoryFakeAudioRepo(),
+        );
+        addTearDown(playerVm.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: playerVm,
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: CollectionDetailScreen(
+                item: const QuickAccessItem(
+                  id: 'rock_metal',
+                  title: 'Rock & Metal',
+                  subtitle: 'Riffs & Anthems',
+                  iconKey: 'category_rock_metal',
+                  // Low-res 150x150 seed -> should upgrade/sync to resolved hi-res track cover
+                  imageUrl: 'https://c.saavncdn.com/100/stale_150x150.jpg',
+                  songs: [],
+                ),
+                fallbackIcon: Icons.electric_bolt_rounded,
+                songLoader: () async => [
+                  _song(
+                    'rk1',
+                    'Numb',
+                    'Linkin Park',
+                    thumbnail: 'https://c.saavncdn.com/222/meteora_500x500.jpg',
+                  ),
+                ],
+                onLoadMore: (current) async => [
+                  ...current,
+                  _song(
+                    'rk2',
+                    'Choo Lo',
+                    'The Local Train',
+                    thumbnail: 'https://c.saavncdn.com/333/aalas_500x500.jpg',
+                  ),
+                ],
+                onRefreshMix: () async => [
+                  _song(
+                    'rk3',
+                    'Navarasam',
+                    'Thaikkudam Bridge',
+                    thumbnail:
+                        'https://c.saavncdn.com/444/navarasam_500x500.jpg',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+
+        expect(find.text('Numb'), findsOneWidget);
+        // Hero image synced from stale 150x150 to clean resolved track cover
+        expect(
+          find.byKey(
+            const ValueKey<String>(
+              'https://c.saavncdn.com/222/meteora_500x500.jpg',
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        // Load Next 35 Tracks appends Choo Lo cleanly
+        final loadMoreBtn = find.text('Load Next 35 Tracks');
+        await tester.ensureVisible(loadMoreBtn);
+        await tester.tap(loadMoreBtn);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+        expect(find.text('Choo Lo'), findsOneWidget);
+        expect(find.text('Riffs & Anthems • 2 Tracks'), findsOneWidget);
+
+        // Refresh Mix swaps tracklist to fresh rotated cohort and updates hero art
+        final refreshBtn = find.text('Refresh Mix');
+        await tester.ensureVisible(refreshBtn);
+        await tester.tap(refreshBtn);
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+        expect(find.text('Navarasam'), findsOneWidget);
+        expect(find.text('Numb'), findsNothing);
+        expect(
+          find.byKey(
+            const ValueKey<String>(
+              'https://c.saavncdn.com/444/navarasam_500x500.jpg',
+            ),
+          ),
+          findsOneWidget,
+        );
       },
     );
   });

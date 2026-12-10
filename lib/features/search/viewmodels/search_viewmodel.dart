@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/utils/song_identity.dart';
 import '../../../data/datasources/local/play_telemetry_datasource.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/album_model.dart';
@@ -83,6 +84,9 @@ class SearchViewModel extends ChangeNotifier {
   bool _hasLoadedCategoryArtworks = false;
   final Map<String, String> _categoryArtworkCache = {};
   final Map<String, int> _categoryRotationCursor = {};
+  final Map<String, ({List<SongModel> songs, int seed, DateTime fetchedAt})>
+  _categorySongCache = {};
+  static const Duration categoryCacheTtl = Duration(minutes: 5);
   final Map<String, String> _resolvedUserArtistPortraits = {};
   final Set<String> _attemptedUserArtistPortraits = {};
 
@@ -120,6 +124,13 @@ class SearchViewModel extends ChangeNotifier {
 
   String categoryArtworkFor(String categoryId) =>
       _categoryArtworkCache[categoryId] ?? '';
+
+  int categoryRotationSeedFor(String categoryId) =>
+      _categoryRotationCursor[categoryId] ?? 0;
+
+  void clearCategoryCache() {
+    _categorySongCache.clear();
+  }
 
   /// Returns results filtered according to the active [SearchFilter].
   List<SongModel> get filteredResults {
@@ -211,6 +222,10 @@ class SearchViewModel extends ChangeNotifier {
     List<String> preferredLanguages = const [],
   }) async {
     _isLoadingDynamicArtists = true;
+    if (preferredLanguages.isNotEmpty &&
+        preferredLanguages.join(',') != _lastPreferredLanguages.join(',')) {
+      _categorySongCache.clear();
+    }
     _lastPreferredLanguages = preferredLanguages;
     _safeNotify();
 
@@ -453,8 +468,21 @@ class SearchViewModel extends ChangeNotifier {
   }
 
   /// Fetches live, Spotify-grade genre tracks for a tapped [SearchCategory] card
-  /// using the 5-level adaptive multi-language pipeline.
-  Future<List<SongModel>> openCategorySongs(SearchCategory category) async {
+  /// using a short-TTL cache (`categoryCacheTtl`) on accidental re-entry and
+  /// advancing [_categoryRotationCursor] when [forceRefresh] is `true`.
+  Future<List<SongModel>> openCategorySongs(
+    SearchCategory category, {
+    bool forceRefresh = false,
+  }) async {
+    final now = DateTime.now();
+    final cached = _categorySongCache[category.id];
+    if (!forceRefresh &&
+        cached != null &&
+        now.difference(cached.fetchedAt) < categoryCacheTtl &&
+        cached.songs.isNotEmpty) {
+      return cached.songs;
+    }
+
     final rotationSeed = _categoryRotationCursor[category.id] ?? 0;
     _categoryRotationCursor[category.id] = rotationSeed + 1;
 
@@ -515,17 +543,65 @@ class SearchViewModel extends ChangeNotifier {
       targetCount: 35,
     );
 
-    if (tracks.isNotEmpty &&
-        (_categoryArtworkCache[category.id] ?? '').isEmpty) {
-      final firstArt = PlaylistArtistFilter.upgradeArtistImageUrl(
-        tracks.first.thumbnailUrl,
+    if (tracks.isNotEmpty) {
+      _categorySongCache[category.id] = (
+        songs: List<SongModel>.unmodifiable(tracks),
+        seed: rotationSeed,
+        fetchedAt: DateTime.now(),
       );
-      if (firstArt.isNotEmpty) {
-        _categoryArtworkCache[category.id] = firstArt;
-        _safeNotify();
+      final existingArt = _categoryArtworkCache[category.id] ?? '';
+      final isExistingLowRes =
+          existingArt.isEmpty ||
+          existingArt.contains('50x50') ||
+          existingArt.contains('150x150') ||
+          existingArt.contains('hqdefault.jpg');
+      if (forceRefresh || isExistingLowRes) {
+        final firstArt = PlaylistArtistFilter.upgradeArtistImageUrl(
+          tracks.first.thumbnailUrl,
+        );
+        if (firstArt.isNotEmpty) {
+          _categoryArtworkCache[category.id] = firstArt;
+          _safeNotify();
+        }
       }
     }
     return tracks;
+  }
+
+  /// Advances the category rotation cursor and merges unseen canonical tracks
+  /// onto [existingSongs], updating the short-TTL cache.
+  Future<List<SongModel>> loadMoreCategorySongs(
+    SearchCategory category, {
+    required List<SongModel> existingSongs,
+  }) async {
+    final nextBatch = await openCategorySongs(category, forceRefresh: true);
+    if (nextBatch.isEmpty) return existingSongs;
+
+    final seenTitles = existingSongs
+        .map((s) => SongIdentity.normalizedTitle(s.title))
+        .where((t) => t.isNotEmpty)
+        .toSet();
+    final merged = List<SongModel>.from(existingSongs);
+
+    for (final candidate in nextBatch) {
+      final normTitle = SongIdentity.normalizedTitle(candidate.title);
+      final alreadyExists =
+          merged.any((e) => SongIdentity.isSameSong(e, candidate)) ||
+          (normTitle.length >= 4 && seenTitles.contains(normTitle));
+      if (!alreadyExists) {
+        merged.add(candidate);
+        if (normTitle.length >= 4) seenTitles.add(normTitle);
+      }
+    }
+
+    if (merged.length > existingSongs.length) {
+      _categorySongCache[category.id] = (
+        songs: List<SongModel>.unmodifiable(merged),
+        seed: categoryRotationSeedFor(category.id),
+        fetchedAt: DateTime.now(),
+      );
+    }
+    return List<SongModel>.unmodifiable(merged);
   }
 
   void setFilter(SearchFilter filter) {

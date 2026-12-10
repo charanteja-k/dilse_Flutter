@@ -109,6 +109,12 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           fallbackIcon: category.icon,
           songLoader: () => searchVm.openCategorySongs(category),
+          onRefreshMix: () =>
+              searchVm.openCategorySongs(category, forceRefresh: true),
+          onLoadMore: (currentSongs) => searchVm.loadMoreCategorySongs(
+            category,
+            existingSongs: currentSongs,
+          ),
         ),
       ),
     );

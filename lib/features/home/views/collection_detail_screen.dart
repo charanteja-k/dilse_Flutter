@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
+import '../../../core/utils/image_utils.dart';
 import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
@@ -15,12 +16,17 @@ class CollectionDetailScreen extends StatefulWidget {
   final QuickAccessItem item;
   final IconData fallbackIcon;
   final Future<List<SongModel>> Function()? songLoader;
+  final Future<List<SongModel>> Function()? onRefreshMix;
+  final Future<List<SongModel>> Function(List<SongModel> currentSongs)?
+  onLoadMore;
 
   const CollectionDetailScreen({
     super.key,
     required this.item,
     required this.fallbackIcon,
     this.songLoader,
+    this.onRefreshMix,
+    this.onLoadMore,
   });
 
   @override
@@ -28,8 +34,13 @@ class CollectionDetailScreen extends StatefulWidget {
 }
 
 class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
+  final ScrollController _scrollController = ScrollController();
   late List<SongModel> _songs;
   bool _isLoading = false;
+  bool _isRefreshing = false;
+  bool _isLoadingMore = false;
+  bool _hasRefreshedHero = false;
+  bool _noMoreNewTracks = false;
 
   @override
   void initState() {
@@ -40,6 +51,12 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadRemoteSongs() async {
     setState(() => _isLoading = true);
     try {
@@ -48,11 +65,107 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
         setState(() {
           _songs = fetched;
           _isLoading = false;
+          _noMoreNewTracks = false;
         });
       }
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _handleRefreshMix() async {
+    if (_isRefreshing || _isLoading) return;
+    final loader = widget.onRefreshMix ?? widget.songLoader;
+    if (loader == null) return;
+
+    HapticFeedback.lightImpact();
+    setState(() {
+      _isRefreshing = true;
+      _noMoreNewTracks = false;
+    });
+    try {
+      final refreshed = await loader();
+      if (!mounted) return;
+      setState(() {
+        if (refreshed.isNotEmpty) {
+          _songs = refreshed;
+          _hasRefreshedHero = true;
+        }
+        _isRefreshing = false;
+      });
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isRefreshing = false);
+    }
+  }
+
+  Future<void> _handleLoadMore() async {
+    if (_isLoadingMore ||
+        _isRefreshing ||
+        _isLoading ||
+        widget.onLoadMore == null) {
+      return;
+    }
+    HapticFeedback.lightImpact();
+    setState(() {
+      _isLoadingMore = true;
+      _noMoreNewTracks = false;
+    });
+    try {
+      final previousCount = _songs.length;
+      final merged = await widget.onLoadMore!(_songs);
+      if (!mounted) return;
+      setState(() {
+        _songs = merged;
+        _isLoadingMore = false;
+        _noMoreNewTracks = merged.length <= previousCount;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingMore = false);
+    }
+  }
+
+  static bool _isLowResOrEmptyArtwork(String? rawUrl) {
+    final clean = (rawUrl ?? '').trim().toLowerCase();
+    if (clean.isEmpty) return true;
+    return clean.contains('50x50') ||
+        clean.contains('150x150') ||
+        clean.contains('/default.jpg') ||
+        clean.contains('/mqdefault.jpg') ||
+        clean.contains('/hqdefault.jpg');
+  }
+
+  String _bestTrackArtwork(List<SongModel> songs) {
+    String fallback = '';
+    for (final s in songs) {
+      final upgraded = ImageUtils.toHighResUrl(s.thumbnailUrl);
+      if (upgraded.isEmpty) continue;
+      if (fallback.isEmpty) fallback = upgraded;
+      if (!_isLowResOrEmptyArtwork(s.thumbnailUrl)) {
+        return upgraded;
+      }
+    }
+    return fallback;
+  }
+
+  String _resolveHeroImage(List<SongModel> songs) {
+    final itemRaw = widget.item.imageUrl ?? '';
+    final itemUpgraded = ImageUtils.toHighResUrl(itemRaw);
+    final resolvedTrackArt = _bestTrackArtwork(songs);
+
+    if (songs.isNotEmpty &&
+        resolvedTrackArt.isNotEmpty &&
+        (_hasRefreshedHero || _isLowResOrEmptyArtwork(itemRaw))) {
+      return resolvedTrackArt;
+    }
+    if (itemUpgraded.isNotEmpty) return itemUpgraded;
+    return resolvedTrackArt;
   }
 
   @override
@@ -61,10 +174,8 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
     final activeId = context.select<AudioPlayerViewModel, String?>(
       (vm) => vm.currentSong?.id,
     );
-    final heroImage =
-        (widget.item.imageUrl != null && widget.item.imageUrl!.isNotEmpty)
-        ? widget.item.imageUrl!
-        : (songs.isNotEmpty ? songs.first.thumbnailUrl : '');
+    final heroImage = _resolveHeroImage(songs);
+    final trackFallbackHero = _bestTrackArtwork(songs);
 
     return Scaffold(
       backgroundColor: context.colors.oledBackground,
@@ -91,6 +202,27 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
           ),
         ),
         centerTitle: true,
+        actions: [
+          if (widget.onRefreshMix != null)
+            IconButton(
+              tooltip: 'Refresh Mix',
+              onPressed: _isRefreshing ? null : _handleRefreshMix,
+              icon: _isRefreshing
+                  ? SizedBox(
+                      width: context.sizes.iconSm,
+                      height: context.sizes.iconSm,
+                      child: CircularProgressIndicator(
+                        color: context.colors.textPrimary,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : Icon(
+                      Icons.refresh_rounded,
+                      color: context.colors.textPrimary,
+                      size: context.sizes.iconMd,
+                    ),
+            ),
+        ],
       ),
       body: _isLoading
           ? Center(
@@ -113,6 +245,7 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
               ),
             )
           : CustomScrollView(
+              controller: _scrollController,
               physics: const BouncingScrollPhysics(),
               slivers: [
                 SliverToBoxAdapter(
@@ -135,14 +268,27 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                             ),
                           ),
                           clipBehavior: Clip.antiAlias,
-                          child: heroImage.isNotEmpty
-                              ? Image.network(
-                                  heroImage,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) =>
-                                      _buildFallbackHero(context),
-                                )
-                              : _buildFallbackHero(context),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 240),
+                            child: heroImage.isNotEmpty
+                                ? Image.network(
+                                    heroImage,
+                                    key: ValueKey<String>(heroImage),
+                                    fit: BoxFit.cover,
+                                    filterQuality: FilterQuality.high,
+                                    errorBuilder: (_, _, _) =>
+                                        (trackFallbackHero.isNotEmpty &&
+                                            trackFallbackHero != heroImage)
+                                        ? Image.network(
+                                            trackFallbackHero,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, _, _) =>
+                                                _buildFallbackHero(context),
+                                          )
+                                        : _buildFallbackHero(context),
+                                  )
+                                : _buildFallbackHero(context),
+                          ),
                         ),
                         SizedBox(height: context.spacing.md),
                         Text(
@@ -251,7 +397,11 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                   padding: EdgeInsets.only(
                     left: context.spacing.md,
                     right: context.spacing.md,
-                    bottom: context.sizes.miniPlayerHeight + context.spacing.xl,
+                    bottom:
+                        (widget.onLoadMore != null ||
+                            widget.onRefreshMix != null)
+                        ? context.spacing.md
+                        : context.sizes.miniPlayerHeight + context.spacing.xl,
                   ),
                   sliver: SliverList.builder(
                     itemCount: songs.length,
@@ -365,6 +515,138 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                     },
                   ),
                 ),
+                if (widget.onLoadMore != null || widget.onRefreshMix != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        context.spacing.md,
+                        context.spacing.xs,
+                        context.spacing.md,
+                        context.sizes.miniPlayerHeight + context.spacing.xl,
+                      ),
+                      child: Column(
+                        children: [
+                          if (_noMoreNewTracks)
+                            Padding(
+                              padding: EdgeInsets.only(
+                                bottom: context.spacing.sm,
+                              ),
+                              child: Text(
+                                'All fresh rotations in this batch are loaded. Tap Refresh Mix for a brand new blend.',
+                                textAlign: TextAlign.center,
+                                style: context.typography.captionMuted.copyWith(
+                                  color: context.colors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          Row(
+                            children: [
+                              if (widget.onLoadMore != null)
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _isLoadingMore || _isRefreshing
+                                        ? null
+                                        : _handleLoadMore,
+                                    icon: _isLoadingMore
+                                        ? SizedBox(
+                                            width: context.sizes.iconSm,
+                                            height: context.sizes.iconSm,
+                                            child: CircularProgressIndicator(
+                                              color: context.colors.textPrimary,
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : Icon(
+                                            Icons.add_circle_outline_rounded,
+                                            color: context.colors.textPrimary,
+                                            size: context.sizes.iconSm,
+                                          ),
+                                    label: Text(
+                                      _isLoadingMore
+                                          ? 'Loading...'
+                                          : 'Load Next 35 Tracks',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: context.typography.titleMedium
+                                          .copyWith(
+                                            color: context.colors.textPrimary,
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                          ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      backgroundColor:
+                                          context.colors.cardDarkSurface,
+                                      foregroundColor:
+                                          context.colors.textPrimary,
+                                      side: BorderSide(
+                                        color: context.colors.solidMatteBorder,
+                                        width: context.sizes.borderThin,
+                                      ),
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: context.spacing.sm,
+                                        horizontal: context.spacing.sm,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            context.radius.asBorderRadiusFull,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (widget.onLoadMore != null &&
+                                  widget.onRefreshMix != null)
+                                SizedBox(width: context.spacing.sm),
+                              if (widget.onRefreshMix != null)
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _isRefreshing || _isLoadingMore
+                                        ? null
+                                        : _handleRefreshMix,
+                                    icon: Icon(
+                                      Icons.autorenew_rounded,
+                                      color: context.colors.textPrimary,
+                                      size: context.sizes.iconSm,
+                                    ),
+                                    label: Text(
+                                      _isRefreshing
+                                          ? 'Refreshing...'
+                                          : 'Refresh Mix',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: context.typography.titleMedium
+                                          .copyWith(
+                                            color: context.colors.textPrimary,
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                          ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      backgroundColor:
+                                          context.colors.cardDarkSurface,
+                                      foregroundColor:
+                                          context.colors.textPrimary,
+                                      side: BorderSide(
+                                        color: context.colors.solidMatteBorder,
+                                        width: context.sizes.borderThin,
+                                      ),
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: context.spacing.sm,
+                                        horizontal: context.spacing.sm,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            context.radius.asBorderRadiusFull,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
               ],
             ),
     );
