@@ -15,6 +15,7 @@ import '../../artists/data/services/artist_personalization_service.dart';
 import '../data/datasources/curated_artists_catalog.dart';
 import '../domain/entities/search_category.dart';
 import '../domain/usecases/get_dynamic_artists_usecase.dart';
+import '../domain/usecases/resolve_category_songs_usecase.dart';
 
 export '../domain/entities/search_category.dart';
 
@@ -43,6 +44,7 @@ class SearchViewModel extends ChangeNotifier {
   final ArtistImageResolver? artistImageResolver;
   final ArtistPersonalizationService? artistPersonalizationService;
   final GetDynamicArtistsUseCase dynamicArtistsUseCase;
+  final ResolveCategorySongsUseCase resolveCategorySongsUseCase;
 
   SearchViewModel({
     required this.audioRepository,
@@ -52,6 +54,7 @@ class SearchViewModel extends ChangeNotifier {
     this.artistImageResolver,
     this.artistPersonalizationService,
     this.dynamicArtistsUseCase = const GetDynamicArtistsUseCase(),
+    this.resolveCategorySongsUseCase = const ResolveCategorySongsUseCase(),
   }) {
     _dynamicArtists = dynamicArtistsUseCase.execute();
     artistPersonalizationService?.addListener(_onPersonalizationUpdated);
@@ -79,6 +82,7 @@ class SearchViewModel extends ChangeNotifier {
   bool _isLoadingDynamicArtists = false;
   bool _hasLoadedCategoryArtworks = false;
   final Map<String, String> _categoryArtworkCache = {};
+  final Map<String, int> _categoryRotationCursor = {};
   final Map<String, String> _resolvedUserArtistPortraits = {};
   final Set<String> _attemptedUserArtistPortraits = {};
 
@@ -375,7 +379,7 @@ class SearchViewModel extends ChangeNotifier {
       final songBatches = await Future.wait(
         chunk.map(
           (cat) => audioRepository
-              .searchSongs(cat.query, limit: 2)
+              .searchSongs(cat.artworkSeedQuery, limit: 5)
               .catchError((_) => const <SongModel>[]),
         ),
       );
@@ -383,14 +387,19 @@ class SearchViewModel extends ChangeNotifier {
 
       var updated = false;
       for (var i = 0; i < chunk.length; i++) {
+        final cat = chunk[i];
         final hits = songBatches[i];
-        if (hits.isNotEmpty) {
+        for (final hit in hits) {
+          if (!ResolveCategorySongsUseCase.isCleanCategoryTrack(hit, cat)) {
+            continue;
+          }
           final art = PlaylistArtistFilter.upgradeArtistImageUrl(
-            hits.first.thumbnailUrl,
+            hit.thumbnailUrl,
           );
           if (art.isNotEmpty) {
-            _categoryArtworkCache[chunk[i].id] = art;
+            _categoryArtworkCache[cat.id] = art;
             updated = true;
+            break;
           }
         }
       }
@@ -443,11 +452,69 @@ class SearchViewModel extends ChangeNotifier {
     }
   }
 
-  /// Fetches live tracks for a tapped [SearchCategory] card.
+  /// Fetches live, Spotify-grade genre tracks for a tapped [SearchCategory] card
+  /// using the 5-level adaptive multi-language pipeline.
   Future<List<SongModel>> openCategorySongs(SearchCategory category) async {
-    final tracks = await audioRepository
-        .searchSongs(category.query, limit: 35)
-        .catchError((_) => const <SongModel>[]);
+    final rotationSeed = _categoryRotationCursor[category.id] ?? 0;
+    _categoryRotationCursor[category.id] = rotationSeed + 1;
+
+    var stats = _lastStats;
+    var liked = _lastLiked;
+    var profile = TasteProfile.empty;
+    var preferredLangs = _lastPreferredLanguages;
+
+    final preload = await Future.wait([
+      (stats.isEmpty && telemetryDatasource != null)
+          ? telemetryDatasource!.getAllStats().catchError(
+              (_) => const <SongPlayStatsModel>[],
+            )
+          : Future.value(stats),
+      (liked.isEmpty && storageDatasource != null)
+          ? storageDatasource!.getLikedSongs().catchError(
+              (_) => const <SongModel>[],
+            )
+          : Future.value(liked),
+      (() async {
+        try {
+          return await SharedPreferences.getInstance().timeout(
+            const Duration(milliseconds: 250),
+          );
+        } catch (_) {
+          return null;
+        }
+      })(),
+    ]);
+    stats = preload[0] as List<SongPlayStatsModel>;
+    liked = preload[1] as List<SongModel>;
+    final prefs = preload[2] as SharedPreferences?;
+    if (prefs != null) {
+      final decoded = TasteProfile.tryDecode(
+        prefs.getString(ArtistPersonalizationService.tasteProfilePrefKey),
+      );
+      if (decoded != null) {
+        profile = decoded;
+        if (preferredLangs.isEmpty && decoded.languages.isNotEmpty) {
+          preferredLangs = decoded.languages;
+        }
+      }
+      if (preferredLangs.isEmpty) {
+        preferredLangs =
+            prefs.getStringList('dilse_preferred_languages_v1') ?? const [];
+      }
+    }
+
+    final tracks = await resolveCategorySongsUseCase.execute(
+      category: category,
+      audioRepository: audioRepository,
+      homeCatalogRepository: homeCatalogRepository,
+      preferredLanguages: preferredLangs,
+      tasteProfile: profile,
+      stats: stats,
+      likedSongs: liked,
+      rotationSeed: rotationSeed,
+      targetCount: 35,
+    );
+
     if (tracks.isNotEmpty &&
         (_categoryArtworkCache[category.id] ?? '').isEmpty) {
       final firstArt = PlaylistArtistFilter.upgradeArtistImageUrl(

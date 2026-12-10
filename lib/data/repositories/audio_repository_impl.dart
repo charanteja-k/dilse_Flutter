@@ -242,6 +242,23 @@ class AudioRepositoryImpl implements AudioRepository {
     return Future.value(const []);
   }
 
+  /// Queries curated JioSaavn editorial playlists for genre/mood browse discovery.
+  Future<List<SongModel>> fetchCategoryEditorialPlaylistTracks(
+    String playlistQuery, {
+    int maxPlaylists = 2,
+    int limitPerPlaylist = 16,
+  }) {
+    final ds = remoteDatasource;
+    if (ds is CloudflareEdgeDatasourceImpl) {
+      return ds.searchEditorialPlaylistTracks(
+        playlistQuery,
+        maxPlaylists: maxPlaylists,
+        limitPerPlaylist: limitPerPlaylist,
+      );
+    }
+    return Future.value(const []);
+  }
+
   @override
   Future<SongModel?> resolveSingleTrack(String title, {String? artist}) {
     return remoteDatasource.resolveSingleTrack(title, artist: artist);

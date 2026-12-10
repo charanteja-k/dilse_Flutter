@@ -447,6 +447,156 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
         .replaceAll('&gt;', '>');
   }
 
+  /// Queries JioSaavn editorial playlist search (`search.getPlaylistResults`)
+  /// and expands the top curated playlist tracklists via `playlist.getDetails`.
+  Future<List<SongModel>> searchEditorialPlaylistTracks(
+    String playlistQuery, {
+    int maxPlaylists = 2,
+    int limitPerPlaylist = 16,
+  }) async {
+    final trimmed = playlistQuery.trim();
+    if (trimmed.isEmpty) return const [];
+    try {
+      final searchUri = Uri.parse(
+        'https://www.jiosaavn.com/api.php?__call=search.getPlaylistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=5&p=1&q=${Uri.encodeComponent(trimmed)}',
+      );
+      final searchRes = await client
+          .get(searchUri, headers: {'User-Agent': 'Mozilla/5.0'})
+          .timeout(const Duration(milliseconds: 3500));
+      if (searchRes.statusCode != 200) return const [];
+
+      final decoded = jsonDecode(searchRes.body);
+      final rawResults = decoded is Map && decoded['results'] is List
+          ? decoded['results'] as List
+          : const [];
+      if (rawResults.isEmpty) return const [];
+
+      // Rank playlists preferring official JioSaavn editorial & high-follower lists
+      final rankedIds = <({String id, int rank})>[];
+      for (final raw in rawResults) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] ?? '').toString().trim();
+        if (id.isEmpty) continue;
+        final title = _unescapeHtml(
+          (raw['title'] ?? '').toString(),
+        ).toLowerCase();
+        if (title.contains('1 min') ||
+            title.contains('ringtone') ||
+            title.contains('karaoke') ||
+            title.contains('slowed')) {
+          continue;
+        }
+        final more = raw['more_info'] is Map
+            ? raw['more_info'] as Map
+            : const {};
+        final creator = (more['firstname'] ?? '').toString().toLowerCase();
+        final followers =
+            int.tryParse((more['follower_count'] ?? '0').toString()) ?? 0;
+        final songCount =
+            int.tryParse((more['song_count'] ?? '0').toString()) ?? 0;
+        if (songCount > 0 && songCount < 5) continue;
+
+        var score = followers.clamp(0, 50000);
+        if (creator.contains('jiosaavn') || creator.contains('saavn')) {
+          score += 100000;
+        }
+        rankedIds.add((id: id, rank: score));
+      }
+      rankedIds.sort((a, b) => b.rank.compareTo(a.rank));
+      final pickedIds = rankedIds.take(maxPlaylists).map((e) => e.id).toList();
+      if (pickedIds.isEmpty) return const [];
+
+      final batches = await Future.wait(
+        pickedIds.map((listId) async {
+          try {
+            final res = await client
+                .get(
+                  ApiEndpoints.jioPlaylistDetailsUri(listId: listId),
+                  headers: {'User-Agent': 'Mozilla/5.0'},
+                )
+                .timeout(const Duration(milliseconds: 3500));
+            if (res.statusCode != 200) return const <SongModel>[];
+            final body = jsonDecode(res.body);
+            final list = body is Map && body['list'] is List
+                ? body['list'] as List
+                : const [];
+            final parsed = <SongModel>[];
+            for (final item in list.take(limitPerPlaylist)) {
+              if (item is! Map) continue;
+              final map = Map<String, dynamic>.from(item);
+              final songId = (map['id'] ?? '').toString().trim();
+              final songTitle = _unescapeHtml(
+                (map['title'] ?? '').toString(),
+              ).trim();
+              if (songId.isEmpty || songTitle.isEmpty) continue;
+
+              final moreInfo = map['more_info'] is Map
+                  ? map['more_info'] as Map
+                  : const {};
+              final artistMap = moreInfo['artistMap'] is Map
+                  ? moreInfo['artistMap'] as Map
+                  : const {};
+              final primaryList = artistMap['primary_artists'] is List
+                  ? artistMap['primary_artists'] as List
+                  : (artistMap['singers'] is List
+                        ? artistMap['singers'] as List
+                        : const []);
+              final names = primaryList
+                  .whereType<Map>()
+                  .map(
+                    (a) => _unescapeHtml((a['name'] ?? '').toString()).trim(),
+                  )
+                  .where((n) => n.isNotEmpty)
+                  .toList();
+              final artist = names.isNotEmpty
+                  ? names.join(', ')
+                  : _unescapeHtml(
+                      (moreInfo['music'] ??
+                              moreInfo['singers'] ??
+                              map['subtitle'] ??
+                              'Unknown Artist')
+                          .toString(),
+                    ).trim();
+              final album = _unescapeHtml(
+                (moreInfo['album'] ?? map['album'] ?? 'DilSe').toString(),
+              ).trim();
+              final durSec =
+                  int.tryParse(
+                    (moreInfo['duration'] ?? map['duration'] ?? '0').toString(),
+                  ) ??
+                  0;
+              final rawThumb = ImageUtils.extractRawImageCandidate(map);
+              final thumb = ImageUtils.toHighResUrl(
+                rawThumb.isNotEmpty
+                    ? rawThumb
+                    : (map['image'] ?? '').toString(),
+              );
+              parsed.add(
+                SongModel(
+                  id: songId,
+                  title: songTitle,
+                  artist: artist,
+                  album: album,
+                  thumbnailUrl: thumb,
+                  streamUrl: '',
+                  duration: Duration(seconds: durSec),
+                  source: 'jiosaavn',
+                  bitrate: '320kbps',
+                ),
+              );
+            }
+            return parsed;
+          } catch (_) {
+            return const <SongModel>[];
+          }
+        }),
+      );
+      return [for (final batch in batches) ...batch];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   @override
   Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async {
     final uri = ApiEndpoints.jioSingleTrackUri(
