@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/utils/image_utils.dart';
+import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
@@ -387,6 +388,53 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                               ),
                             ),
                           ],
+                        ),
+                        SizedBox(height: context.spacing.sm),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              DilSeNotification.show(
+                                context,
+                                message:
+                                    'Starting ${widget.item.title} Radio...',
+                              );
+                              context
+                                  .read<AudioPlayerViewModel>()
+                                  .startRadioFromSeeds(
+                                    songs.take(3).toList(),
+                                    label: '${widget.item.title} Radio',
+                                  );
+                            },
+                            icon: Icon(
+                              Icons.radio_rounded,
+                              color: context.colors.textPrimary,
+                              size: context.sizes.iconSm,
+                            ),
+                            label: Text(
+                              'Start Radio',
+                              style: context.typography.titleMedium.copyWith(
+                                color: context.colors.textPrimary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: context.colors.cardDarkSurface,
+                              foregroundColor: context.colors.textPrimary,
+                              side: BorderSide(
+                                color: context.colors.solidMatteBorder,
+                                width: context.sizes.borderThin,
+                              ),
+                              padding: EdgeInsets.symmetric(
+                                vertical: context.spacing.xs + 2,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: context.radius.asBorderRadiusFull,
+                              ),
+                            ),
+                          ),
                         ),
                         SizedBox(height: context.spacing.lg),
                       ],

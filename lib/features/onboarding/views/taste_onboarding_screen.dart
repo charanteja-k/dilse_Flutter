@@ -10,6 +10,7 @@ import '../../artists/data/services/artist_personalization_service.dart';
 import '../../auth/viewmodels/auth_viewmodel.dart';
 import '../../home/viewmodels/home_viewmodel.dart';
 import '../../home/views/city_selector_sheet.dart';
+import '../../search/viewmodels/search_viewmodel.dart';
 import '../viewmodels/taste_onboarding_viewmodel.dart';
 
 const Color _kCarbonBg = Color(0xFF000000);
@@ -25,7 +26,16 @@ const Color _kInkDark = Color(0xFF050505);
 /// Carbon Monochrome & Emerald visual language with 3-tier artist portraits,
 /// 300ms debounced live artist search, genre cover artwork, and Step 4 mix preview.
 class TasteOnboardingScreen extends StatelessWidget {
-  const TasteOnboardingScreen({super.key});
+  final TasteProfile? initialProfile;
+  final bool isEditMode;
+  final VoidCallback? onCompleted;
+
+  const TasteOnboardingScreen({
+    super.key,
+    this.initialProfile,
+    this.isEditMode = false,
+    this.onCompleted,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +57,14 @@ class TasteOnboardingScreen extends StatelessWidget {
       personalizationService = context.read<ArtistPersonalizationService?>();
     } catch (_) {}
 
+    final seedProfile =
+        initialProfile ?? (isEditMode ? homeVm?.tasteProfile : null);
+    final seedLanguages =
+        (seedProfile != null && seedProfile.languages.isNotEmpty)
+        ? seedProfile.languages
+        : (homeVm?.preferredLanguages ?? const ['telugu', 'hindi']);
+    final seedCity = seedProfile?.cityId ?? homeVm?.activeCityId;
+
     return ChangeNotifierProvider<TasteOnboardingViewModel>(
       create: (_) =>
           TasteOnboardingViewModel(
@@ -54,19 +72,25 @@ class TasteOnboardingScreen extends StatelessWidget {
               audioRepository: audioRepo,
               artistImageResolver: artistResolver,
               artistPersonalizationService: personalizationService,
-              initialCityId: homeVm?.activeCityId,
-              initialLanguages:
-                  homeVm?.preferredLanguages ?? const ['telugu', 'hindi'],
+              initialCityId: seedCity,
+              initialLanguages: seedLanguages,
+              initialProfile: seedProfile,
             )
             ..resolveGenreCovers()
             ..resolveVisibleArtistPortraits(),
-      child: const _TasteOnboardingBody(),
+      child: _TasteOnboardingBody(
+        isEditMode: isEditMode,
+        onCompleted: onCompleted,
+      ),
     );
   }
 }
 
 class _TasteOnboardingBody extends StatefulWidget {
-  const _TasteOnboardingBody();
+  final bool isEditMode;
+  final VoidCallback? onCompleted;
+
+  const _TasteOnboardingBody({this.isEditMode = false, this.onCompleted});
 
   @override
   State<_TasteOnboardingBody> createState() => _TasteOnboardingBodyState();
@@ -101,9 +125,14 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
     HapticFeedback.mediumImpact();
     vm.setSaving(true);
 
+    final navigator = Navigator.of(context);
     try {
       final homeVm = context.read<HomeViewModel?>();
       final authVm = context.read<AuthViewModel?>();
+      SearchViewModel? searchVm;
+      try {
+        searchVm = context.read<SearchViewModel?>();
+      } catch (_) {}
       final profile = vm.buildProfile();
       ArtistPersonalizationService? personalizationService;
       try {
@@ -114,15 +143,29 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
       } else {
         await vm.artistPersonalizationService?.syncFromTasteProfile(profile);
       }
+      if (searchVm != null) {
+        searchVm.clearCategoryCache();
+        unawaitedFallback(
+          searchVm.refreshDynamicArtists(preferredLanguages: profile.languages),
+        );
+      }
       if (homeVm != null) {
         await homeVm.applyTasteOnboarding(profile);
       }
       if (authVm != null) {
         await authVm.completeTasteOnboarding(profile: profile);
       }
+      if (widget.isEditMode && mounted) {
+        widget.onCompleted?.call();
+        navigator.pop(profile);
+      }
     } finally {
       vm.setSaving(false);
     }
+  }
+
+  void unawaitedFallback(Future<void> future) {
+    future.catchError((_) {});
   }
 
   @override
@@ -137,12 +180,14 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
         highlightColor: Colors.white.withValues(alpha: 0.04),
       ),
       child: PopScope(
-        canPop: false,
+        canPop: widget.isEditMode && vm.currentStep == 0 && !vm.isSaving,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
           if (vm.currentStep > 0 && !vm.isSaving) {
             HapticFeedback.lightImpact();
             vm.previousStep();
+          } else if (widget.isEditMode && !vm.isSaving) {
+            Navigator.of(context).pop();
           }
         },
         child: Scaffold(
@@ -210,6 +255,24 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
                   Icons.arrow_back_ios_new_rounded,
                   color: Colors.white,
                   size: 15,
+                ),
+              ),
+            )
+          else if (widget.isEditMode)
+            _TactilePressWrapper(
+              onTap: vm.isSaving ? null : () => Navigator.of(context).pop(),
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _kCarbonSurface,
+                  border: Border.all(color: _kCarbonBorder, width: 1),
+                ),
+                child: const Icon(
+                  Icons.close_rounded,
+                  color: Colors.white,
+                  size: 16,
                 ),
               ),
             )
@@ -1333,7 +1396,9 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
                             ),
                           )
                         : Text(
-                            isLastStep ? 'Finish' : 'Continue',
+                            isLastStep
+                                ? (widget.isEditMode ? 'Save Mix' : 'Finish')
+                                : 'Continue',
                             style: textTheme.labelLarge?.copyWith(
                               color: canProceed
                                   ? _kInkDark

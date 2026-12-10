@@ -766,6 +766,87 @@ class AudioPlayerViewModel extends ChangeNotifier {
     return true;
   }
 
+  /// Launches a personalized continuous radio mix seeded from the top 2–3
+  /// tracks of an Artist Profile or Search Genre/Crossover Collection.
+  /// Combines Google/YouTube Music co-listening radio (`generateAlgorithmicQueue`)
+  /// with JioSaavn single-language WebRadio when all seeds share one regional language.
+  Future<void> startRadioFromSeeds(
+    List<SongModel> seedTracks, {
+    String label = 'Radio Mix',
+  }) async {
+    final seeds = SongIdentity.deduplicate(
+      seedTracks.where(
+        (s) => s.id.trim().isNotEmpty && s.title.trim().isNotEmpty,
+      ),
+    ).take(3).toList();
+    if (seeds.isEmpty) return;
+
+    if (isAuthenticated != null && !isAuthenticated!()) {
+      if (!_authRequiredController.isClosed) {
+        _authRequiredController.add(seeds.first);
+      }
+      return;
+    }
+
+    // Play the primary seed immediately while resolving collaborative neighbors.
+    final seedLanguages = seeds
+        .map(QueueCalibrator.inferSongLanguage)
+        .where((l) => l != 'unknown')
+        .toSet();
+    final isSingleRegional =
+        seedLanguages.length == 1 && seedLanguages.first != 'english';
+
+    final futures = <Future<List<SongModel>>>[
+      (() async {
+        try {
+          return await audioRepository
+              .generateAlgorithmicQueue(seedSong: seeds.first, limit: 25)
+              .timeout(const Duration(milliseconds: 4500));
+        } catch (_) {
+          return const <SongModel>[];
+        }
+      })(),
+      if (seeds.length >= 2)
+        (() async {
+          try {
+            return await audioRepository
+                .generateAlgorithmicQueue(seedSong: seeds[1], limit: 20)
+                .timeout(const Duration(milliseconds: 4500));
+          } catch (_) {
+            return const <SongModel>[];
+          }
+        })(),
+      if (isSingleRegional)
+        (() async {
+          try {
+            return await audioRepository
+                .generateJioSaavnSingleLanguageQueue(
+                  seedSong: seeds.first,
+                  limit: 20,
+                )
+                .timeout(const Duration(milliseconds: 4500));
+          } catch (_) {
+            return const <SongModel>[];
+          }
+        })(),
+    ];
+
+    final batches = await Future.wait(futures);
+    if (_isDisposed) return;
+
+    final merged = SongIdentity.deduplicate([
+      seeds.first,
+      for (final batch in batches) ...batch,
+      ...seeds.skip(1),
+      ...seedTracks.take(15),
+    ]);
+
+    await playFromQueue(
+      merged.isNotEmpty ? merged : seedTracks,
+      initialIndex: 0,
+    );
+  }
+
   /// Returns a curated list of tracks strictly from what is currently sitting
   /// in the active queue, filtered/balanced according to [mode].
   List<SongModel> filterQueueSongsByMode(QueueMode mode) {

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/theme_viewmodel.dart';
 import '../../../core/widgets/dilse_logo.dart';
+import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/song_model.dart';
 import '../../app_update/viewmodels/update_viewmodel.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
@@ -12,6 +13,7 @@ import '../../auth/viewmodels/auth_viewmodel.dart';
 import '../../auth/views/google_sign_in_sheet.dart';
 import '../../auth/views/widgets/google_brand_mark.dart';
 import '../../library/viewmodels/library_viewmodel.dart';
+import '../../onboarding/views/taste_onboarding_screen.dart';
 import '../viewmodels/home_viewmodel.dart';
 import '../viewmodels/profile_viewmodel.dart';
 import 'settings_screen.dart';
@@ -260,6 +262,34 @@ class _AccountLayeredPanel extends StatelessWidget {
                       hostNavigator.push(
                         MaterialPageRoute(
                           builder: (_) => const SettingsScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  SizedBox(height: spacing.sm),
+
+                  // Option 3: Edit Taste Profile / Re-tune Mix
+                  _buildLayerOptionTile(
+                    context,
+                    icon: Icons.auto_awesome_rounded,
+                    title: 'Re-tune Mix',
+                    subtitle: 'Edit languages, genres & artists anytime',
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      Navigator.of(context).pop();
+                      hostNavigator.push(
+                        MaterialPageRoute(
+                          fullscreenDialog: true,
+                          builder: (_) => TasteOnboardingScreen(
+                            isEditMode: true,
+                            onCompleted: () {
+                              DilSeNotification.show(
+                                hostNavigator.context,
+                                message:
+                                    'Taste profile updated • Feeds refreshed',
+                              );
+                            },
+                          ),
                         ),
                       );
                     },

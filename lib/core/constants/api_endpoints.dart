@@ -27,6 +27,20 @@ class ApiEndpoints {
     );
   }
 
+  /// JioSaavn / Cloudflare Edge real-time autocomplete suggestions (`GET /jio/suggestions`).
+  static Uri jioSuggestionsUri({
+    required String query,
+    int limit = 10,
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse(
+      '$cleanBase/jio/suggestions?q=${Uri.encodeComponent(query)}&limit=$limit',
+    );
+  }
+
   /// Single-track JioSaavn metadata & 320k stream resolver.
   static Uri jioSingleTrackUri({
     required String title,

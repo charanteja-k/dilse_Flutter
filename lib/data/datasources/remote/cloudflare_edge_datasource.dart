@@ -89,6 +89,79 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     return [];
   }
 
+  /// Queries Cloudflare Edge `GET /jio/suggestions?q=&limit=` for real-time
+  /// artist, song, and album autocomplete labels.
+  Future<List<String>> fetchSearchSuggestions(
+    String query, {
+    int limit = 10,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    try {
+      final uri = ApiEndpoints.jioSuggestionsUri(
+        query: trimmed,
+        limit: limit,
+        baseUrl: baseUrl,
+      );
+      final response = await client
+          .get(uri)
+          .timeout(const Duration(milliseconds: 2500));
+      if (response.statusCode != 200) return const [];
+      final decoded = jsonDecode(response.body);
+
+      final out = <String>[];
+      final seen = <String>{};
+      void collect(dynamic node) {
+        if (node == null) return;
+        if (node is String) {
+          final clean = _unescapeHtml(node).trim();
+          if (clean.length >= 2 && seen.add(clean.toLowerCase())) {
+            out.add(clean);
+          }
+          return;
+        }
+        if (node is List) {
+          for (final item in node) {
+            collect(item);
+            if (out.length >= limit) break;
+          }
+          return;
+        }
+        if (node is Map) {
+          final text = _unescapeHtml(
+            (node['title'] ??
+                    node['name'] ??
+                    node['query'] ??
+                    node['text'] ??
+                    node['label'] ??
+                    '')
+                .toString(),
+          ).trim();
+          if (text.length >= 2 && seen.add(text.toLowerCase())) {
+            out.add(text);
+          }
+          for (final key in const [
+            'suggestions',
+            'results',
+            'data',
+            'artists',
+            'songs',
+            'albums',
+            'topquery',
+          ]) {
+            if (out.length >= limit) break;
+            if (node[key] != null) collect(node[key]);
+          }
+        }
+      }
+
+      collect(decoded);
+      return out.take(limit).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   @override
   Future<List<AlbumModel>> searchAlbums(
     String query, {

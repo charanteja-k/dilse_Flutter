@@ -24,6 +24,8 @@ import '../../albums/data/services/album_artwork_resolver.dart';
 import '../../artists/data/services/artist_image_resolver.dart';
 import '../../artists/data/services/artist_personalization_service.dart';
 import '../../search/data/datasources/curated_artists_catalog.dart';
+import '../domain/listening_insights.dart';
+import '../domain/made_for_you_crossover_engine.dart';
 
 /// Pure immutable city option mapping a user-selectable music city to its
 /// emblem landmark tag and primary/secondary language profile.
@@ -117,6 +119,7 @@ class HomeViewModel extends ChangeNotifier {
   final ArtistImageResolver? artistImageResolver;
   final ArtistPersonalizationService? artistPersonalizationService;
   final AlbumArtworkResolver? albumArtworkResolver;
+  final MadeForYouCrossoverEngine crossoverEngine;
 
   int _selectedMoodIndex = 0;
   bool _isLoading = false;
@@ -151,6 +154,10 @@ class HomeViewModel extends ChangeNotifier {
   List<AlbumModel> _vibeAlbums = [];
   List<ArtistModel> _vibeArtists = [];
   DilSeRadioState? _dilSeRadio;
+  ListeningInsightsSnapshot _listeningInsights =
+      ListeningInsightsSnapshot.empty;
+  List<MadeForYouCrossoverMix> _madeForYouCrossovers = const [];
+  int _crossoverEpoch = 0;
 
   late List<String> _preferredLanguages;
   String? _selectedCityId;
@@ -173,6 +180,7 @@ class HomeViewModel extends ChangeNotifier {
     this.artistImageResolver,
     this.artistPersonalizationService,
     this.albumArtworkResolver,
+    this.crossoverEngine = const MadeForYouCrossoverEngine(),
   }) : _circadianContext = CircadianContext.fromHour(
          DateTime.now().hour,
          primaryLanguage: 'Mix',
@@ -354,6 +362,9 @@ class HomeViewModel extends ChangeNotifier {
   List<AlbumModel> get vibeAlbums => List.unmodifiable(_vibeAlbums);
   List<ArtistModel> get vibeArtists => List.unmodifiable(_vibeArtists);
   DilSeRadioState? get dilSeRadio => _dilSeRadio;
+  ListeningInsightsSnapshot get listeningInsights => _listeningInsights;
+  List<MadeForYouCrossoverMix> get madeForYouCrossovers =>
+      List.unmodifiable(_madeForYouCrossovers);
   List<String> get preferredLanguages => List.unmodifiable(_preferredLanguages);
   TasteProfile get tasteProfile => _tasteProfile;
   String? get selectedCityId => _selectedCityId;
@@ -913,6 +924,20 @@ class HomeViewModel extends ChangeNotifier {
         stats: allStats,
         likedSongs: likedSongs,
       );
+      _listeningInsights = ListeningInsightsCalculator.compute(
+        stats: allStats,
+        likedSongs: likedSongs,
+        listeningHistory: history,
+        tasteProfile: _tasteProfile,
+      );
+      if (!MadeForYouCrossoverEngine.isEligibleForUser(
+        tasteProfile: _tasteProfile,
+        stats: allStats,
+        likedSongs: likedSongs,
+      )) {
+        _crossoverEpoch++;
+        _madeForYouCrossovers = const [];
+      }
       _lastTelemetrySignature = _computeTelemetrySignature(allStats);
       _lastLikedSignature = _computeLikedSignature(likedSongs);
 
@@ -1200,6 +1225,20 @@ class HomeViewModel extends ChangeNotifier {
       _isLoading = false;
       _isSilentRefreshing = false;
       _safeNotify();
+
+      if (MadeForYouCrossoverEngine.isEligibleForUser(
+        tasteProfile: _tasteProfile,
+        stats: allStats,
+        likedSongs: likedSongs,
+      )) {
+        unawaited(
+          refreshMadeForYouCrossovers(
+            stats: allStats,
+            likedSongs: likedSongs,
+            activeLanguages: activeLangs,
+          ),
+        );
+      }
     } catch (e) {
       if (_isDisposed || currentEpoch != _loadEpoch) return;
       if (!silent) {
@@ -1207,6 +1246,46 @@ class HomeViewModel extends ChangeNotifier {
       }
       _isLoading = false;
       _isSilentRefreshing = false;
+      _safeNotify();
+    }
+  }
+
+  /// Generates/refreshes algorithmic "Made For You" multi-genre & language
+  /// crossovers when the user has taste or listening history (strictly hidden on cold start).
+  Future<void> refreshMadeForYouCrossovers({
+    List<SongPlayStatsModel>? stats,
+    List<SongModel>? likedSongs,
+    List<String>? activeLanguages,
+    DateTime? now,
+  }) async {
+    final resolvedStats = stats ?? _cachedStats;
+    final resolvedLiked = likedSongs ?? _cachedLikedSongs;
+    final epoch = ++_crossoverEpoch;
+
+    if (!MadeForYouCrossoverEngine.isEligibleForUser(
+      tasteProfile: _tasteProfile,
+      stats: resolvedStats,
+      likedSongs: resolvedLiked,
+    )) {
+      _madeForYouCrossovers = const [];
+      _safeNotify();
+      return;
+    }
+
+    final mixes = await crossoverEngine.generateCrossovers(
+      tasteProfile: _tasteProfile,
+      stats: resolvedStats,
+      likedSongs: resolvedLiked,
+      activeLanguages: activeLanguages ?? _preferredLanguages,
+      circadianContext: _circadianContext,
+      audioRepository: audioRepository,
+      homeCatalogRepository: homeCatalogRepository,
+      insights: _listeningInsights,
+      now: now,
+    );
+    if (_isDisposed || epoch != _crossoverEpoch) return;
+    if (mixes.isNotEmpty) {
+      _madeForYouCrossovers = mixes;
       _safeNotify();
     }
   }

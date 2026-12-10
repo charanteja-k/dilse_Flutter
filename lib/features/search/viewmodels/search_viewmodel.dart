@@ -10,6 +10,7 @@ import '../../../data/models/song_model.dart';
 import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
+import '../../../data/repositories/audio_repository_impl.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
 import '../../artists/data/services/artist_image_resolver.dart';
 import '../../artists/data/services/artist_personalization_service.dart';
@@ -17,6 +18,7 @@ import '../data/datasources/curated_artists_catalog.dart';
 import '../domain/entities/search_category.dart';
 import '../domain/usecases/get_dynamic_artists_usecase.dart';
 import '../domain/usecases/resolve_category_songs_usecase.dart';
+import '../domain/utils/smart_search_query_normalizer.dart';
 
 export '../domain/entities/search_category.dart';
 
@@ -68,11 +70,14 @@ class SearchViewModel extends ChangeNotifier {
   List<SongModel> _searchResults = [];
   List<AlbumModel> _albumResults = [];
   List<ArtistModel> _artistResults = [];
+  List<String> _autocompleteSuggestions = [];
+  String? _correctedQueryHint;
   bool _isLoading = false;
   String? _errorMessage;
   Timer? _debounceTimer;
   SearchFilter _selectedFilter = SearchFilter.all;
   int _searchEpoch = 0;
+  int _suggestionEpoch = 0;
   bool _isDisposed = false;
 
   // Browse shell state
@@ -107,6 +112,9 @@ class SearchViewModel extends ChangeNotifier {
   List<SongModel> get searchResults => List.unmodifiable(_searchResults);
   List<AlbumModel> get albumResults => List.unmodifiable(_albumResults);
   List<ArtistModel> get artistResults => List.unmodifiable(_artistResults);
+  List<String> get autocompleteSuggestions =>
+      List.unmodifiable(_autocompleteSuggestions);
+  String? get correctedQueryHint => _correctedQueryHint;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
@@ -139,15 +147,27 @@ class SearchViewModel extends ChangeNotifier {
       case SearchFilter.tracks:
         return _searchResults;
       case SearchFilter.artists:
-        final q = _query.toLowerCase();
+        final foldedQ = SmartSearchQueryNormalizer.normalizeFolded(
+          _correctedQueryHint ?? _query,
+        );
         final matches = _searchResults
-            .where((s) => s.artist.toLowerCase().contains(q))
+            .where(
+              (s) => SmartSearchQueryNormalizer.normalizeFolded(
+                s.artist,
+              ).contains(foldedQ),
+            )
             .toList();
         return matches.isNotEmpty ? matches : _searchResults;
       case SearchFilter.albums:
-        final q = _query.toLowerCase();
+        final foldedQ = SmartSearchQueryNormalizer.normalizeFolded(
+          _correctedQueryHint ?? _query,
+        );
         final matches = _searchResults
-            .where((s) => s.album.toLowerCase().contains(q))
+            .where(
+              (s) => SmartSearchQueryNormalizer.normalizeFolded(
+                s.album,
+              ).contains(foldedQ),
+            )
             .toList();
         return matches.isNotEmpty ? matches : _searchResults;
     }
@@ -610,15 +630,50 @@ class SearchViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  Iterable<String> _extraVocabCandidates() sync* {
+    yield* _recentSearches;
+    for (final a in _dynamicArtists) {
+      yield a.name;
+    }
+    for (final s in _lastHistory) {
+      if (s.title.trim().isNotEmpty) yield s.title;
+      if (s.artist.trim().isNotEmpty) yield s.artist;
+      if (s.album.trim().isNotEmpty) yield s.album;
+    }
+  }
+
+  void _mergeAutocompleteSuggestions(List<String> local, List<String> remote) {
+    final merged = <String>[];
+    final seen = <String>{};
+    void add(String raw) {
+      final clean = raw.trim();
+      if (clean.length >= 2 && seen.add(clean.toLowerCase())) {
+        merged.add(clean);
+      }
+    }
+
+    for (final r in remote) {
+      add(r);
+    }
+    for (final l in local) {
+      add(l);
+    }
+    _autocompleteSuggestions = merged.take(10).toList();
+  }
+
   void onQueryChanged(String newQuery) {
     _query = newQuery;
     _debounceTimer?.cancel();
 
-    if (newQuery.trim().isEmpty) {
+    final trimmed = newQuery.trim();
+    if (trimmed.isEmpty) {
       _searchEpoch++;
+      _suggestionEpoch++;
       _searchResults = [];
       _albumResults = [];
       _artistResults = [];
+      _autocompleteSuggestions = [];
+      _correctedQueryHint = null;
       _isLoading = false;
       _errorMessage = null;
       _selectedFilter = SearchFilter.all;
@@ -626,8 +681,31 @@ class SearchViewModel extends ChangeNotifier {
       return;
     }
 
-    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
-      search(newQuery);
+    // Immediate zero-latency local fuzzy & alias autocomplete chips
+    final plan = SmartSearchQueryNormalizer.buildSearchPlan(
+      trimmed,
+      extraCandidates: _extraVocabCandidates(),
+    );
+    _correctedQueryHint = plan.canonicalCorrection;
+    _autocompleteSuggestions = plan.instantSuggestions;
+    _safeNotify();
+
+    final sugEpoch = ++_suggestionEpoch;
+    _debounceTimer = Timer(const Duration(milliseconds: 260), () {
+      final repo = audioRepository;
+      if (repo is AudioRepositoryImpl) {
+        repo
+            .fetchSearchSuggestions(plan.primaryQuery, limit: 10)
+            .catchError((_) => const <String>[])
+            .then((remote) {
+              if (_isDisposed || sugEpoch != _suggestionEpoch) return;
+              if (remote.isNotEmpty) {
+                _mergeAutocompleteSuggestions(plan.instantSuggestions, remote);
+                _safeNotify();
+              }
+            });
+      }
+      search(trimmed);
     });
   }
 
@@ -636,43 +714,120 @@ class SearchViewModel extends ChangeNotifier {
     if (cleanQuery.isEmpty) return;
 
     final epoch = ++_searchEpoch;
+    final sugEpoch = ++_suggestionEpoch;
     _query = cleanQuery;
+
+    final plan = SmartSearchQueryNormalizer.buildSearchPlan(
+      cleanQuery,
+      extraCandidates: _extraVocabCandidates(),
+    );
+    _correctedQueryHint = plan.canonicalCorrection;
+    _autocompleteSuggestions = plan.instantSuggestions;
     _isLoading = true;
     _errorMessage = null;
     _safeNotify();
 
     try {
-      final results = await Future.wait([
-        audioRepository.searchSongs(cleanQuery, limit: 35),
-        audioRepository.searchAlbums(cleanQuery, limit: 15),
-        audioRepository.searchArtists(cleanQuery, limit: 15),
-      ]);
+      final primary = plan.primaryQuery;
+      final secondary = plan.searchVariants
+          .where((v) => v.toLowerCase() != primary.toLowerCase())
+          .take(1)
+          .toList();
+
+      final futures = <Future<dynamic>>[
+        audioRepository.searchSongs(primary, limit: 40),
+        audioRepository.searchAlbums(primary, limit: 20),
+        audioRepository.searchArtists(primary, limit: 20),
+        if (audioRepository is AudioRepositoryImpl)
+          (audioRepository as AudioRepositoryImpl)
+              .fetchSearchSuggestions(primary, limit: 10)
+              .catchError((_) => const <String>[])
+        else
+          Future.value(const <String>[]),
+        if (secondary.isNotEmpty) ...[
+          audioRepository
+              .searchSongs(secondary.first, limit: 20)
+              .catchError((_) => const <SongModel>[]),
+          audioRepository
+              .searchAlbums(secondary.first, limit: 10)
+              .catchError((_) => const <AlbumModel>[]),
+          audioRepository
+              .searchArtists(secondary.first, limit: 10)
+              .catchError((_) => const <ArtistModel>[]),
+        ],
+      ];
+
+      final results = await Future.wait(futures);
       if (_isDisposed || epoch != _searchEpoch) return;
 
-      _searchResults = results[0] as List<SongModel>;
-      _albumResults = results[1] as List<AlbumModel>;
-      _artistResults = (results[2] as List<ArtistModel>)
-          .map((a) {
-            final cleanName =
-                PlaylistArtistFilter.normalizeArtistName(a.name) ?? a.name;
-            final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
-              a.thumbnailUrl,
-            );
-            final validUrl =
-                PlaylistArtistFilter.isLegitimateArtistImage(upgraded)
-                ? upgraded
-                : (CuratedArtistsCatalog.verifiedImageUrlFor(cleanName) ?? '');
-            return ArtistModel(
-              id: a.id,
-              name: a.name,
-              role: a.role,
-              thumbnailUrl: validUrl,
-            );
-          })
-          .toList(growable: false);
+      final songPool = <SongModel>[
+        ...(results[0] as List<SongModel>),
+        if (secondary.isNotEmpty) ...(results[4] as List<SongModel>),
+      ];
+      final albumPool = <AlbumModel>[
+        ...(results[1] as List<AlbumModel>),
+        if (secondary.isNotEmpty) ...(results[5] as List<AlbumModel>),
+      ];
+      final artistPool = <ArtistModel>[
+        ...(results[2] as List<ArtistModel>),
+        if (secondary.isNotEmpty) ...(results[6] as List<ArtistModel>),
+      ];
+      final remoteSuggestions = results[3] as List<String>;
+      if (sugEpoch == _suggestionEpoch && remoteSuggestions.isNotEmpty) {
+        _mergeAutocompleteSuggestions(
+          plan.instantSuggestions,
+          remoteSuggestions,
+        );
+      }
 
-      if (!_recentSearches.contains(cleanQuery)) {
-        _recentSearches.insert(0, cleanQuery);
+      // Deduplicate & rank canonical studio matches to top
+      final dedupSongs = SongIdentity.deduplicate(songPool);
+      final foldedTarget = SmartSearchQueryNormalizer.normalizeFolded(primary);
+      dedupSongs.sort((a, b) {
+        final scoreA = _searchRelevanceScore(a.title, a.artist, foldedTarget);
+        final scoreB = _searchRelevanceScore(b.title, b.artist, foldedTarget);
+        return scoreB.compareTo(scoreA);
+      });
+      _searchResults = dedupSongs;
+
+      final seenAlbums = <String>{};
+      final cleanAlbums = <AlbumModel>[];
+      for (final alb in albumPool) {
+        final key =
+            '${SmartSearchQueryNormalizer.normalizeFolded(alb.title)}|${SmartSearchQueryNormalizer.normalizeFolded(alb.artist)}';
+        if (alb.title.trim().isNotEmpty && seenAlbums.add(key)) {
+          cleanAlbums.add(alb);
+        }
+      }
+      _albumResults = cleanAlbums;
+
+      final seenArtists = <String>{};
+      final cleanArtists = <ArtistModel>[];
+      for (final a in artistPool) {
+        final cleanName =
+            PlaylistArtistFilter.normalizeArtistName(a.name) ?? a.name;
+        final key = SmartSearchQueryNormalizer.normalizeFolded(cleanName);
+        if (key.isEmpty || !seenArtists.add(key)) continue;
+        final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
+          a.thumbnailUrl,
+        );
+        final validUrl = PlaylistArtistFilter.isLegitimateArtistImage(upgraded)
+            ? upgraded
+            : (CuratedArtistsCatalog.verifiedImageUrlFor(cleanName) ?? '');
+        cleanArtists.add(
+          ArtistModel(
+            id: a.id,
+            name: a.name,
+            role: a.role,
+            thumbnailUrl: validUrl,
+          ),
+        );
+      }
+      _artistResults = cleanArtists;
+
+      final historyEntry = plan.canonicalCorrection ?? cleanQuery;
+      if (!_recentSearches.contains(historyEntry)) {
+        _recentSearches.insert(0, historyEntry);
         if (_recentSearches.length > 15) {
           _recentSearches.removeLast();
         }
@@ -691,13 +846,33 @@ class SearchViewModel extends ChangeNotifier {
     }
   }
 
+  static int _searchRelevanceScore(
+    String title,
+    String artist,
+    String foldedTarget,
+  ) {
+    if (foldedTarget.isEmpty) return 0;
+    final ft = SmartSearchQueryNormalizer.normalizeFolded(title);
+    final fa = SmartSearchQueryNormalizer.normalizeFolded(artist);
+    var score = 0;
+    if (ft == foldedTarget || fa == foldedTarget) score += 100;
+    if (ft.startsWith(foldedTarget) || fa.startsWith(foldedTarget)) {
+      score += 40;
+    }
+    if (ft.contains(foldedTarget) || fa.contains(foldedTarget)) score += 15;
+    return score;
+  }
+
   void clearSearch() {
     _debounceTimer?.cancel();
     _searchEpoch++;
+    _suggestionEpoch++;
     _query = '';
     _searchResults = [];
     _albumResults = [];
     _artistResults = [];
+    _autocompleteSuggestions = [];
+    _correctedQueryHint = null;
     _isLoading = false;
     _errorMessage = null;
     _selectedFilter = SearchFilter.all;

@@ -11,6 +11,7 @@ import '../../app_update/views/update_hub_sheet.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
 import '../../audio_player/views/equalizer_bottom_sheet.dart';
 import '../../auth/viewmodels/auth_viewmodel.dart';
+import '../../onboarding/views/taste_onboarding_screen.dart';
 import '../viewmodels/home_viewmodel.dart';
 import '../viewmodels/profile_viewmodel.dart';
 import 'city_selector_sheet.dart';
@@ -131,6 +132,36 @@ class SettingsScreen extends StatelessWidget {
               },
             ),
             if (homeVm != null) ...[
+              SizedBox(height: spacing.lg),
+              Text('TASTE & PERSONALIZATION', style: typography.eyebrow),
+              SizedBox(height: spacing.sm),
+              _buildActionTile(
+                context,
+                icon: Icons.auto_awesome_rounded,
+                title: 'Edit Taste Profile / Re-tune Mix',
+                subtitle: homeVm.tasteProfile.isEmpty
+                    ? 'Set languages, genres & favorite artists'
+                    : '${homeVm.preferredLanguages.length} languages • ${homeVm.tasteProfile.lovedArtists.length + homeVm.tasteProfile.likedArtists.length} artists tuned',
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      fullscreenDialog: true,
+                      builder: (_) => TasteOnboardingScreen(
+                        isEditMode: true,
+                        initialProfile: homeVm.tasteProfile,
+                        onCompleted: () {
+                          DilSeNotification.show(
+                            context,
+                            message:
+                                'Taste profile updated • Home, Artists & Genres refreshed',
+                          );
+                        },
+                      ),
+                    ),
+                  );
+                },
+              ),
               SizedBox(height: spacing.lg),
               Text('YOUR MUSIC CITY', style: typography.eyebrow),
               SizedBox(height: spacing.sm),

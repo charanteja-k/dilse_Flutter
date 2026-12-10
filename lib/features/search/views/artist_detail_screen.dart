@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
+import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/song_model.dart';
@@ -307,6 +308,50 @@ class _ArtistDetailViewState extends State<_ArtistDetailView> {
                         ),
                       ),
                     ],
+                  ),
+                  SizedBox(height: context.spacing.sm),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        DilSeNotification.show(
+                          context,
+                          message: 'Starting ${artist.name} Radio...',
+                        );
+                        context
+                            .read<AudioPlayerViewModel>()
+                            .startRadioFromSeeds(
+                              topSongs.take(3).toList(),
+                              label: '${artist.name} Radio',
+                            );
+                      },
+                      icon: Icon(
+                        Icons.radio_rounded,
+                        color: _kTextPrimary,
+                        size: context.sizes.iconSm,
+                      ),
+                      label: Text(
+                        'Start Radio',
+                        style: textTheme.labelLarge?.copyWith(
+                          color: _kTextPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: _kCardSurface,
+                        side: const BorderSide(
+                          color: _kHairlineBorder,
+                          width: 1.0,
+                        ),
+                        padding: EdgeInsets.symmetric(
+                          vertical: context.spacing.xs + 2,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: context.radius.asBorderRadiusFull,
+                        ),
+                      ),
+                    ),
                   ),
                   SizedBox(height: context.spacing.md),
                 ],

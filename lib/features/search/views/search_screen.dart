@@ -155,6 +155,12 @@ class _SearchScreenState extends State<SearchScreen> {
               // Search Input Header
               _buildSearchHeader(context, searchVm),
 
+              // Autocomplete & Typo Correction Chips (above active results)
+              if (searchVm.query.trim().isNotEmpty &&
+                  (searchVm.correctedQueryHint != null ||
+                      searchVm.autocompleteSuggestions.isNotEmpty))
+                _buildAutocompleteStrip(context, searchVm),
+
               // Filter Rail (Visible when search has query or results)
               if (searchVm.query.isNotEmpty &&
                   !searchVm.isLoading &&
@@ -249,6 +255,108 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAutocompleteStrip(
+    BuildContext context,
+    SearchViewModel searchVm,
+  ) {
+    final correction = searchVm.correctedQueryHint;
+    final suggestions = searchVm.autocompleteSuggestions;
+    if (correction == null && suggestions.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final chips = <({String label, String query, bool isCorrection})>[];
+    if (correction != null && correction.isNotEmpty) {
+      chips.add((
+        label: 'Showing: $correction',
+        query: correction,
+        isCorrection: true,
+      ));
+    }
+    for (final s in suggestions) {
+      if (correction != null && s.toLowerCase() == correction.toLowerCase()) {
+        continue;
+      }
+      chips.add((label: s, query: s, isCorrection: false));
+      if (chips.length >= 8) break;
+    }
+    if (chips.isEmpty) return const SizedBox.shrink();
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: context.spacing.xs),
+      child: SizedBox(
+        height: 34,
+        child: ListView.separated(
+          padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          itemCount: chips.length,
+          separatorBuilder: (_, _) => SizedBox(width: context.spacing.xs),
+          itemBuilder: (context, index) {
+            final chip = chips[index];
+            return GestureDetector(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                _controller.text = chip.query;
+                _controller.selection = TextSelection.fromPosition(
+                  TextPosition(offset: chip.query.length),
+                );
+                _focusNode.unfocus();
+                searchVm.search(chip.query);
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: chip.isCorrection
+                      ? const Color(0xFF1E1E22)
+                      : const Color(0xFF161618),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: chip.isCorrection
+                        ? Colors.white.withValues(alpha: 0.45)
+                        : const Color(0xFF2E2E32),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      chip.isCorrection
+                          ? Icons.auto_fix_high_rounded
+                          : Icons.search_rounded,
+                      size: 13,
+                      color: chip.isCorrection
+                          ? Colors.white
+                          : const Color(0xFF94A3B8),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      chip.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.typography.captionMuted.copyWith(
+                        color: chip.isCorrection
+                            ? Colors.white
+                            : context.colors.textPrimary,
+                        fontWeight: chip.isCorrection
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

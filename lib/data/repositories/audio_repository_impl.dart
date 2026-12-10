@@ -259,6 +259,15 @@ class AudioRepositoryImpl implements AudioRepository {
     return Future.value(const []);
   }
 
+  /// Fetches real-time `/jio/suggestions` autocomplete terms via Cloudflare Edge.
+  Future<List<String>> fetchSearchSuggestions(String query, {int limit = 10}) {
+    final ds = remoteDatasource;
+    if (ds is CloudflareEdgeDatasourceImpl) {
+      return ds.fetchSearchSuggestions(query, limit: limit);
+    }
+    return Future.value(const []);
+  }
+
   @override
   Future<SongModel?> resolveSingleTrack(String title, {String? artist}) {
     return remoteDatasource.resolveSingleTrack(title, artist: artist);

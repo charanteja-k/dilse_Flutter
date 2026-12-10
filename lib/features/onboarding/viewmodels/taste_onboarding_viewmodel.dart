@@ -77,6 +77,7 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     this.artistPersonalizationService,
     String? initialCityId,
     List<String> initialLanguages = const [],
+    TasteProfile? initialProfile,
   }) {
     _selectedCityId = initialCityId;
     for (final lang in initialLanguages) {
@@ -85,9 +86,75 @@ class TasteOnboardingViewModel extends ChangeNotifier {
         _selectedLanguages.add(clean);
       }
     }
+    if (initialProfile != null && !initialProfile.isEmpty) {
+      loadFromProfile(initialProfile);
+    }
     if (_selectedLanguages.isEmpty) {
       _selectedLanguages.addAll(const ['telugu', 'hindi']);
     }
+  }
+
+  /// Hydrates onboarding selections from an existing saved [TasteProfile] so
+  /// users editing their preferences in Settings start with prior picks intact.
+  void loadFromProfile(TasteProfile profile) {
+    if (profile.cityId != null && profile.cityId!.trim().isNotEmpty) {
+      _selectedCityId = profile.cityId!.trim();
+    }
+    if (profile.languages.isNotEmpty) {
+      _selectedLanguages.clear();
+      for (final lang in profile.languages) {
+        final clean = lang.trim().toLowerCase();
+        if (clean.isNotEmpty && !_selectedLanguages.contains(clean)) {
+          _selectedLanguages.add(clean);
+        }
+      }
+    }
+
+    _genreAffinity.clear();
+    for (final g in profile.lovedGenres) {
+      _genreAffinity[g] = TasteAffinity.loved;
+    }
+    for (final g in profile.likedGenres) {
+      _genreAffinity[g] = TasteAffinity.liked;
+    }
+    for (final g in profile.dislikedGenres) {
+      _genreAffinity[g] = TasteAffinity.hidden;
+    }
+
+    _artistAffinity.clear();
+    _customSelectedArtists.clear();
+    final catalogNames = TasteCatalog.artists
+        .map((a) => a.name.toLowerCase())
+        .toSet();
+    for (final a in profile.lovedArtists) {
+      _artistAffinity[a] = TasteAffinity.loved;
+      if (!catalogNames.contains(a.toLowerCase())) {
+        _customSelectedArtists.add(
+          TasteArtistSeed(
+            name: a,
+            languages: List<String>.from(_selectedLanguages),
+            genreIds: const [],
+          ),
+        );
+      }
+    }
+    for (final a in profile.likedArtists) {
+      _artistAffinity[a] = TasteAffinity.liked;
+      if (!catalogNames.contains(a.toLowerCase())) {
+        _customSelectedArtists.add(
+          TasteArtistSeed(
+            name: a,
+            languages: List<String>.from(_selectedLanguages),
+            genreIds: const [],
+          ),
+        );
+      }
+    }
+
+    _selectedVibes
+      ..clear()
+      ..addAll(profile.preferredVibes);
+    _safeNotify();
   }
 
   int get currentStep => _currentStep;
