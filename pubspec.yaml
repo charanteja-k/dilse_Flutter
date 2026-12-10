@@ -2,7 +2,7 @@ name: dilse
 description: "A new Flutter project."
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-version: 1.0.29+30
+version: 1.0.30+31
 
 environment:
   sdk: ^3.12.2
@@ -29,9 +29,6 @@ dependencies:
   package_info_plus: ^10.2.1
   permission_handler: ^11.3.1
   url_launcher: ^6.3.0
-  sqflite: ^2.4.6
-  path: ^1.9.1
-  in_app_update: ^5.0.0
 
 dev_dependencies:
   flutter_test:
