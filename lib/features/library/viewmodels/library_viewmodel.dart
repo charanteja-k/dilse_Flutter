@@ -37,6 +37,7 @@ class LibraryViewModel extends ChangeNotifier {
   final StorageDatasource storageDatasource;
   final HomeCatalogRepository? homeCatalogRepository;
   final VoidCallback? onPlaylistsMutated;
+  final VoidCallback? onLikesMutated;
   late final StreamSubscription<List<SongModel>> _likedSub;
   late final StreamSubscription<List<AlbumModel>> _favoriteAlbumsSub;
 
@@ -44,6 +45,7 @@ class LibraryViewModel extends ChangeNotifier {
     required this.storageDatasource,
     this.homeCatalogRepository,
     this.onPlaylistsMutated,
+    this.onLikesMutated,
   }) {
     _likedSub = storageDatasource.likedSongsStream.listen((songs) {
       _likedSongs = List.from(songs);
@@ -284,6 +286,7 @@ class LibraryViewModel extends ChangeNotifier {
 
   Future<void> toggleLike(SongModel song) async {
     await storageDatasource.toggleLike(song);
+    onLikesMutated?.call();
   }
 
   Future<void> addToHistory(SongModel song) async {

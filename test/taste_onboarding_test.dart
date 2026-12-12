@@ -417,6 +417,9 @@ class _InMemoryCloudSyncDatasource implements CloudSyncDatasource {
   ) async {}
 
   @override
+  Future<void> deleteLikedSongDocs(String uid, List<String> songIds) async {}
+
+  @override
   Future<List<SyncedPlaylist>> fetchPlaylistDeltas(
     String uid, {
     required int sinceMs,
@@ -427,6 +430,9 @@ class _InMemoryCloudSyncDatasource implements CloudSyncDatasource {
     String uid,
     List<SyncedPlaylist> items,
   ) async {}
+
+  @override
+  Future<void> deletePlaylistDocs(String uid, List<String> playlistIds) async {}
 
   @override
   Future<List<SongPlayStatsModel>> fetchTelemetryDeltas(

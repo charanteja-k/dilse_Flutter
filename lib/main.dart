@@ -185,35 +185,42 @@ class DilseApp extends StatelessWidget {
         ),
 
         // ViewModels
-        ChangeNotifierProxyProvider5<
+        ChangeNotifierProxyProvider6<
           SoLoudAudioDriver,
           QueueManager,
           AudioRepository,
           StorageDatasource,
           TelemetryRepository,
+          AuthViewModel,
           AudioPlayerViewModel
         >(
-          create: (context) => AudioPlayerViewModel(
-            audioDriver: context.read<SoLoudAudioDriver>(),
-            queueManager: context.read<QueueManager>(),
-            audioRepository: context.read<AudioRepository>(),
-            storageDatasource: context.read<StorageDatasource>(),
-            telemetryRepository: context.read<TelemetryRepository>(),
-            isAuthenticated: () => FirebaseAuth.instance.currentUser != null,
-            audioHandler: audioHandler,
-          ),
-          update: (_, driver, queue, repo, storage, telemetry, previous) =>
-              previous ??
-              AudioPlayerViewModel(
-                audioDriver: driver,
-                queueManager: queue,
-                audioRepository: repo,
-                storageDatasource: storage,
-                telemetryRepository: telemetry,
-                isAuthenticated: () =>
-                    FirebaseAuth.instance.currentUser != null,
-                audioHandler: audioHandler,
-              ),
+          create: (context) {
+            final authVm = context.read<AuthViewModel>();
+            return AudioPlayerViewModel(
+              audioDriver: context.read<SoLoudAudioDriver>(),
+              queueManager: context.read<QueueManager>(),
+              audioRepository: context.read<AudioRepository>(),
+              storageDatasource: context.read<StorageDatasource>(),
+              telemetryRepository: context.read<TelemetryRepository>(),
+              isAuthenticated: () => FirebaseAuth.instance.currentUser != null,
+              onSyncDataChanged: () => authVm.scheduleBackgroundSync(),
+              audioHandler: audioHandler,
+            );
+          },
+          update:
+              (_, driver, queue, repo, storage, telemetry, authVm, previous) =>
+                  previous ??
+                  AudioPlayerViewModel(
+                    audioDriver: driver,
+                    queueManager: queue,
+                    audioRepository: repo,
+                    storageDatasource: storage,
+                    telemetryRepository: telemetry,
+                    isAuthenticated: () =>
+                        FirebaseAuth.instance.currentUser != null,
+                    onSyncDataChanged: () => authVm.scheduleBackgroundSync(),
+                    audioHandler: audioHandler,
+                  ),
         ),
 
         ChangeNotifierProxyProvider2<
@@ -351,6 +358,7 @@ class DilseApp extends StatelessWidget {
               storageDatasource: context.read<StorageDatasource>(),
               homeCatalogRepository: context.read<HomeCatalogRepository>(),
               onPlaylistsMutated: () => authVm.triggerBackgroundSync(),
+              onLikesMutated: () => authVm.scheduleBackgroundSync(),
             );
           },
           update: (_, storage, homeCatalog, authVm, previous) =>
@@ -359,6 +367,7 @@ class DilseApp extends StatelessWidget {
                 storageDatasource: storage,
                 homeCatalogRepository: homeCatalog,
                 onPlaylistsMutated: () => authVm.triggerBackgroundSync(),
+                onLikesMutated: () => authVm.scheduleBackgroundSync(),
               ),
         ),
 
