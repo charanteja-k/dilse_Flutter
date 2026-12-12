@@ -186,7 +186,7 @@ void main() {
   group('SearchViewModel Editorial Spotlight Tests', () {
     test('Initial explore state exposes 16 categories and default filters', () {
       expect(viewModel.categories.length, equals(16));
-      expect(viewModel.categories.first.title, equals('Bollywood Hits'));
+      expect(viewModel.categories.first.title, equals('Pop & Global'));
       expect(viewModel.selectedFilter, equals(SearchFilter.all));
       expect(viewModel.query, isEmpty);
       expect(viewModel.hasResults, isFalse);

@@ -206,7 +206,7 @@ void main() {
     final searchVm = SearchViewModel(audioRepository: mockRepo);
     expect(searchVm.query, isEmpty);
     expect(searchVm.searchResults, isEmpty);
-    expect(searchVm.recentSearches, contains('Samajavaragamana'));
+    expect(searchVm.recentSearches, contains('Blinding Lights'));
 
     // Execute search
     await searchVm.search('Samajavaragamana');

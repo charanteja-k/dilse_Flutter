@@ -28,15 +28,17 @@ class ResolveCategorySongsUseCase {
 
   static const List<String> _universalLanguagePool = [
     'english',
+    'global',
+    'spanish',
+    'korean',
     'hindi',
+    'punjabi',
     'telugu',
     'tamil',
-    'punjabi',
     'malayalam',
     'kannada',
     'bengali',
     'marathi',
-    'global',
   ];
 
   static final RegExp _literalGenreTrapRegex = RegExp(
@@ -163,16 +165,13 @@ class ResolveCategorySongsUseCase {
             rotationSeed: rotationSeed,
           ),
         );
-      } else if (category.id == 'pop_global' ||
-          category.id == 'party' ||
-          category.id == 'romance' ||
-          category.id == 'workout') {
+      } else {
         for (final lang in activeLangs.take(3)) {
-          if (lang == 'global' || lang == 'english') continue;
+          final chartLang = lang == 'global' ? 'english' : lang;
           futures.add(() async {
             try {
               final songs = await homeCatalogRepository
-                  .fetchTopChartSongs(language: lang, limit: 8)
+                  .fetchTopChartSongs(language: chartLang, limit: 10)
                   .timeout(const Duration(milliseconds: 3500));
               return songs
                   .map(
@@ -451,7 +450,7 @@ class ResolveCategorySongsUseCase {
         out.add((
           language: activeLanguages.isNotEmpty
               ? activeLanguages.first
-              : 'hindi',
+              : 'english',
           query: hintQuery,
         ));
       }

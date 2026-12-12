@@ -568,7 +568,7 @@ void main() {
         );
         vm.selectCity(chennai);
         expect(vm.selectedCityId, equals('chennai'));
-        expect(vm.selectedLanguages, equals(['tamil', 'hindi']));
+        expect(vm.selectedLanguages, equals(['tamil', 'english']));
 
         // Global + regional expanded pool >= 60 artists with 24 initially visible
         expect(TasteCatalog.artists.length, greaterThanOrEqualTo(60));
@@ -740,8 +740,8 @@ void main() {
         await tester.ensureVisible(find.text('Acoustic & Melody'));
         await tester.tap(find.text('Acoustic & Melody'));
         await tester.pump(const Duration(milliseconds: 350));
-        await tester.ensureVisible(find.text('Film OST & Mass'));
-        await tester.tap(find.text('Film OST & Mass'));
+        await tester.ensureVisible(find.text('Cinema & Soundtracks'));
+        await tester.tap(find.text('Cinema & Soundtracks'));
         await tester.pump(const Duration(milliseconds: 350));
         await tester.tap(find.text('Continue'));
         await pumpFrames(8);

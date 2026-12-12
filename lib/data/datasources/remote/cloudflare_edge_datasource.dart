@@ -30,7 +30,7 @@ abstract class CloudflareEdgeDatasource {
   getArtistDetails(String artistId);
   Future<SongModel?> resolveSingleTrack(String title, {String? artist});
   Future<List<SongModel>> getRecommendations({
-    String query = 'telugu',
+    String query = 'english',
     int limit = 15,
   });
   Future<List<Map<String, dynamic>>> fetchYtmRadioTracks(
@@ -695,7 +695,7 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
 
   @override
   Future<List<SongModel>> getRecommendations({
-    String query = 'telugu',
+    String query = 'english',
     int limit = 15,
   }) async {
     final uri = ApiEndpoints.jioRecommendationsUri(

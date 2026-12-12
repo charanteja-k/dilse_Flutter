@@ -60,7 +60,7 @@ class MoodCategory {
     }
     final safeLang = primaryLanguage.trim().isNotEmpty
         ? primaryLanguage.trim()
-        : 'Indian';
+        : 'English';
     return '$safeLang Acoustic Melodies';
   }
 

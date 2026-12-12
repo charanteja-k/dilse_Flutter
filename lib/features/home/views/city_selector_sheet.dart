@@ -304,6 +304,70 @@ class _CityLandmarkPainter extends CustomPainter {
           ..lineTo(w * 0.62, h * 0.88);
         canvas.drawPath(gateArch, stroke);
         break;
+      case 'london':
+        // Clock tower silhouette (Big Ben) & bridge span
+        canvas.drawLine(
+          Offset(w * 0.14, h * 0.88),
+          Offset(w * 0.86, h * 0.88),
+          stroke,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(w * 0.36, h * 0.30, w * 0.28, h * 0.58),
+          stroke,
+        );
+        final spire = Path()
+          ..moveTo(w * 0.36, h * 0.30)
+          ..lineTo(w * 0.50, h * 0.12)
+          ..lineTo(w * 0.64, h * 0.30);
+        canvas.drawPath(spire, stroke);
+        canvas.drawCircle(Offset(w * 0.50, h * 0.44), w * 0.08, stroke);
+        break;
+      case 'new_york':
+        // Art Deco skyline spire
+        canvas.drawLine(
+          Offset(w * 0.14, h * 0.88),
+          Offset(w * 0.86, h * 0.88),
+          stroke,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(w * 0.22, h * 0.54, w * 0.18, h * 0.34),
+          stroke,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(w * 0.40, h * 0.30, w * 0.20, h * 0.58),
+          stroke,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(w * 0.60, h * 0.46, w * 0.18, h * 0.42),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * 0.50, h * 0.30),
+          Offset(w * 0.50, h * 0.12),
+          stroke,
+        );
+        break;
+      case 'seoul':
+        // Namsan tower beacon & mountain ridge
+        canvas.drawLine(
+          Offset(w * 0.14, h * 0.88),
+          Offset(w * 0.86, h * 0.88),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * 0.50, h * 0.88),
+          Offset(w * 0.50, h * 0.14),
+          stroke,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(w * 0.34, h * 0.34, w * 0.32, h * 0.16),
+          stroke,
+        );
+        final roof = Path()
+          ..moveTo(w * 0.20, h * 0.88)
+          ..quadraticBezierTo(w * 0.50, h * 0.66, w * 0.80, h * 0.88);
+        canvas.drawPath(roof, stroke);
+        break;
       default:
         // Global meridian emblem
         final center = Offset(w * 0.50, h * 0.50);

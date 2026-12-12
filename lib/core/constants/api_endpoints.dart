@@ -62,7 +62,7 @@ class ApiEndpoints {
   /// Language-aware recommendations for Home feeds and Discover cards.
   static Uri jioRecommendationsUri({
     required String query,
-    String language = 'telugu',
+    String language = 'english',
     int limit = 15,
     String baseUrl = defaultCloudflareWorkerUrl,
   }) {
@@ -174,7 +174,7 @@ class ApiEndpoints {
 
   /// JioSaavn native trending songs via Cloudflare Edge Worker.
   static Uri jioTrendingUri({
-    String language = 'hindi',
+    String language = 'english',
     int limit = 30,
     String baseUrl = defaultCloudflareWorkerUrl,
   }) {
@@ -188,7 +188,7 @@ class ApiEndpoints {
 
   /// JioSaavn top chart playlists via Cloudflare Edge Worker.
   static Uri jioChartsUri({
-    String language = 'hindi',
+    String language = 'english',
     String baseUrl = defaultCloudflareWorkerUrl,
   }) {
     final cleanBase = baseUrl.endsWith('/')

@@ -275,7 +275,7 @@ class AudioRepositoryImpl implements AudioRepository {
 
   @override
   Future<List<SongModel>> getRecommendations({
-    String query = 'telugu',
+    String query = 'english',
     int limit = 15,
   }) {
     return remoteDatasource.getRecommendations(query: query, limit: limit);

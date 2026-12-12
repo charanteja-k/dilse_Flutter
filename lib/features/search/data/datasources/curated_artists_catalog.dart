@@ -86,6 +86,141 @@ class CuratedArtistsCatalog {
   CuratedArtistsCatalog._();
 
   static const List<CuratedArtistEntry> entries = [
+    // Global English Icons
+    CuratedArtistEntry(
+      id: '568707',
+      name: 'The Weeknd',
+      genre: 'Synth-Pop • After Hours',
+      imageUrl:
+          'https://c.saavncdn.com/artists/The_Weeknd_002_20241003071400_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'STARBOY',
+    ),
+    CuratedArtistEntry(
+      id: '464932',
+      name: 'Taylor Swift',
+      genre: 'Pop • Storytelling',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Taylor_Swift_003_20200226074119_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'ERAS',
+    ),
+    CuratedArtistEntry(
+      id: '511657',
+      name: 'Drake',
+      genre: 'Hip-Hop • R&B Hits',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Drake_006_20260520062317_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'OVO',
+    ),
+    CuratedArtistEntry(
+      id: '578407',
+      name: 'Kendrick Lamar',
+      genre: 'West Coast Hip-Hop',
+      imageUrl: 'https://c.saavncdn.com/artists/Kendrick_Lamar_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'LYRICIST',
+    ),
+    CuratedArtistEntry(
+      id: '2404132',
+      name: 'Billie Eilish',
+      genre: 'Alt-Pop • Atmospheric',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Billie_Eilish_20190211151539_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'ALT POP',
+    ),
+    CuratedArtistEntry(
+      id: '1274170',
+      name: 'Dua Lipa',
+      genre: 'Dance-Pop • Disco',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Dua_Lipa_004_20231120090922_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'DISCO',
+    ),
+    CuratedArtistEntry(
+      id: '466680',
+      name: 'Ed Sheeran',
+      genre: 'Acoustic Pop • Ballads',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Ed_Sheeran_002_20250625073038_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'ACOUSTIC',
+    ),
+    CuratedArtistEntry(
+      id: '892425',
+      name: 'Post Malone',
+      genre: 'Pop Rap • Melodic',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Post_Malone_004_20190911070147_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'DIAMOND',
+    ),
+    CuratedArtistEntry(
+      id: '459792',
+      name: 'Bruno Mars',
+      genre: 'Funk • Pop • R&B',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Bruno_Mars_003_20260324060413_500x500.jpg',
+      language: 'english',
+      defaultBadge: '24K MAGIC',
+    ),
+    CuratedArtistEntry(
+      id: '465193',
+      name: 'Coldplay',
+      genre: 'Arena Rock • Indie',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Coldplay_002_20241003070447_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'ANTHEMS',
+    ),
+    CuratedArtistEntry(
+      id: '568711',
+      name: 'Lana Del Rey',
+      genre: 'Dream Pop • Indie',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Lana_Del_Rey_003_20260420101058_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'CINEMA',
+    ),
+    CuratedArtistEntry(
+      id: '882848',
+      name: 'SZA',
+      genre: 'R&B • Neo-Soul',
+      imageUrl: 'https://c.saavncdn.com/artists/SZA_20200218144820_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'SOUL',
+    ),
+    CuratedArtistEntry(
+      id: '698988',
+      name: 'Travis Scott',
+      genre: 'Trap • Psychedelic Rap',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Travis_Scott_20190823072138_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'UTOPIA',
+    ),
+    CuratedArtistEntry(
+      id: '458931',
+      name: 'Justin Bieber',
+      genre: 'Pop • R&B Favorites',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Justin_Bieber_005_20201127112218_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'POP ICON',
+    ),
+    CuratedArtistEntry(
+      id: '551366',
+      name: 'Ariana Grande',
+      genre: 'Pop • R&B Vocals',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Ariana_Grande_007_20260616180049_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'VOCALS',
+    ),
+
     // Telugu & South Indian Voices
     CuratedArtistEntry(
       id: '456269',
@@ -335,141 +470,6 @@ class CuratedArtistsCatalog {
           'https://c.saavncdn.com/artists/K_S_Chithra_002_20190906071921_500x500.jpg',
       language: 'malayalam',
       defaultBadge: 'NIGHTINGALE',
-    ),
-
-    // Global English
-    CuratedArtistEntry(
-      id: '568707',
-      name: 'The Weeknd',
-      genre: 'Synth-Pop • After Hours',
-      imageUrl:
-          'https://c.saavncdn.com/artists/The_Weeknd_002_20241003071400_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'STARBOY',
-    ),
-    CuratedArtistEntry(
-      id: '464932',
-      name: 'Taylor Swift',
-      genre: 'Pop • Storytelling',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Taylor_Swift_003_20200226074119_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'ERAS',
-    ),
-    CuratedArtistEntry(
-      id: '511657',
-      name: 'Drake',
-      genre: 'Hip-Hop • R&B Hits',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Drake_006_20260520062317_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'OVO',
-    ),
-    CuratedArtistEntry(
-      id: '578407',
-      name: 'Kendrick Lamar',
-      genre: 'West Coast Hip-Hop',
-      imageUrl: 'https://c.saavncdn.com/artists/Kendrick_Lamar_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'LYRICIST',
-    ),
-    CuratedArtistEntry(
-      id: '2404132',
-      name: 'Billie Eilish',
-      genre: 'Alt-Pop • Atmospheric',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Billie_Eilish_20190211151539_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'ALT POP',
-    ),
-    CuratedArtistEntry(
-      id: '1274170',
-      name: 'Dua Lipa',
-      genre: 'Dance-Pop • Disco',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Dua_Lipa_004_20231120090922_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'DISCO',
-    ),
-    CuratedArtistEntry(
-      id: '466680',
-      name: 'Ed Sheeran',
-      genre: 'Acoustic Pop • Ballads',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Ed_Sheeran_002_20250625073038_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'ACOUSTIC',
-    ),
-    CuratedArtistEntry(
-      id: '892425',
-      name: 'Post Malone',
-      genre: 'Pop Rap • Melodic',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Post_Malone_004_20190911070147_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'DIAMOND',
-    ),
-    CuratedArtistEntry(
-      id: '459792',
-      name: 'Bruno Mars',
-      genre: 'Funk • Pop • R&B',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Bruno_Mars_003_20260324060413_500x500.jpg',
-      language: 'english',
-      defaultBadge: '24K MAGIC',
-    ),
-    CuratedArtistEntry(
-      id: '465193',
-      name: 'Coldplay',
-      genre: 'Arena Rock • Indie',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Coldplay_002_20241003070447_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'ANTHEMS',
-    ),
-    CuratedArtistEntry(
-      id: '568711',
-      name: 'Lana Del Rey',
-      genre: 'Dream Pop • Indie',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Lana_Del_Rey_003_20260420101058_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'CINEMA',
-    ),
-    CuratedArtistEntry(
-      id: '882848',
-      name: 'SZA',
-      genre: 'R&B • Neo-Soul',
-      imageUrl: 'https://c.saavncdn.com/artists/SZA_20200218144820_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'SOUL',
-    ),
-    CuratedArtistEntry(
-      id: '698988',
-      name: 'Travis Scott',
-      genre: 'Trap • Psychedelic Rap',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Travis_Scott_20190823072138_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'UTOPIA',
-    ),
-    CuratedArtistEntry(
-      id: '458931',
-      name: 'Justin Bieber',
-      genre: 'Pop • R&B Favorites',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Justin_Bieber_005_20201127112218_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'POP ICON',
-    ),
-    CuratedArtistEntry(
-      id: '551366',
-      name: 'Ariana Grande',
-      genre: 'Pop • R&B Vocals',
-      imageUrl:
-          'https://c.saavncdn.com/artists/Ariana_Grande_007_20260616180049_500x500.jpg',
-      language: 'english',
-      defaultBadge: 'VOCALS',
     ),
   ];
 

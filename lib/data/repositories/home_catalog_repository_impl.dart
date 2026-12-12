@@ -178,7 +178,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   }) async {
     final resolvedLang = (language != null && language.trim().isNotEmpty)
         ? language.trim().toLowerCase()
-        : 'hindi';
+        : 'english';
     final pool = <SongModel>[];
     try {
       final results = await Future.wait([
@@ -222,9 +222,12 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     } catch (_) {}
 
     if (pool.isEmpty) {
-      final fallbackQuery = resolvedLang == 'hindi'
-          ? 'India Superhits Top 50'
-          : '$resolvedLang Top Hits';
+      final fallbackQuery =
+          (resolvedLang == 'english' || resolvedLang == 'global')
+          ? 'Today Top Hits Global English'
+          : (resolvedLang == 'hindi'
+                ? 'India Superhits Top 50'
+                : '$resolvedLang Top Hits');
       final fallback = await cloudflareDatasource.searchSongs(
         fallbackQuery,
         limit: limit,
@@ -349,11 +352,11 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
 
     var deduped = _dedupSongs(collected, limit: targetCount);
 
-    // Reliable fallback top-up using proven non-empty JioSaavn catalog queries
+    // Reliable fallback top-up using proven non-empty catalog queries
     if (deduped.length < targetCount) {
       final queryLang = seedLanguages.isNotEmpty
           ? seedLanguages.first
-          : 'telugu';
+          : 'english';
       final fallbackQuery = _nostalgicFallbackQueryForLanguage(queryLang);
       final needed = targetCount - deduped.length + 10;
       try {
@@ -614,7 +617,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   }) async {
     final resolvedLang = (language != null && language.trim().isNotEmpty)
         ? language.trim().toLowerCase()
-        : 'hindi';
+        : 'english';
     final parsed = <AlbumModel>[];
 
     try {
@@ -658,11 +661,12 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       excludePre2018Compilations: true,
     );
     if (filtered.isEmpty) {
+      final fallbackAlbumQuery =
+          (resolvedLang == 'english' || resolvedLang == 'global')
+          ? 'global pop top hits albums'
+          : '$resolvedLang latest albums hits';
       final fallback = await cloudflareDatasource
-          .searchAlbums(
-            '$resolvedLang latest movie soundtrack albums',
-            limit: limit,
-          )
+          .searchAlbums(fallbackAlbumQuery, limit: limit)
           .catchError((_) => const <AlbumModel>[]);
       filtered = _filterAndDedupAlbums(
         fallback,
@@ -863,7 +867,7 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
 
     // 2. Graceful UTC-seeded Method 1 client fallback until `/dilse/radio` is deployed
     try {
-      const langs = ['telugu', 'hindi', 'tamil', 'english'];
+      const langs = ['english', 'spanish', 'hindi', 'telugu'];
       final pools = await Future.wait(
         langs.map(
           (lang) => cloudflareDatasource

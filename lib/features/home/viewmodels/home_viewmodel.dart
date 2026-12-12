@@ -56,58 +56,76 @@ class HomeViewModel extends ChangeNotifier {
 
   static const List<MusicCityOption> availableCities = [
     MusicCityOption(
+      id: 'global',
+      name: 'Global',
+      landmarkTag: 'Worldwide',
+      languages: ['english'],
+    ),
+    MusicCityOption(
+      id: 'london',
+      name: 'London',
+      landmarkTag: 'Thames',
+      languages: ['english'],
+    ),
+    MusicCityOption(
+      id: 'new_york',
+      name: 'New York',
+      landmarkTag: 'Skyline',
+      languages: ['english', 'spanish'],
+    ),
+    MusicCityOption(
+      id: 'seoul',
+      name: 'Seoul',
+      landmarkTag: 'Namsan',
+      languages: ['korean', 'english'],
+    ),
+    MusicCityOption(
       id: 'hyderabad',
       name: 'Hyderabad',
       landmarkTag: 'Charminar',
-      languages: ['telugu', 'hindi'],
+      languages: ['telugu', 'english'],
     ),
     MusicCityOption(
       id: 'mumbai',
       name: 'Mumbai',
       landmarkTag: 'Gateway',
-      languages: ['hindi', 'marathi'],
+      languages: ['hindi', 'english'],
     ),
     MusicCityOption(
       id: 'chennai',
       name: 'Chennai',
       landmarkTag: 'Marina',
-      languages: ['tamil', 'hindi'],
+      languages: ['tamil', 'english'],
     ),
     MusicCityOption(
       id: 'bengaluru',
       name: 'Bengaluru',
       landmarkTag: 'Vidhana',
-      languages: ['kannada', 'hindi'],
+      languages: ['kannada', 'english'],
     ),
     MusicCityOption(
       id: 'kochi',
       name: 'Kochi',
       landmarkTag: 'Harbour',
-      languages: ['malayalam', 'hindi'],
+      languages: ['malayalam', 'english'],
     ),
     MusicCityOption(
       id: 'chandigarh',
       name: 'Chandigarh',
       landmarkTag: 'Monolith',
-      languages: ['punjabi', 'hindi'],
+      languages: ['punjabi', 'english'],
     ),
     MusicCityOption(
       id: 'kolkata',
       name: 'Kolkata',
       landmarkTag: 'Howrah',
-      languages: ['bengali', 'hindi'],
+      languages: ['bengali', 'english'],
     ),
     MusicCityOption(
       id: 'delhi',
       name: 'Delhi',
       landmarkTag: 'India Gate',
       languages: ['hindi', 'punjabi'],
-    ),
-    MusicCityOption(
-      id: 'global',
-      name: 'Global',
-      landmarkTag: 'Worldwide',
-      languages: ['english', 'hindi'],
     ),
   ];
 
@@ -372,23 +390,23 @@ class HomeViewModel extends ChangeNotifier {
       _selectedCityId ?? inferCityIdForLanguages(_preferredLanguages);
   MusicCityOption get activeCity => availableCities.firstWhere(
     (c) => c.id == activeCityId,
-    orElse: () => availableCities[1],
+    orElse: () => availableCities.first,
   );
 
   static String inferCityIdForLanguages(List<String> languages) {
-    if (languages.isEmpty) return 'mumbai';
+    if (languages.isEmpty) return 'global';
     final primary = languages.first.trim().toLowerCase();
     for (final city in availableCities) {
       if (city.languages.first == primary) return city.id;
     }
-    return 'mumbai';
+    return 'global';
   }
 
   final List<MoodCategory> moodCategories = const [
     MoodCategory(
       id: 'all',
       label: 'All',
-      queryTemplate: 'India Top Hits',
+      queryTemplate: 'Global Top 50 English Pop Hits',
       description: 'Complete personalized mix across your taste',
       minDurationSec: 90,
       maxDurationSec: 600,
@@ -442,8 +460,8 @@ class HomeViewModel extends ChangeNotifier {
         ],
       },
       fallbackEditorialQueries: [
-        'Indian Acoustic Unplugged Melodies',
-        'Soft Indie Acoustic Hits',
+        'Acoustic Indie Folk Melodies',
+        'Soft Acoustic Singer Songwriter Hits',
       ],
     ),
     MoodCategory(
@@ -506,14 +524,14 @@ class HomeViewModel extends ChangeNotifier {
         ],
       },
       fallbackEditorialQueries: [
-        'A.R. Rahman Ilaiyaraaja Instrumental',
         'Ludovico Einaudi Calm Piano',
+        'Hans Zimmer Ambient Instrumental Score',
       ],
     ),
     MoodCategory(
       id: 'workout',
       label: 'Workout',
-      queryTemplate: '{lang} High Tempo Mass Anthems',
+      queryTemplate: '{lang} High Tempo Power Anthems',
       description: 'High-BPM percussive anthems and adrenaline beats',
       minDurationSec: 90,
       maxDurationSec: 600,
@@ -569,8 +587,8 @@ class HomeViewModel extends ChangeNotifier {
         ],
       },
       fallbackEditorialQueries: [
-        'High Tempo Hip Hop Power Anthems',
-        'Bollywood Punjabi Energy Anthems',
+        'The Weeknd Dua Lipa Upbeat Pop Hits',
+        'Imagine Dragons Kendrick Lamar Power Anthems',
       ],
     ),
     MoodCategory(
@@ -673,8 +691,8 @@ class HomeViewModel extends ChangeNotifier {
         'malayalam': ['Malayalam Dance Floor Hits', 'Malayalam Club Grooves'],
       },
       fallbackEditorialQueries: [
-        'Bollywood Punjabi Club Dance Grooves',
-        'Dance Pop Festival Club Anthems',
+        'Dance Pop Electronic Club Anthems',
+        'Calvin Harris Dua Lipa Festival House Hits',
       ],
     ),
   ];
@@ -1009,7 +1027,7 @@ class HomeViewModel extends ChangeNotifier {
 
       final activeLangs = _preferredLanguages.isNotEmpty
           ? _preferredLanguages.take(5).toList()
-          : const ['hindi'];
+          : const ['english'];
       final activeGenres = [
         ..._tasteProfile.lovedGenres,
         ..._tasteProfile.likedGenres,
@@ -1071,7 +1089,7 @@ class HomeViewModel extends ChangeNotifier {
               targetCount: 50,
             )
           : audioRepository
-                .searchSongs('hindi 90s', limit: 50)
+                .searchSongs('english classics', limit: 50)
                 .then(
                   (songs) => (
                     songs: songs,
@@ -1502,28 +1520,34 @@ class HomeViewModel extends ChangeNotifier {
     final country = (locale.countryCode ?? '').trim().toUpperCase();
     switch (code) {
       case 'te':
-        return const ['telugu', 'hindi'];
+        return const ['telugu', 'english'];
       case 'ta':
-        return const ['tamil', 'hindi'];
+        return const ['tamil', 'english'];
       case 'pa':
-        return const ['punjabi', 'hindi'];
+        return const ['punjabi', 'english'];
       case 'kn':
-        return const ['kannada', 'hindi'];
+        return const ['kannada', 'english'];
       case 'ml':
-        return const ['malayalam', 'hindi'];
+        return const ['malayalam', 'english'];
       case 'bn':
-        return const ['bengali', 'hindi'];
+        return const ['bengali', 'english'];
       case 'mr':
-        return const ['marathi', 'hindi'];
+        return const ['marathi', 'english'];
       case 'gu':
-        return const ['gujarati', 'hindi'];
+        return const ['gujarati', 'english'];
+      case 'es':
+        return const ['english', 'spanish'];
+      case 'ko':
+        return const ['english', 'korean'];
+      case 'ja':
+        return const ['english', 'japanese'];
       case 'en':
         final isIndiaTz = utcOffset == const Duration(hours: 5, minutes: 30);
         return (country == 'IN' || isIndiaTz)
-            ? const ['hindi', 'english']
-            : const ['english', 'hindi'];
+            ? const ['english', 'hindi']
+            : const ['english'];
       default:
-        return const ['hindi', 'english'];
+        return const ['english'];
     }
   }
 
@@ -1882,9 +1906,13 @@ class HomeViewModel extends ChangeNotifier {
       likedSongs: likedSongs,
       tasteProfile: _tasteProfile,
     );
-    final activeLangs = languages.isNotEmpty
+    final baseLangs = languages.isNotEmpty
         ? languages.take(5).toList()
-        : const ['hindi'];
+        : const ['english'];
+    final activeLangs = <String>[
+      ...baseLangs,
+      if (baseLangs.length >= 2 && !baseLangs.contains('english')) 'english',
+    ].take(5).toList();
     final activeGenres = [
       ..._tasteProfile.lovedGenres,
       ..._tasteProfile.likedGenres,
@@ -1893,9 +1921,11 @@ class HomeViewModel extends ChangeNotifier {
     if (homeCatalogRepository == null) {
       if (activeLangs.length <= 1) {
         final primary = activeLangs.first;
-        final query = primary == 'hindi'
-            ? 'India Superhits Top 50'
-            : '$primary Top Hits';
+        final query = (primary == 'english' || primary == 'global')
+            ? 'Today Top Hits Global English'
+            : (primary == 'hindi'
+                  ? 'India Superhits Top 50'
+                  : '$primary Top Hits');
         final raw = await audioRepository
             .searchSongs(query, limit: 18)
             .catchError((_) => const <SongModel>[]);
@@ -1905,7 +1935,11 @@ class HomeViewModel extends ChangeNotifier {
         activeLangs.map(
           (lang) => audioRepository
               .searchSongs(
-                lang == 'hindi' ? 'India Superhits Top 50' : '$lang Top Hits',
+                (lang == 'english' || lang == 'global')
+                    ? 'Today Top Hits Global English'
+                    : (lang == 'hindi'
+                          ? 'India Superhits Top 50'
+                          : '$lang Top Hits'),
                 limit: 10,
               )
               .catchError((_) => const <SongModel>[]),
@@ -2079,7 +2113,7 @@ class HomeViewModel extends ChangeNotifier {
         if (warmAlbums.length >= 6) {
           return dedupAndCap(warmAlbums, cap: 12);
         }
-        final primaryLang = languages.isNotEmpty ? languages.first : 'hindi';
+        final primaryLang = languages.isNotEmpty ? languages.first : 'english';
         final regionalFill = await homeCatalogRepository!
             .fetchFeaturedAlbums(language: primaryLang, limit: 4)
             .catchError((_) => const <AlbumModel>[]);
@@ -2116,7 +2150,7 @@ class HomeViewModel extends ChangeNotifier {
     // Cold-start user: round-robin evenly across ALL active languages
     final activeLangs = languages.isNotEmpty
         ? languages.take(5).toList()
-        : const ['hindi'];
+        : const ['english'];
     if (activeLangs.length <= 1) {
       final lang = activeLangs.first;
       final albums = await homeCatalogRepository!
@@ -2608,7 +2642,7 @@ class HomeViewModel extends ChangeNotifier {
 
       final activeLangs = langs.isNotEmpty
           ? langs.take(4).toList()
-          : const ['hindi'];
+          : const ['english'];
       final activeGenres = [
         ..._tasteProfile.lovedGenres,
         ..._tasteProfile.likedGenres,

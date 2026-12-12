@@ -90,7 +90,7 @@ class TasteOnboardingViewModel extends ChangeNotifier {
       loadFromProfile(initialProfile);
     }
     if (_selectedLanguages.isEmpty) {
-      _selectedLanguages.addAll(const ['telugu', 'hindi']);
+      _selectedLanguages.addAll(const ['english']);
     }
   }
 
@@ -215,20 +215,18 @@ class TasteOnboardingViewModel extends ChangeNotifier {
       }
     }
 
+    final selectedPinned = <({TasteArtistSeed artist, int score})>[];
     final regional = <({TasteArtistSeed artist, int score})>[];
     final global = <({TasteArtistSeed artist, int score})>[];
 
     for (final artist in TasteCatalog.artists) {
       if (!seenNames.add(artist.name.toLowerCase())) continue;
       var score = 0;
-      var matchesSelectedLang = false;
       for (final lang in artist.languages) {
         if (_selectedLanguages.isNotEmpty && lang == _selectedLanguages.first) {
           score += 6;
-          matchesSelectedLang = true;
         } else if (activeLangs.contains(lang)) {
           score += 3;
-          matchesSelectedLang = true;
         }
       }
       for (final g in artist.genreIds) {
@@ -240,28 +238,38 @@ class TasteOnboardingViewModel extends ChangeNotifier {
       if (st == TasteAffinity.liked) score += 16;
 
       final entry = (artist: artist, score: score);
-      final isGlobalOnly =
-          artist.languages.length == 1 && artist.languages.first == 'english';
-      if (isGlobalOnly && !matchesSelectedLang) {
+      if (st == TasteAffinity.loved || st == TasteAffinity.liked) {
+        selectedPinned.add(entry);
+        continue;
+      }
+      final isGlobalArtist =
+          artist.languages.contains('english') ||
+          artist.languages.contains('spanish') ||
+          artist.languages.contains('korean');
+      if (isGlobalArtist) {
         global.add(entry);
       } else {
         regional.add(entry);
       }
     }
 
+    selectedPinned.sort((a, b) => b.score.compareTo(a.score));
     regional.sort((a, b) => b.score.compareTo(a.score));
     global.sort((a, b) => b.score.compareTo(a.score));
 
-    // Blend ~3 regional artists : 1 global chart-topper so the initial 24 grid always stays diverse
-    final blended = <TasteArtistSeed>[...customFirst];
+    // Pin custom/selected artists at top, then blend Global chart-toppers first (2 global : 1 regional).
+    final blended = <TasteArtistSeed>[
+      ...customFirst,
+      for (final p in selectedPinned) p.artist,
+    ];
     var rIdx = 0;
     var gIdx = 0;
     while (rIdx < regional.length || gIdx < global.length) {
-      for (var i = 0; i < 3 && rIdx < regional.length; i++) {
-        blended.add(regional[rIdx++].artist);
-      }
-      if (gIdx < global.length) {
+      for (var i = 0; i < 2 && gIdx < global.length; i++) {
         blended.add(global[gIdx++].artist);
+      }
+      if (rIdx < regional.length) {
+        blended.add(regional[rIdx++].artist);
       }
     }
     return blended;

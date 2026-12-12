@@ -136,11 +136,14 @@ class TasteCatalog {
 
   static const List<({String id, String label, String scriptHint})> languages =
       [
-        (id: 'telugu', label: 'Telugu', scriptHint: 'తెలుగు'),
+        (id: 'english', label: 'English', scriptHint: 'Global'),
+        (id: 'spanish', label: 'Spanish', scriptHint: 'Español'),
+        (id: 'korean', label: 'Korean', scriptHint: '한국어'),
+        (id: 'japanese', label: 'Japanese', scriptHint: '日本語'),
         (id: 'hindi', label: 'Hindi', scriptHint: 'हिन्दी'),
+        (id: 'telugu', label: 'Telugu', scriptHint: 'తెలుగు'),
         (id: 'tamil', label: 'Tamil', scriptHint: 'தமிழ்'),
         (id: 'punjabi', label: 'Punjabi', scriptHint: 'ਪੰਜਾਬੀ'),
-        (id: 'english', label: 'English', scriptHint: 'Global'),
         (id: 'kannada', label: 'Kannada', scriptHint: 'ಕನ್ನಡ'),
         (id: 'malayalam', label: 'Malayalam', scriptHint: 'മലയാളം'),
         (id: 'bengali', label: 'Bengali', scriptHint: 'বাংলা'),
@@ -153,14 +156,14 @@ class TasteCatalog {
       label: 'Acoustic & Melody',
       tagline: 'Warm vocal melodies',
       keywords: ['acoustic', 'unplugged', 'melody', 'love', 'romantic'],
-      previewQuery: 'Sid Sriram Acoustic Melody',
+      previewQuery: 'Ed Sheeran Sam Smith Acoustic',
     ),
     TasteGenreOption(
       id: 'film_ost',
-      label: 'Film OST & Mass',
-      tagline: 'Cinema soundtracks & anthems',
-      keywords: ['from', 'soundtrack', 'mass', 'theme', 'title'],
-      previewQuery: 'Anirudh Ravichander Jailer OST',
+      label: 'Cinema & Soundtracks',
+      tagline: 'Orchestral scores & themes',
+      keywords: ['from', 'soundtrack', 'score', 'theme', 'title'],
+      previewQuery: 'Hans Zimmer Interstellar Oppenheimer OST',
     ),
     TasteGenreOption(
       id: 'hip_hop',
@@ -174,7 +177,7 @@ class TasteCatalog {
       label: 'Indie & Alt',
       tagline: 'Independent & fresh voices',
       keywords: ['indie', 'alternative', 'singer', 'alt'],
-      previewQuery: 'Anuv Jain Alag Aasmaan',
+      previewQuery: 'Phoebe Bridgers Vance Joy Indie',
     ),
     TasteGenreOption(
       id: 'lofi',
@@ -206,17 +209,17 @@ class TasteCatalog {
     ),
     TasteGenreOption(
       id: 'bhangra',
-      label: 'Punjabi & Bhangra',
-      tagline: 'Dhol, urban bass & drive',
-      keywords: ['bhangra', 'jatt', 'punjab', 'gabru', 'brown'],
-      previewQuery: 'Diljit Dosanjh Lover',
+      label: 'Afrobeats & Bhangra',
+      tagline: 'Global groove, bass & drive',
+      keywords: ['afrobeats', 'bhangra', 'reggaeton', 'rhythm', 'groove'],
+      previewQuery: 'Rema Burna Boy Diljit Dosanjh',
     ),
     TasteGenreOption(
       id: 'sufi_folk',
-      label: 'Sufi & Folk',
-      tagline: 'Rooted classics & ghazals',
-      keywords: ['sufi', 'folk', 'classical', 'qawwali', 'ghazal'],
-      previewQuery: 'Kun Faya Kun A.R. Rahman',
+      label: 'Acoustic Folk & Sufi',
+      tagline: 'Soulful roots & timeless poetry',
+      keywords: ['folk', 'sufi', 'classical', 'qawwali', 'ghazal'],
+      previewQuery: 'Hozier Mumford Sons Kun Faya Kun',
     ),
     TasteGenreOption(
       id: 'rock',
@@ -228,9 +231,9 @@ class TasteCatalog {
     TasteGenreOption(
       id: 'classical',
       label: 'Classical',
-      tagline: 'Timeless ragas & strings',
-      keywords: ['classical', 'raga', 'flute', 'sitar', 'violin'],
-      previewQuery: 'Ilaiyaraaja How to Name It',
+      tagline: 'Timeless strings & piano',
+      keywords: ['classical', 'piano', 'orchestra', 'strings', 'violin'],
+      previewQuery: 'Max Richter Vivaldi Four Seasons',
     ),
   ];
 
@@ -247,6 +250,133 @@ class TasteCatalog {
   ];
 
   static const List<TasteArtistSeed> artists = [
+    // Global Chart-Toppers (English & Worldwide first)
+    TasteArtistSeed(
+      name: 'The Weeknd',
+      languages: ['english'],
+      genreIds: ['rnb_soul', 'pop', 'electronic'],
+    ),
+    TasteArtistSeed(
+      name: 'Taylor Swift',
+      languages: ['english'],
+      genreIds: ['pop', 'indie'],
+    ),
+    TasteArtistSeed(
+      name: 'Drake',
+      languages: ['english'],
+      genreIds: ['hip_hop', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'Kendrick Lamar',
+      languages: ['english'],
+      genreIds: ['hip_hop'],
+    ),
+    TasteArtistSeed(
+      name: 'Billie Eilish',
+      languages: ['english'],
+      genreIds: ['indie', 'pop', 'lofi'],
+    ),
+    TasteArtistSeed(
+      name: 'Travis Scott',
+      languages: ['english'],
+      genreIds: ['hip_hop', 'electronic'],
+    ),
+    TasteArtistSeed(
+      name: 'Dua Lipa',
+      languages: ['english'],
+      genreIds: ['pop', 'electronic'],
+    ),
+    TasteArtistSeed(
+      name: 'Post Malone',
+      languages: ['english'],
+      genreIds: ['hip_hop', 'pop', 'rock'],
+    ),
+    TasteArtistSeed(
+      name: 'Sabrina Carpenter',
+      languages: ['english'],
+      genreIds: ['pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Bruno Mars',
+      languages: ['english'],
+      genreIds: ['pop', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'Coldplay',
+      languages: ['english'],
+      genreIds: ['rock', 'indie', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Lana Del Rey',
+      languages: ['english'],
+      genreIds: ['indie', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'SZA',
+      languages: ['english'],
+      genreIds: ['rnb_soul', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Ed Sheeran',
+      languages: ['english'],
+      genreIds: ['melody', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Justin Bieber',
+      languages: ['english'],
+      genreIds: ['pop', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'Metro Boomin',
+      languages: ['english'],
+      genreIds: ['hip_hop', 'electronic'],
+    ),
+    TasteArtistSeed(
+      name: 'Fred again..',
+      languages: ['english'],
+      genreIds: ['electronic', 'lofi'],
+    ),
+    TasteArtistSeed(
+      name: 'Charlie Puth',
+      languages: ['english'],
+      genreIds: ['pop', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'Imagine Dragons',
+      languages: ['english'],
+      genreIds: ['rock', 'pop'],
+    ),
+    TasteArtistSeed(
+      name: 'Ariana Grande',
+      languages: ['english'],
+      genreIds: ['pop', 'rnb_soul'],
+    ),
+    TasteArtistSeed(
+      name: 'Frank Ocean',
+      languages: ['english'],
+      genreIds: ['rnb_soul', 'indie'],
+    ),
+    TasteArtistSeed(
+      name: 'Hans Zimmer',
+      languages: ['english'],
+      genreIds: ['lofi', 'classical', 'film_ost'],
+    ),
+    TasteArtistSeed(
+      name: 'Tame Impala',
+      languages: ['english'],
+      genreIds: ['indie', 'electronic', 'rock'],
+    ),
+    TasteArtistSeed(
+      name: 'Bad Bunny',
+      languages: ['spanish'],
+      genreIds: ['hip_hop', 'pop', 'bhangra'],
+    ),
+    TasteArtistSeed(
+      name: 'BTS',
+      languages: ['korean', 'english'],
+      genreIds: ['pop', 'hip_hop'],
+    ),
+
     // South India (Telugu, Tamil, Kannada, Malayalam)
     TasteArtistSeed(
       name: 'Sid Sriram',
@@ -467,123 +597,6 @@ class TasteCatalog {
       name: 'Guru Randhawa',
       languages: ['punjabi', 'hindi'],
       genreIds: ['pop', 'bhangra'],
-    ),
-
-    // Global Chart-Toppers
-    TasteArtistSeed(
-      name: 'The Weeknd',
-      languages: ['english'],
-      genreIds: ['rnb_soul', 'pop', 'electronic'],
-    ),
-    TasteArtistSeed(
-      name: 'Taylor Swift',
-      languages: ['english'],
-      genreIds: ['pop', 'indie'],
-    ),
-    TasteArtistSeed(
-      name: 'Drake',
-      languages: ['english'],
-      genreIds: ['hip_hop', 'rnb_soul'],
-    ),
-    TasteArtistSeed(
-      name: 'Kendrick Lamar',
-      languages: ['english'],
-      genreIds: ['hip_hop'],
-    ),
-    TasteArtistSeed(
-      name: 'Billie Eilish',
-      languages: ['english'],
-      genreIds: ['indie', 'pop', 'lofi'],
-    ),
-    TasteArtistSeed(
-      name: 'Travis Scott',
-      languages: ['english'],
-      genreIds: ['hip_hop', 'electronic'],
-    ),
-    TasteArtistSeed(
-      name: 'Dua Lipa',
-      languages: ['english'],
-      genreIds: ['pop', 'electronic'],
-    ),
-    TasteArtistSeed(
-      name: 'Post Malone',
-      languages: ['english'],
-      genreIds: ['hip_hop', 'pop', 'rock'],
-    ),
-    TasteArtistSeed(
-      name: 'Sabrina Carpenter',
-      languages: ['english'],
-      genreIds: ['pop'],
-    ),
-    TasteArtistSeed(
-      name: 'Bruno Mars',
-      languages: ['english'],
-      genreIds: ['pop', 'rnb_soul'],
-    ),
-    TasteArtistSeed(
-      name: 'Coldplay',
-      languages: ['english'],
-      genreIds: ['rock', 'indie', 'pop'],
-    ),
-    TasteArtistSeed(
-      name: 'Lana Del Rey',
-      languages: ['english'],
-      genreIds: ['indie', 'rnb_soul'],
-    ),
-    TasteArtistSeed(
-      name: 'SZA',
-      languages: ['english'],
-      genreIds: ['rnb_soul', 'pop'],
-    ),
-    TasteArtistSeed(
-      name: 'Ed Sheeran',
-      languages: ['english'],
-      genreIds: ['melody', 'pop'],
-    ),
-    TasteArtistSeed(
-      name: 'Justin Bieber',
-      languages: ['english'],
-      genreIds: ['pop', 'rnb_soul'],
-    ),
-    TasteArtistSeed(
-      name: 'Metro Boomin',
-      languages: ['english'],
-      genreIds: ['hip_hop', 'electronic'],
-    ),
-    TasteArtistSeed(
-      name: 'Fred again..',
-      languages: ['english'],
-      genreIds: ['electronic', 'lofi'],
-    ),
-    TasteArtistSeed(
-      name: 'Charlie Puth',
-      languages: ['english'],
-      genreIds: ['pop', 'rnb_soul'],
-    ),
-    TasteArtistSeed(
-      name: 'Imagine Dragons',
-      languages: ['english'],
-      genreIds: ['rock', 'pop'],
-    ),
-    TasteArtistSeed(
-      name: 'Ariana Grande',
-      languages: ['english'],
-      genreIds: ['pop', 'rnb_soul'],
-    ),
-    TasteArtistSeed(
-      name: 'Frank Ocean',
-      languages: ['english'],
-      genreIds: ['rnb_soul', 'indie'],
-    ),
-    TasteArtistSeed(
-      name: 'Hans Zimmer',
-      languages: ['english'],
-      genreIds: ['lofi', 'classical', 'film_ost'],
-    ),
-    TasteArtistSeed(
-      name: 'Tame Impala',
-      languages: ['english'],
-      genreIds: ['indie', 'electronic', 'rock'],
     ),
   ];
 }

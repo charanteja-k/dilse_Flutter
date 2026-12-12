@@ -1011,7 +1011,7 @@ void main() {
           requestedUris.any(
             (u) =>
                 u.path.endsWith('/jio/trending') &&
-                u.queryParameters['lang'] == 'hindi',
+                u.queryParameters['lang'] == 'english',
           ),
           isTrue,
         );
@@ -1170,47 +1170,47 @@ void main() {
       () async {
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('te', 'IN')),
-          equals(['telugu', 'hindi']),
+          equals(['telugu', 'english']),
         );
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('ta', 'IN')),
-          equals(['tamil', 'hindi']),
+          equals(['tamil', 'english']),
         );
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('pa', 'IN')),
-          equals(['punjabi', 'hindi']),
+          equals(['punjabi', 'english']),
         );
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('kn', 'IN')),
-          equals(['kannada', 'hindi']),
+          equals(['kannada', 'english']),
         );
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('ml', 'IN')),
-          equals(['malayalam', 'hindi']),
+          equals(['malayalam', 'english']),
         );
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('bn', 'IN')),
-          equals(['bengali', 'hindi']),
+          equals(['bengali', 'english']),
         );
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('mr', 'IN')),
-          equals(['marathi', 'hindi']),
+          equals(['marathi', 'english']),
         );
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('gu', 'IN')),
-          equals(['gujarati', 'hindi']),
+          equals(['gujarati', 'english']),
         );
         expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('en', 'IN')),
-          equals(['hindi', 'english']),
-        );
-        expect(
-          HomeViewModel.seedLanguagesFromLocale(const Locale('en', 'US')),
           equals(['english', 'hindi']),
         );
         expect(
+          HomeViewModel.seedLanguagesFromLocale(const Locale('en', 'US')),
+          equals(['english']),
+        );
+        expect(
           HomeViewModel.seedLanguagesFromLocale(const Locale('fr', 'FR')),
-          equals(['hindi', 'english']),
+          equals(['english']),
         );
 
         // Fresh user with no saved prefs inherits locale seed
@@ -1223,9 +1223,9 @@ void main() {
           localeProvider: () => const Locale('te', 'IN'),
         );
         addTearDown(freshVm.dispose);
-        expect(freshVm.preferredLanguages, equals(['telugu', 'hindi']));
+        expect(freshVm.preferredLanguages, equals(['telugu', 'english']));
         await freshVm.loadHomeFeed();
-        expect(freshVm.preferredLanguages, equals(['telugu', 'hindi']));
+        expect(freshVm.preferredLanguages, equals(['telugu', 'english']));
 
         // Saved explicit preference overrides OS locale
         await freshVm.setPreferredLanguages(['punjabi', 'english']);
@@ -1664,13 +1664,13 @@ void main() {
           isTrue,
         );
 
-        // IST device running en_US OS locale resolves Indian Hindi/English default
+        // IST device running en_US OS locale puts English first with Hindi secondary
         expect(
           HomeViewModel.seedLanguagesFromLocale(
             const Locale('en', 'US'),
             utcOffset: const Duration(hours: 5, minutes: 30),
           ),
-          equals(['hindi', 'english']),
+          equals(['english', 'hindi']),
         );
       },
     );
@@ -1799,7 +1799,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
         }
         expect(homeVm.activeCityId, equals('chennai'));
-        expect(homeVm.preferredLanguages, equals(['tamil', 'hindi']));
+        expect(homeVm.preferredLanguages, equals(['tamil', 'english']));
 
         // Switch to Workout mood -> renders matching 'All' carousel + Workout Albums & Artists, spam blocked
         await tester.tap(find.text('Workout'));

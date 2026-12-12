@@ -96,14 +96,14 @@ class SearchViewModel extends ChangeNotifier {
   final Set<String> _attemptedUserArtistPortraits = {};
 
   final List<String> _recentSearches = [
-    'Samajavaragamana',
-    'Kesariya',
-    'Chuttamalle',
-    'Inkem Inkem',
-    'Arabic Kuthu',
-    'Butta Bomma',
-    'Naatu Naatu',
+    'Blinding Lights',
+    'Not Like Us',
+    'Espresso',
+    'Die With A Smile',
+    'Starboy',
+    'As It Was',
     'Shape of You',
+    'Kesariya',
   ];
 
   String get query => _query;
