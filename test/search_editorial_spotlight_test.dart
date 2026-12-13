@@ -194,18 +194,25 @@ void main() {
       expect(viewModel.dynamicArtists, isNotEmpty);
     });
 
-    test('Recent searches clear and remove works seamlessly', () {
-      final initialCount = viewModel.recentSearches.length;
-      expect(initialCount, greaterThan(0));
+    test(
+      'Recent searches start empty and record, remove, and clear real queries',
+      () async {
+        expect(viewModel.recentSearches, isEmpty);
 
-      final firstItem = viewModel.recentSearches.first;
-      viewModel.removeRecentSearch(firstItem);
-      expect(viewModel.recentSearches.contains(firstItem), isFalse);
-      expect(viewModel.recentSearches.length, equals(initialCount - 1));
+        await viewModel.search('Samajavaragamana');
+        await viewModel.search('Kesariya');
+        expect(
+          viewModel.recentSearches,
+          equals(['Kesariya', 'Samajavaragamana']),
+        );
 
-      viewModel.clearAllRecentSearches();
-      expect(viewModel.recentSearches, isEmpty);
-    });
+        viewModel.removeRecentSearch('Kesariya');
+        expect(viewModel.recentSearches, equals(['Samajavaragamana']));
+
+        viewModel.clearAllRecentSearches();
+        expect(viewModel.recentSearches, isEmpty);
+      },
+    );
 
     test('Top Result and Remaining Results partition correctly', () async {
       final song1 = createTestSong(

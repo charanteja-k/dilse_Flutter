@@ -66,6 +66,7 @@ class SearchViewModel extends ChangeNotifier {
     if (artistPersonalizationService == null) {
       artistImageResolver?.addListener(_onPersonalizationUpdated);
     }
+    unawaited(_loadPersistedRecentSearches());
   }
 
   String _query = '';
@@ -97,16 +98,9 @@ class SearchViewModel extends ChangeNotifier {
   final Map<String, String> _resolvedUserArtistPortraits = {};
   final Set<String> _attemptedUserArtistPortraits = {};
 
-  final List<String> _recentSearches = [
-    'Blinding Lights',
-    'Not Like Us',
-    'Espresso',
-    'Die With A Smile',
-    'Starboy',
-    'As It Was',
-    'Shape of You',
-    'Kesariya',
-  ];
+  static const String _recentSearchesPrefKey = 'dilse_recent_searches_v1';
+  final List<String> _recentSearches = [];
+  bool _recentSearchesTouched = false;
 
   String get query => _query;
   bool get isSearchActive => _query.trim().isNotEmpty;
@@ -908,12 +902,15 @@ class SearchViewModel extends ChangeNotifier {
       _artistResults = cleanArtists;
 
       final historyEntry = plan.canonicalCorrection ?? cleanQuery;
-      if (!_recentSearches.contains(historyEntry)) {
-        _recentSearches.insert(0, historyEntry);
-        if (_recentSearches.length > 15) {
-          _recentSearches.removeLast();
-        }
+      _recentSearchesTouched = true;
+      _recentSearches.removeWhere(
+        (existing) => existing.toLowerCase() == historyEntry.toLowerCase(),
+      );
+      _recentSearches.insert(0, historyEntry);
+      if (_recentSearches.length > 15) {
+        _recentSearches.removeLast();
       }
+      unawaited(_persistRecentSearches());
     } catch (e) {
       if (_isDisposed || epoch != _searchEpoch) return;
       _errorMessage = 'Search error: $e';
@@ -961,13 +958,42 @@ class SearchViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  Future<void> _loadPersistedRecentSearches() async {
+    try {
+      final prefs = await SharedPreferences.getInstance().timeout(
+        const Duration(milliseconds: 250),
+      );
+      if (_isDisposed || _recentSearchesTouched) return;
+      final saved = prefs.getStringList(_recentSearchesPrefKey);
+      if (saved != null && saved.isNotEmpty) {
+        _recentSearches
+          ..clear()
+          ..addAll(saved.take(15));
+        _safeNotify();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistRecentSearches() async {
+    try {
+      final prefs = await SharedPreferences.getInstance().timeout(
+        const Duration(milliseconds: 250),
+      );
+      await prefs.setStringList(_recentSearchesPrefKey, _recentSearches);
+    } catch (_) {}
+  }
+
   void removeRecentSearch(String item) {
+    _recentSearchesTouched = true;
     _recentSearches.remove(item);
+    unawaited(_persistRecentSearches());
     _safeNotify();
   }
 
   void clearAllRecentSearches() {
+    _recentSearchesTouched = true;
     _recentSearches.clear();
+    unawaited(_persistRecentSearches());
     _safeNotify();
   }
 
