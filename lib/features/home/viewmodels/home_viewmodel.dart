@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/services/queue_calibrator.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/utils/song_identity.dart';
+import '../../../core/utils/track_square_art_upgrader.dart';
 import '../../../data/datasources/local/play_telemetry_datasource.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/album_model.dart';
@@ -138,6 +139,7 @@ class HomeViewModel extends ChangeNotifier {
   final ArtistPersonalizationService? artistPersonalizationService;
   final AlbumArtworkResolver? albumArtworkResolver;
   final MadeForYouCrossoverEngine crossoverEngine;
+  final TrackSquareArtUpgrader _squareArtUpgrader = TrackSquareArtUpgrader();
 
   int _selectedMoodIndex = 0;
   bool _isLoading = false;
@@ -1324,6 +1326,8 @@ class HomeViewModel extends ChangeNotifier {
       _isLoading = false;
       _isSilentRefreshing = false;
       _safeNotify();
+
+      unawaited(_enrichTopChartsArtworkInBackground(epoch: currentEpoch));
 
       if (MadeForYouCrossoverEngine.isEligibleForUser(
         tasteProfile: _tasteProfile,
@@ -2578,7 +2582,7 @@ class HomeViewModel extends ChangeNotifier {
       if (_cachedStats.isEmpty && charts.isNotEmpty) {
         final primary = _preferredLanguages.isNotEmpty
             ? _preferredLanguages.first
-            : 'hindi';
+            : 'english';
         final dailyTileIdx = _quickAccessItems.indexWhere(
           (item) => item.id == 'daily_mix_1',
         );
@@ -2604,6 +2608,7 @@ class HomeViewModel extends ChangeNotifier {
         }
       }
       _safeNotify();
+      unawaited(_enrichTopChartsArtworkInBackground(epoch: epoch));
     } catch (_) {}
   }
 
@@ -3174,46 +3179,76 @@ class HomeViewModel extends ChangeNotifier {
     }
   }
 
+  Future<void> _enrichTopChartsArtworkInBackground({required int epoch}) async {
+    if (_topChartsIndia.isEmpty && _globalTopCharts.isEmpty) return;
+
+    final results = await Future.wait([
+      _squareArtUpgrader.upgradeTopVisibleTracks(
+        _topChartsIndia,
+        audioRepository: audioRepository,
+        maxTracks: 12,
+        chunkSize: 3,
+      ),
+      _squareArtUpgrader.upgradeTopVisibleTracks(
+        _globalTopCharts,
+        audioRepository: audioRepository,
+        maxTracks: 10,
+        chunkSize: 3,
+      ),
+      _squareArtUpgrader.upgradeTopVisibleTracks(
+        _regionalTopCharts,
+        audioRepository: audioRepository,
+        maxTracks: 10,
+        chunkSize: 3,
+      ),
+    ]);
+
+    if (_isDisposed || epoch != _loadEpoch) return;
+
+    var changed = false;
+    if (results[0] != null) {
+      _topChartsIndia = results[0]!;
+      changed = true;
+    }
+    if (results[1] != null) {
+      _globalTopCharts = results[1]!;
+      changed = true;
+    }
+    if (results[2] != null) {
+      _regionalTopCharts = results[2]!;
+      changed = true;
+    }
+
+    if (changed) {
+      final chartTileIdx = _quickAccessItems.indexWhere(
+        (item) => item.id == 'top_charts_india',
+      );
+      if (chartTileIdx != -1 && _topChartsIndia.isNotEmpty) {
+        _quickAccessItems[chartTileIdx] = QuickAccessItem(
+          id: 'top_charts_india',
+          title: 'Top Charts',
+          subtitle: 'Updated Daily',
+          iconKey: 'top_charts',
+          imageUrl: _topChartsIndia.first.thumbnailUrl,
+          songs: _topChartsIndia,
+        );
+      }
+      _safeNotify();
+    }
+  }
+
   Future<void> _enrichMoodThumbnailsInBackground(
     List<SongModel> tracks, {
     required String cacheKey,
     required int epoch,
   }) async {
-    final candidates = <int>[];
-    for (var i = 0; i < tracks.length; i++) {
-      if (needsBackgroundArtworkEnrichment(tracks[i].thumbnailUrl)) {
-        candidates.add(i);
-        if (candidates.length >= 6) break;
-      }
-    }
-    if (candidates.isEmpty) return;
-
-    final resolvedList = await Future.wait(
-      candidates.map(
-        (idx) => audioRepository
-            .resolveSingleTrack(tracks[idx].title, artist: tracks[idx].artist)
-            .catchError((_) => null),
-      ),
+    final updated = await _squareArtUpgrader.upgradeTopVisibleTracks(
+      tracks,
+      audioRepository: audioRepository,
+      maxTracks: 6,
+      chunkSize: 3,
     );
-
-    if (_isDisposed || epoch != _vibeEpoch) return;
-
-    final updated = List<SongModel>.from(tracks);
-    var changed = false;
-    for (var i = 0; i < candidates.length; i++) {
-      final resolved = resolvedList[i];
-      if (resolved != null && resolved.thumbnailUrl.trim().isNotEmpty) {
-        final hiRes = upgradeThumbnailUrl(resolved.thumbnailUrl);
-        if (hiRes.isNotEmpty && hiRes != updated[candidates[i]].thumbnailUrl) {
-          updated[candidates[i]] = updated[candidates[i]].copyWith(
-            thumbnailUrl: hiRes,
-          );
-          changed = true;
-        }
-      }
-    }
-
-    if (changed && !_isDisposed && epoch == _vibeEpoch) {
+    if (updated != null && !_isDisposed && epoch == _vibeEpoch) {
       _vibeCache[cacheKey] = updated;
       _vibeRadioTracks = updated;
       _safeNotify();

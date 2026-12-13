@@ -1,5 +1,7 @@
 import '../../data/models/song_model.dart';
 import '../../data/models/song_play_stats_model.dart';
+import '../../data/models/taste_profile_model.dart';
+import '../../features/search/data/datasources/curated_artists_catalog.dart';
 
 /// The three algorithmic calibration modes for DilSe's playback queue.
 enum QueueMode {
@@ -284,7 +286,11 @@ class QueueCalibrator {
       'english': 0,
     };
 
-    void addScore(String lang, int pts) => scores[lang] = scores[lang]! + pts;
+    void addScore(String lang, int pts) {
+      final key = lang.trim().toLowerCase();
+      if (key.isEmpty) return;
+      scores[key] = (scores[key] ?? 0) + pts;
+    }
 
     // 2. Explicit language tags in title or album
     for (final lang in ['telugu', 'hindi', 'tamil', 'punjabi', 'english']) {
@@ -643,9 +649,106 @@ class QueueCalibrator {
       'sza',
       'onerepublic',
       'khalid',
+      'chappell roan',
+      'fred again',
+      'fred again..',
+      'tame impala',
+      'frank ocean',
+      'metallica',
+      'queen',
+      'nirvana',
+      'arctic monkeys',
+      'linkin park',
+      'charli xcx',
+      'gracie abrams',
+      'tyler the creator',
+      'metro boomin',
+      'j cole',
+      'radiohead',
+      'green day',
+      'ac dc',
+      'ludovico einaudi',
+      'max richter',
+      'yiruma',
+      'cigarettes after sex',
+      'john mayer',
+      'phoebe bridgers',
+      'bon iver',
+      'vance joy',
+      'norah jones',
+      'joji',
+      'keshi',
+      'lauv',
+      'elton john',
+      'michael jackson',
+      'whitney houston',
+      'mariah carey',
+      'beyonce',
+      'doechii',
+      'lorde',
+      'lana del rey',
     ];
     for (final a in englishArtists) {
       if (_hasWord(artistLower, a)) addScore('english', 6);
+    }
+
+    const spanishArtists = [
+      'bad bunny',
+      'karol g',
+      'j balvin',
+      'shakira',
+      'feid',
+      'maluma',
+      'ozuna',
+      'rosalia',
+      'daddy yankee',
+      'peso pluma',
+    ];
+    for (final a in spanishArtists) {
+      if (_hasWord(artistLower, a)) addScore('spanish', 6);
+    }
+
+    const koreanArtists = [
+      'bts',
+      'blackpink',
+      'jungkook',
+      'stray kids',
+      'newjeans',
+      'aespa',
+      'twice',
+      'seventeen',
+      'exo',
+    ];
+    for (final a in koreanArtists) {
+      if (_hasWord(artistLower, a)) addScore('korean', 6);
+    }
+
+    // 5. Cross-reference CuratedArtistsCatalog & TasteCatalog when no explicit
+    // language/title/artist heuristic scored yet so any cataloged global or
+    // regional artist resolves deterministically without double-counting
+    // multilingual composers (e.g. Anirudh on a Telugu OST).
+    if (scores.values.every((v) => v == 0)) {
+      final artistTokens = song.artist
+          .split(
+            RegExp(r'[,&/;]+|\b(?:feat\.?|ft\.?|with)\b', caseSensitive: false),
+          )
+          .map((p) => p.trim())
+          .where((p) => p.isNotEmpty);
+      for (final part in artistTokens) {
+        final catalogEntry = CuratedArtistsCatalog.findByName(part);
+        if (catalogEntry != null && catalogEntry.language.isNotEmpty) {
+          addScore(catalogEntry.language, 6);
+          continue;
+        }
+        final lowerPart = part.toLowerCase();
+        for (final seed in TasteCatalog.artists) {
+          if (seed.name.toLowerCase() == lowerPart &&
+              seed.languages.isNotEmpty) {
+            addScore(seed.languages.first, 5);
+            break;
+          }
+        }
+      }
     }
 
     String best = 'unknown';
@@ -656,6 +759,31 @@ class QueueCalibrator {
         best = e.key;
       }
     }
+
+    // 6. Lexical fallback for international YouTube Music / Billboard tracks:
+    // if zero Indic script characters or Indian soundtrack tags exist and the
+    // track comes from YTM global or international ASCII release metadata,
+    // treat it as English instead of losing quota in `'other'`.
+    if (best == 'unknown') {
+      final rawMeta = '${song.title} ${song.artist} ${song.album}';
+      final hasIndic = RegExp(
+        r'[\u0900-\u0D7F\u0600-\u06FF\uAC00-\uD7AF\u3040-\u30FF]',
+      ).hasMatch(rawMeta);
+      final looksRegionalTag = RegExp(
+        r'\b(from\s+"|bollywood|tollywood|kollywood|mollywood|sandalwood|bhajan|ghazal|qawwali|bhangra|kuthu|hindi|telugu|tamil|punjabi|malayalam|kannada|marathi|bengali)\b',
+        caseSensitive: false,
+      ).hasMatch(allText);
+      if (!hasIndic &&
+          !looksRegionalTag &&
+          (song.source == 'ytm' ||
+              RegExp(
+                r'\b(billboard|official\s+audio|deluxe|acoustic\s+version|explicit)\b',
+                caseSensitive: false,
+              ).hasMatch(allText))) {
+        return 'english';
+      }
+    }
+
     return best;
   }
 

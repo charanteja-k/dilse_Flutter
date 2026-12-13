@@ -117,6 +117,7 @@ class _ConfigurableArtistRepo implements AudioRepository {
   onSearchSongs;
   Future<List<AlbumModel>> Function(String query, int limit, int page)?
   onSearchAlbums;
+  Future<List<SongModel>> Function(String albumId)? onGetAlbumDetails;
   Future<List<SongModel>> Function(SongModel seed, int limit)? onCollabQueue;
   final List<String> searchedArtistIds = [];
 
@@ -156,6 +157,14 @@ class _ConfigurableArtistRepo implements AudioRepository {
   }) async {
     if (onSearchAlbums != null) {
       return onSearchAlbums!(query, limit, page);
+    }
+    return const [];
+  }
+
+  @override
+  Future<List<SongModel>> getAlbumDetails(String albumId) async {
+    if (onGetAlbumDetails != null) {
+      return onGetAlbumDetails!(albumId);
     }
     return const [];
   }
@@ -600,6 +609,118 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
         }
         expect(find.text('Ala Vaikunthapurramuloo'), findsOneWidget);
+      },
+    );
+
+    test(
+      'Hydrates complete > 60 track discography across 3+ slides via multi-page search and Tier 2B getAlbumDetails',
+      () async {
+        final repo = _ConfigurableArtistRepo()
+          ..artistsToReturn = const [
+            ArtistModel(
+              id: 'art_tw_1',
+              name: 'The Weeknd',
+              role: 'Singer',
+              thumbnailUrl: 'https://c.saavncdn.com/artists/tw-150x150.jpg',
+            ),
+          ]
+          ..detailsToReturn = (
+            topSongs: List.generate(
+              25,
+              (i) => _track(
+                't1_${i + 1}',
+                'Top Hit ${i + 1}',
+                artist: 'The Weeknd',
+                album: 'After Hours',
+              ),
+            ),
+            topAlbums: const [
+              AlbumModel(
+                id: 'alb_ah',
+                title: 'After Hours',
+                subtitle: 'The Weeknd',
+                artist: 'The Weeknd',
+                year: '2020',
+                language: 'english',
+                thumbnailUrl: 'https://c.saavncdn.com/1/ah-500x500.jpg',
+                songCount: 14,
+              ),
+              AlbumModel(
+                id: 'alb_dfm',
+                title: 'Dawn FM',
+                subtitle: 'The Weeknd',
+                artist: 'The Weeknd',
+                year: '2022',
+                language: 'english',
+                thumbnailUrl: 'https://c.saavncdn.com/2/dfm-500x500.jpg',
+                songCount: 16,
+              ),
+            ],
+            followerCount: 5000000,
+          )
+          ..onSearchSongs = (query, limit, page) async {
+            if (page == 2) {
+              return List.generate(
+                20,
+                (i) => _track(
+                  't2_p2_${i + 1}',
+                  'Catalog Deep Cut ${i + 1}',
+                  artist: 'The Weeknd',
+                  album: 'Starboy',
+                ),
+              );
+            }
+            if (page == 3) {
+              return List.generate(
+                12,
+                (i) => _track(
+                  't2_p3_${i + 1}',
+                  'Classic Single ${i + 1}',
+                  artist: 'The Weeknd',
+                  album: 'Beauty Behind The Madness',
+                ),
+              );
+            }
+            return List.generate(
+              15,
+              (i) => _track(
+                't2_p1_${i + 1}',
+                'Popular Song ${i + 1}',
+                artist: 'The Weeknd',
+                album: 'Trilogy',
+              ),
+            );
+          }
+          ..onGetAlbumDetails = (albumId) async => List.generate(
+            10,
+            (i) => _track(
+              '${albumId}_tr_${i + 1}',
+              'Album $albumId Cut ${i + 1}',
+              artist: 'The Weeknd',
+              album: albumId == 'alb_ah' ? 'After Hours' : 'Dawn FM',
+            ),
+          );
+
+        final vm = ArtistDetailViewModel(
+          audioRepository: repo,
+          artist: const ArtistModel(
+            id: 'art_tw_1',
+            name: 'The Weeknd',
+            role: 'Singer',
+            thumbnailUrl: 'https://c.saavncdn.com/artists/tw-150x150.jpg',
+          ),
+        );
+        addTearDown(vm.dispose);
+        await vm.fetchArtistDetails();
+
+        expect(vm.topSongs.length, greaterThan(60));
+        expect(vm.totalSlides, greaterThanOrEqualTo(3));
+        vm.setSlide(0);
+        expect(vm.currentSlideTracks.length, equals(30));
+        vm.setSlide(1);
+        expect(vm.currentSlideTracks.length, equals(30));
+        vm.setSlide(2);
+        expect(vm.currentSlideTracks.length, greaterThan(0));
       },
     );
   });

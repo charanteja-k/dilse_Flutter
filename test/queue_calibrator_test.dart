@@ -1,7 +1,30 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dilse/core/services/queue_calibrator.dart';
+import 'package:dilse/core/utils/track_square_art_upgrader.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
+import 'package:dilse/data/repositories/audio_repository.dart';
+
+class _ArtUpgradeStubRepo implements AudioRepository {
+  int resolveCalls = 0;
+
+  @override
+  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async {
+    resolveCalls++;
+    return SongModel(
+      id: 'jio_$resolveCalls',
+      title: title,
+      artist: artist ?? '',
+      album: 'Studio Album',
+      thumbnailUrl: 'https://c.saavncdn.com/999/$resolveCalls-150x150.jpg',
+      streamUrl: '',
+      duration: const Duration(minutes: 3),
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   group('QueueCalibrator Unit Tests', () {
@@ -441,5 +464,115 @@ void main() {
       expect(calibrated.isNotEmpty, isTrue);
       expect(calibrated.first.badge, equals(QueueTrackBadge.discovery));
     });
+
+    test(
+      'inferSongLanguage resolves expanded global catalog acts and YTM lexical English tracks',
+      () {
+        expect(
+          QueueCalibrator.inferSongLanguage(
+            SongModel(
+              id: 'cr_1',
+              title: 'Good Luck, Babe!',
+              artist: 'Chappell Roan',
+              album: 'Good Luck, Babe!',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: const Duration(minutes: 3, seconds: 38),
+            ),
+          ),
+          equals('english'),
+        );
+        expect(
+          QueueCalibrator.inferSongLanguage(
+            SongModel(
+              id: 'fa_1',
+              title: 'Delilah (pull me out of this)',
+              artist: 'Fred again..',
+              album: 'Actual Life 3',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: const Duration(minutes: 4, seconds: 10),
+            ),
+          ),
+          equals('english'),
+        );
+        expect(
+          QueueCalibrator.inferSongLanguage(
+            SongModel(
+              id: 'bb_1',
+              title: 'MONACO',
+              artist: 'Bad Bunny',
+              album: 'nadie sabe lo que va a pasar manana',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: const Duration(minutes: 4, seconds: 27),
+            ),
+          ),
+          equals('spanish'),
+        );
+        expect(
+          QueueCalibrator.inferSongLanguage(
+            SongModel(
+              id: 'bts_1',
+              title: 'Dynamite',
+              artist: 'BTS',
+              album: 'BE',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: const Duration(minutes: 3, seconds: 19),
+            ),
+          ),
+          equals('korean'),
+        );
+        expect(
+          QueueCalibrator.inferSongLanguage(
+            SongModel(
+              id: 'ytm_en_1',
+              title: 'Midnight Echoes',
+              artist: 'Unknown Indie Band',
+              album: 'YouTube Music',
+              thumbnailUrl: 'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
+              streamUrl: '',
+              duration: const Duration(minutes: 3, seconds: 20),
+              source: 'ytm',
+            ),
+          ),
+          equals('english'),
+        );
+      },
+    );
+
+    test(
+      'TrackSquareArtUpgrader upgrades YTM hqdefault artwork to 500x500 while preserving videoId and source',
+      () async {
+        final upgrader = TrackSquareArtUpgrader();
+        final repo = _ArtUpgradeStubRepo();
+        final ytmTrack = SongModel(
+          id: 'ytm_vid_99',
+          title: 'Espresso',
+          artist: 'Sabrina Carpenter',
+          album: 'Short n Sweet',
+          thumbnailUrl: 'https://i.ytimg.com/vi/ytm_vid_99/hqdefault.jpg',
+          streamUrl: '',
+          duration: const Duration(minutes: 2, seconds: 55),
+          source: 'ytm',
+        );
+
+        final upgraded = await upgrader.upgradeTopVisibleTracks([
+          ytmTrack,
+        ], audioRepository: repo);
+
+        expect(upgraded, isNotNull);
+        expect(upgraded!.first.id, equals('ytm_vid_99'));
+        expect(upgraded.first.source, equals('ytm'));
+        expect(upgraded.first.thumbnailUrl, contains('500x500'));
+        expect(repo.resolveCalls, equals(1));
+
+        // Second pass reuses cached square cover cleanly without extra HTTP calls
+        final reapplied = upgrader.applyCached([ytmTrack]);
+        expect(reapplied.first.thumbnailUrl, contains('500x500'));
+        expect(repo.resolveCalls, equals(1));
+      },
+    );
   });
 }

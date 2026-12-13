@@ -117,13 +117,34 @@ class MockAudioRepo implements AudioRepository {
     return [];
   }
 
+  Future<List<ArtistModel>> Function(String query)? onSearchArtists;
+  Future<
+    ({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})
+  >
+  Function(String artistId)?
+  onGetArtistDetails;
+
   @override
   Future<List<ArtistModel>> searchArtists(
     String query, {
     int limit = 15,
     int page = 1,
   }) async {
+    if (onSearchArtists != null) return onSearchArtists!(query);
     return [];
+  }
+
+  @override
+  Future<
+    ({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})
+  >
+  getArtistDetails(String artistId) async {
+    if (onGetArtistDetails != null) return onGetArtistDetails!(artistId);
+    return (
+      topSongs: const <SongModel>[],
+      topAlbums: const <AlbumModel>[],
+      followerCount: 0,
+    );
   }
 
   @override
@@ -286,6 +307,83 @@ void main() {
       expect(queueManager.currentIndex, 1);
 
       fakeDriver.dispose();
+    },
+  );
+
+  test(
+    'SearchViewModel hydrates matching artist topSongs and topAlbums alongside direct songs',
+    () async {
+      final mockRepo =
+          MockAudioRepo(
+              mockSearchResults: const [
+                SongModel(
+                  id: 'cr_song_direct',
+                  title: 'Good Luck, Babe!',
+                  artist: 'Chappell Roan',
+                  album: 'Single',
+                  streamUrl: '',
+                  thumbnailUrl: 'https://c.saavncdn.com/9/glb-500x500.jpg',
+                  duration: Duration(minutes: 3, seconds: 38),
+                ),
+              ],
+              mockRadioTracks: const [],
+            )
+            ..onSearchArtists = ((query) async => const [
+              ArtistModel(
+                id: '456269',
+                name: 'Chappell Roan',
+                role: 'Singer',
+                thumbnailUrl: 'https://c.saavncdn.com/artists/cr-150x150.jpg',
+              ),
+            ])
+            ..onGetArtistDetails = ((artistId) async => (
+              topSongs: [
+                const SongModel(
+                  id: 'cr_song_1',
+                  title: 'Pink Pony Club',
+                  artist: 'Chappell Roan',
+                  album: 'The Rise and Fall of a Midwest Princess',
+                  streamUrl: '',
+                  thumbnailUrl: 'https://c.saavncdn.com/1/ppc-500x500.jpg',
+                  duration: Duration(minutes: 4, seconds: 18),
+                ),
+                const SongModel(
+                  id: 'cr_song_2',
+                  title: 'HOT TO GO!',
+                  artist: 'Chappell Roan',
+                  album: 'The Rise and Fall of a Midwest Princess',
+                  streamUrl: '',
+                  thumbnailUrl: 'https://c.saavncdn.com/2/htg-500x500.jpg',
+                  duration: Duration(minutes: 3, seconds: 4),
+                ),
+              ],
+              topAlbums: [
+                const AlbumModel(
+                  id: 'cr_alb_1',
+                  title: 'The Rise and Fall of a Midwest Princess',
+                  subtitle: 'Chappell Roan',
+                  artist: 'Chappell Roan',
+                  language: 'english',
+                  songCount: 14,
+                  thumbnailUrl: 'https://c.saavncdn.com/3/mp-500x500.jpg',
+                  year: '2023',
+                ),
+              ],
+              followerCount: 950000,
+            ));
+
+      final searchVm = SearchViewModel(audioRepository: mockRepo);
+      await searchVm.search('Chappell Roan');
+
+      expect(searchVm.artistResults.first.name, 'Chappell Roan');
+      expect(
+        searchVm.searchResults.map((s) => s.title),
+        containsAll(['Pink Pony Club', 'HOT TO GO!', 'Good Luck, Babe!']),
+      );
+      expect(
+        searchVm.albumResults.map((a) => a.title),
+        contains('The Rise and Fall of a Midwest Princess'),
+      );
     },
   );
 }

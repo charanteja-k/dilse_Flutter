@@ -62,7 +62,7 @@ class TasteOnboardingScreen extends StatelessWidget {
     final seedLanguages =
         (seedProfile != null && seedProfile.languages.isNotEmpty)
         ? seedProfile.languages
-        : (homeVm?.preferredLanguages ?? const ['telugu', 'hindi']);
+        : (homeVm?.preferredLanguages ?? const ['english']);
     final seedCity = seedProfile?.cityId ?? homeVm?.activeCityId;
 
     return ChangeNotifierProvider<TasteOnboardingViewModel>(
@@ -154,6 +154,8 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
       }
       if (authVm != null) {
         await authVm.completeTasteOnboarding(profile: profile);
+        authVm.scheduleBackgroundSync(delay: const Duration(milliseconds: 200));
+        authVm.scheduleBackgroundSync(delay: const Duration(milliseconds: 200));
       }
       if (widget.isEditMode && mounted) {
         widget.onCompleted?.call();

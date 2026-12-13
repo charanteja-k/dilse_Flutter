@@ -179,6 +179,13 @@ class AuthViewModel extends ChangeNotifier {
                 completed: true,
                 profile: resolvedProfile,
               )
+              .then((_) {
+                if (!_isDisposed) {
+                  scheduleBackgroundSync(
+                    delay: const Duration(milliseconds: 200),
+                  );
+                }
+              })
               .catchError((_) {}),
         );
       }

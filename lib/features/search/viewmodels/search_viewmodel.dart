@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/utils/song_identity.dart';
+import '../../../core/utils/track_square_art_upgrader.dart';
 import '../../../data/datasources/local/play_telemetry_datasource.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
 import '../../../data/models/album_model.dart';
@@ -48,6 +49,7 @@ class SearchViewModel extends ChangeNotifier {
   final ArtistPersonalizationService? artistPersonalizationService;
   final GetDynamicArtistsUseCase dynamicArtistsUseCase;
   final ResolveCategorySongsUseCase resolveCategorySongsUseCase;
+  final TrackSquareArtUpgrader _squareArtUpgrader = TrackSquareArtUpgrader();
 
   SearchViewModel({
     required this.audioRepository,
@@ -452,7 +454,7 @@ class SearchViewModel extends ChangeNotifier {
     try {
       final primaryLang = preferredLanguages.isNotEmpty
           ? preferredLanguages.first
-          : 'telugu';
+          : 'english';
       List<AlbumModel> albums = const [];
       if (homeCatalogRepository != null) {
         albums = await homeCatalogRepository!
@@ -460,8 +462,12 @@ class SearchViewModel extends ChangeNotifier {
             .catchError((_) => const <AlbumModel>[]);
       }
       if (albums.isEmpty) {
+        final fallbackAlbQuery =
+            (primaryLang == 'english' || primaryLang == 'global')
+            ? 'global pop top hits albums'
+            : '$primaryLang top albums';
         albums = await audioRepository
-            .searchAlbums('$primaryLang top movie albums', limit: 16)
+            .searchAlbums(fallbackAlbQuery, limit: 16)
             .catchError((_) => const <AlbumModel>[]);
       }
       if (_isDisposed) return;
@@ -569,6 +575,7 @@ class SearchViewModel extends ChangeNotifier {
         seed: rotationSeed,
         fetchedAt: DateTime.now(),
       );
+      unawaited(_upgradeCategoryTrackCoversInBackground(category.id, tracks));
       final existingArt = _categoryArtworkCache[category.id] ?? '';
       final isExistingLowRes =
           existingArt.isEmpty ||
@@ -586,6 +593,48 @@ class SearchViewModel extends ChangeNotifier {
       }
     }
     return tracks;
+  }
+
+  Future<void> _upgradeCategoryTrackCoversInBackground(
+    String categoryId,
+    List<SongModel> tracks,
+  ) async {
+    final upgraded = await _squareArtUpgrader.upgradeTopVisibleTracks(
+      tracks,
+      audioRepository: audioRepository,
+      maxTracks: 10,
+      chunkSize: 3,
+    );
+    if (upgraded != null && !_isDisposed) {
+      final existing = _categorySongCache[categoryId];
+      if (existing != null) {
+        _categorySongCache[categoryId] = (
+          songs: List<SongModel>.unmodifiable(upgraded),
+          seed: existing.seed,
+          fetchedAt: existing.fetchedAt,
+        );
+      }
+      if ((_categoryArtworkCache[categoryId] ?? '').isEmpty &&
+          upgraded.first.thumbnailUrl.isNotEmpty) {
+        _categoryArtworkCache[categoryId] = upgraded.first.thumbnailUrl;
+      }
+      _safeNotify();
+    }
+  }
+
+  Future<void> _upgradeSearchResultsCoversInBackground({
+    required int epoch,
+  }) async {
+    final upgraded = await _squareArtUpgrader.upgradeTopVisibleTracks(
+      _searchResults,
+      audioRepository: audioRepository,
+      maxTracks: 10,
+      chunkSize: 3,
+    );
+    if (upgraded != null && !_isDisposed && epoch == _searchEpoch) {
+      _searchResults = upgraded;
+      _safeNotify();
+    }
   }
 
   /// Advances the category rotation cursor and merges unseen canonical tracks
@@ -735,8 +784,8 @@ class SearchViewModel extends ChangeNotifier {
           .toList();
 
       final futures = <Future<dynamic>>[
-        audioRepository.searchSongs(primary, limit: 40),
-        audioRepository.searchAlbums(primary, limit: 20),
+        audioRepository.searchSongs(primary, limit: 40, page: 1),
+        audioRepository.searchAlbums(primary, limit: 25),
         audioRepository.searchArtists(primary, limit: 20),
         if (audioRepository is AudioRepositoryImpl)
           (audioRepository as AudioRepositoryImpl)
@@ -744,12 +793,22 @@ class SearchViewModel extends ChangeNotifier {
               .catchError((_) => const <String>[])
         else
           Future.value(const <String>[]),
+        // Page 2 songs + Global YTM search in parallel for complete artist & song coverage
+        audioRepository
+            .searchSongs(primary, limit: 40, page: 2)
+            .catchError((_) => const <SongModel>[]),
+        if (audioRepository is AudioRepositoryImpl)
+          (audioRepository as AudioRepositoryImpl)
+              .searchYtmArtistFallback(primary, limit: 25)
+              .catchError((_) => const <SongModel>[])
+        else
+          Future.value(const <SongModel>[]),
         if (secondary.isNotEmpty) ...[
           audioRepository
               .searchSongs(secondary.first, limit: 20)
               .catchError((_) => const <SongModel>[]),
           audioRepository
-              .searchAlbums(secondary.first, limit: 10)
+              .searchAlbums(secondary.first, limit: 15)
               .catchError((_) => const <AlbumModel>[]),
           audioRepository
               .searchArtists(secondary.first, limit: 10)
@@ -762,15 +821,17 @@ class SearchViewModel extends ChangeNotifier {
 
       final songPool = <SongModel>[
         ...(results[0] as List<SongModel>),
-        if (secondary.isNotEmpty) ...(results[4] as List<SongModel>),
+        ...(results[4] as List<SongModel>),
+        ...(results[5] as List<SongModel>),
+        if (secondary.isNotEmpty) ...(results[6] as List<SongModel>),
       ];
       final albumPool = <AlbumModel>[
         ...(results[1] as List<AlbumModel>),
-        if (secondary.isNotEmpty) ...(results[5] as List<AlbumModel>),
+        if (secondary.isNotEmpty) ...(results[7] as List<AlbumModel>),
       ];
       final artistPool = <ArtistModel>[
         ...(results[2] as List<ArtistModel>),
-        if (secondary.isNotEmpty) ...(results[6] as List<ArtistModel>),
+        if (secondary.isNotEmpty) ...(results[8] as List<ArtistModel>),
       ];
       final remoteSuggestions = results[3] as List<String>;
       if (sugEpoch == _suggestionEpoch && remoteSuggestions.isNotEmpty) {
@@ -780,15 +841,36 @@ class SearchViewModel extends ChangeNotifier {
         );
       }
 
+      // Automatic Artist Discography Hydration when search strongly matches an artist
+      final foldedTarget = SmartSearchQueryNormalizer.normalizeFolded(primary);
+      final topMatchingArtist = artistPool.cast<ArtistModel?>().firstWhere((a) {
+        if (a == null) return false;
+        final id = a.id.trim().toLowerCase();
+        if (id.isEmpty || id.startsWith('seed_') || id.startsWith('artist_')) {
+          return false;
+        }
+        return _searchRelevanceScore(a.name, a.name, foldedTarget) >= 40;
+      }, orElse: () => null);
+      if (topMatchingArtist != null) {
+        try {
+          final details = await audioRepository
+              .getArtistDetails(topMatchingArtist.id)
+              .timeout(const Duration(milliseconds: 3000));
+          if (_isDisposed || epoch != _searchEpoch) return;
+          songPool.addAll(details.topSongs);
+          albumPool.addAll(details.topAlbums);
+        } catch (_) {}
+      }
+
       // Deduplicate & rank canonical studio matches to top
       final dedupSongs = SongIdentity.deduplicate(songPool);
-      final foldedTarget = SmartSearchQueryNormalizer.normalizeFolded(primary);
       dedupSongs.sort((a, b) {
         final scoreA = _searchRelevanceScore(a.title, a.artist, foldedTarget);
         final scoreB = _searchRelevanceScore(b.title, b.artist, foldedTarget);
         return scoreB.compareTo(scoreA);
       });
       _searchResults = dedupSongs;
+      unawaited(_upgradeSearchResultsCoversInBackground(epoch: epoch));
 
       final seenAlbums = <String>{};
       final cleanAlbums = <AlbumModel>[];

@@ -2265,6 +2265,114 @@ void main() {
         );
       },
     );
+
+    test(
+      'HomeCatalogRepositoryImpl.fetchDilSeRadio client fallback routes english & spanish via YTM without Hindi leak',
+      () async {
+        final jioRecQueries = <String>[];
+        final mockClient = MockClient((request) async {
+          final path = request.url.path;
+          final call = request.url.queryParameters['__call'];
+          if (path == '/dilse/radio') {
+            return http.Response('{"error": "offline"}', 503);
+          }
+          if (path == '/jio/recommendations') {
+            jioRecQueries.add(
+              (request.url.queryParameters['q'] ?? '').toLowerCase(),
+            );
+            return http.Response(jsonEncode({'songs': []}), 200);
+          }
+          if (path == '/ytm/search') {
+            final q = request.url.queryParameters['q'] ?? '';
+            if (q.contains('Latin')) {
+              return http.Response(
+                jsonEncode({
+                  'results': [
+                    {
+                      'videoId': 'ytm_es_1',
+                      'title': 'MONACO',
+                      'artist': 'Bad Bunny',
+                      'thumbnail':
+                          'https://i.ytimg.com/vi/ytm_es_1/hqdefault.jpg',
+                      'durationSeconds': 260,
+                    },
+                  ],
+                }),
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'videoId': 'ytm_en_1',
+                    'title': 'Birds of a Feather',
+                    'artist': 'Billie Eilish',
+                    'thumbnail':
+                        'https://i.ytimg.com/vi/ytm_en_1/hqdefault.jpg',
+                    'durationSeconds': 210,
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (call == 'search.getResults') {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'id': 'leaked_hi_radio',
+                    'song': 'Arijit Hit Song (From "Hindi Film")',
+                    'primary_artists': 'Arijit Singh',
+                    'language': 'hindi',
+                    'image': 'https://c.saavncdn.com/1/hi-150x150.jpg',
+                    'duration': '210',
+                  },
+                  {
+                    'id': 'clean_en_radio',
+                    'song': 'Taste',
+                    'primary_artists': 'Sabrina Carpenter',
+                    'language': 'english',
+                    'image': 'https://c.saavncdn.com/2/en-150x150.jpg',
+                    'duration': '157',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (call == 'webradio.getSong') {
+            return http.Response('[]', 200);
+          }
+          return http.Response('[]', 200);
+        });
+
+        final catalogRepo = HomeCatalogRepositoryImpl(
+          client: mockClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: mockClient,
+          ),
+        );
+
+        final radio = await catalogRepo.fetchDilSeRadio(limit: 50);
+
+        expect(
+          jioRecQueries.any(
+            (q) => q.contains('english') || q.contains('spanish'),
+          ),
+          isFalse,
+        );
+        expect(radio, isNotNull);
+        final allIds = <String>{
+          radio!.nowPlaying.id,
+          ...radio.upNext.map((s) => s.id),
+        };
+        expect(allIds, contains('ytm_en_1'));
+        expect(allIds, contains('ytm_es_1'));
+        expect(allIds, isNot(contains('leaked_hi_radio')));
+      },
+    );
   });
 }
 

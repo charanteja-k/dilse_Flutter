@@ -1021,11 +1021,43 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     try {
       const langs = ['english', 'spanish', 'hindi', 'telugu'];
       final pools = await Future.wait(
-        langs.map(
-          (lang) => cloudflareDatasource
+        langs.map((lang) async {
+          if (lang == 'english') {
+            if (cloudflareDatasource is CloudflareEdgeDatasourceImpl) {
+              final ytm =
+                  await (cloudflareDatasource as CloudflareEdgeDatasourceImpl)
+                      .searchYtmTracks(
+                        'Billboard Global 200 Pop Hits',
+                        limit: 15,
+                      )
+                      .catchError((_) => const <SongModel>[]);
+              final cleanYtm = ytm.where(_isPureGlobalEnglishTrack).toList();
+              if (cleanYtm.isNotEmpty) return cleanYtm;
+            }
+            final fallback = await cloudflareDatasource
+                .searchSongs('The Weeknd Dua Lipa Sabrina Carpenter', limit: 15)
+                .catchError((_) => const <SongModel>[]);
+            return fallback.where(_isPureGlobalEnglishTrack).toList();
+          }
+          if (lang == 'spanish') {
+            if (cloudflareDatasource is CloudflareEdgeDatasourceImpl) {
+              final ytm =
+                  await (cloudflareDatasource as CloudflareEdgeDatasourceImpl)
+                      .searchYtmTracks(
+                        'Latin Pop Reggaeton Global Hits',
+                        limit: 15,
+                      )
+                      .catchError((_) => const <SongModel>[]);
+              if (ytm.isNotEmpty) return ytm;
+            }
+            return cloudflareDatasource
+                .searchSongs('Bad Bunny Karol G Shakira Hits', limit: 15)
+                .catchError((_) => const <SongModel>[]);
+          }
+          return cloudflareDatasource
               .getRecommendations(query: '$lang hits', limit: 15)
-              .catchError((_) => const <SongModel>[]),
-        ),
+              .catchError((_) => const <SongModel>[]);
+        }),
       );
 
       final combined = <SongModel>[];

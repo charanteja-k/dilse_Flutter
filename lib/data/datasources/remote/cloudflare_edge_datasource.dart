@@ -322,8 +322,8 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     }
     final uri = ApiEndpoints.jioArtistDetailsUri(
       artistId: cleanId,
-      songCount: 40,
-      albumCount: 25,
+      songCount: 100,
+      albumCount: 50,
     );
     try {
       final response = await client

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/utils/song_identity.dart';
+import '../../../core/utils/track_square_art_upgrader.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/song_model.dart';
@@ -21,13 +22,16 @@ enum ArtistFilter { all, topTracks, albums }
 class ArtistDetailViewModel extends ChangeNotifier {
   static const int pageSize = 30;
   static const int targetMinimumTracks = 30;
-  static const int maxCatalogTracks = 60;
+  static const int targetDeepCatalogTracks = 120;
+  static const int maxCatalogTracks = 240;
+  static const int maxCatalogAlbums = 60;
   static const Duration tierTimeout = Duration(milliseconds: 3500);
 
   final AudioRepository audioRepository;
   final ArtistImageResolver? artistImageResolver;
   final Future<List<SongModel>> Function(String query, {int limit})?
   ytmFallbackSearch;
+  final TrackSquareArtUpgrader _artUpgrader = TrackSquareArtUpgrader();
 
   ArtistModel _artist;
   ArtistModel get artist => _artist;
@@ -286,43 +290,52 @@ class ArtistDetailViewModel extends ChangeNotifier {
       final candidateSongs = <SongModel>[...tier1Songs];
       final candidateAlbums = <AlbumModel>[...details.topAlbums];
 
-      // Tier 2: Multi-query catalog expansion whenever Tier 1 < 30 songs (or < 6 albums)
+      // Tier 2: Deep multi-page catalog & discography expansion whenever songs < 120 or albums < 20
       final initialCleanSongs = _dedupAndFilterSongs(candidateSongs);
-      final needMoreSongs = initialCleanSongs.length < targetMinimumTracks;
+      final needMoreSongs = initialCleanSongs.length < targetDeepCatalogTracks;
       final needMoreAlbums =
-          candidateAlbums.where(isValidStudioAlbum).length < 6;
+          candidateAlbums.where(isValidStudioAlbum).length < 20;
 
       if (needMoreSongs || needMoreAlbums) {
         final queries = needMoreSongs
             ? [
                 audioRepository
-                    .searchSongs(cleanName, limit: 30, page: 1)
+                    .searchSongs(cleanName, limit: 40, page: 1)
                     .timeout(tierTimeout)
                     .catchError((_) => const <SongModel>[]),
                 audioRepository
-                    .searchSongs(cleanName, limit: 30, page: 2)
+                    .searchSongs(cleanName, limit: 40, page: 2)
+                    .timeout(tierTimeout)
+                    .catchError((_) => const <SongModel>[]),
+                audioRepository
+                    .searchSongs(cleanName, limit: 40, page: 3)
                     .timeout(tierTimeout)
                     .catchError((_) => const <SongModel>[]),
                 audioRepository
                     .searchSongs('$cleanName hits', limit: 30, page: 1)
                     .timeout(tierTimeout)
                     .catchError((_) => const <SongModel>[]),
-                audioRepository
-                    .searchSongs('$cleanName songs', limit: 30, page: 1)
-                    .timeout(tierTimeout)
-                    .catchError((_) => const <SongModel>[]),
               ]
             : const <Future<List<SongModel>>>[];
 
-        final albumFuture = needMoreAlbums
-            ? audioRepository
-                  .searchAlbums(cleanName, limit: 25, page: 1)
-                  .timeout(tierTimeout)
-                  .catchError((_) => const <AlbumModel>[])
-            : Future.value(const <AlbumModel>[]);
+        final albumFutures = needMoreAlbums
+            ? [
+                audioRepository
+                    .searchAlbums(cleanName, limit: 30, page: 1)
+                    .timeout(tierTimeout)
+                    .catchError((_) => const <AlbumModel>[]),
+                audioRepository
+                    .searchAlbums(cleanName, limit: 30, page: 2)
+                    .timeout(tierTimeout)
+                    .catchError((_) => const <AlbumModel>[]),
+              ]
+            : const <Future<List<AlbumModel>>>[];
 
         final tier2SongBatches = await Future.wait(queries);
-        final tier2Albums = await albumFuture;
+        final tier2AlbumBatches = await Future.wait(albumFutures);
+        final tier2Albums = <AlbumModel>[
+          for (final b in tier2AlbumBatches) ...b,
+        ];
         if (_isDisposed || epoch != _loadEpoch) return;
 
         for (final batch in tier2SongBatches) {
@@ -353,50 +366,88 @@ class ArtistDetailViewModel extends ChangeNotifier {
             candidateAlbums.add(album);
           }
         }
-        if (candidateAlbums.where(isValidStudioAlbum).length < 4) {
+        if (candidateAlbums.where(isValidStudioAlbum).length < 6) {
           candidateAlbums.addAll(tier2Albums);
         }
       }
 
-      // Tier 3: YouTube Music /ytm/search safety-net fallback if still < 30 clean tracks
-      var dedupedSongs = _dedupAndFilterSongs(candidateSongs);
-      if (dedupedSongs.length < targetMinimumTracks) {
-        final ytmQuery = '$cleanName official audio';
-        final List<SongModel> ytmSongs;
-        if (ytmFallbackSearch != null) {
-          ytmSongs = await ytmFallbackSearch!(
-            ytmQuery,
-            limit: 35,
-          ).timeout(tierTimeout).catchError((_) => const <SongModel>[]);
-        } else if (audioRepository is AudioRepositoryImpl) {
-          ytmSongs = await (audioRepository as AudioRepositoryImpl)
-              .searchYtmArtistFallback(ytmQuery, limit: 35)
-              .timeout(tierTimeout)
-              .catchError((_) => const <SongModel>[]);
-        } else {
-          final recs = await audioRepository
-              .generateAlgorithmicQueue(
-                seedSong: SongModel(
-                  id: '',
-                  title: ytmQuery,
-                  artist: cleanName,
-                  album: '',
-                  thumbnailUrl: '',
-                  streamUrl: '',
-                  duration: Duration.zero,
-                ),
-                limit: 35,
-              )
-              .timeout(tierTimeout)
-              .catchError((_) => const <SongModel>[]);
-          ytmSongs = recs;
-        }
+      // Tier 2B: Expand top studio album discographies into complete tracklists
+      final validStudioAlbums = candidateAlbums
+          .where(isValidStudioAlbum)
+          .where((a) => !_isSyntheticOrEmptyId(a.id))
+          .take(4)
+          .toList();
+      if (validStudioAlbums.isNotEmpty &&
+          _dedupAndFilterSongs(candidateSongs).length <
+              targetDeepCatalogTracks) {
+        final albumTracks = await Future.wait(
+          validStudioAlbums.map(
+            (alb) => audioRepository
+                .getAlbumDetails(alb.id)
+                .timeout(tierTimeout)
+                .catchError((_) => const <SongModel>[]),
+          ),
+        );
         if (_isDisposed || epoch != _loadEpoch) return;
-        candidateSongs.addAll(ytmSongs);
+        for (final tracks in albumTracks) {
+          for (final s in tracks) {
+            final credit = matchArtistCredit(
+              '${s.artist}, ${s.album}',
+              cleanName,
+            );
+            if (credit.partial || credit.exact || tracks.isNotEmpty) {
+              candidateSongs.add(s);
+            }
+          }
+        }
+      }
+
+      // Tier 3: Global YouTube Music /ytm/search discography expansion whenever catalog < 60 clean tracks
+      var dedupedSongs = _dedupAndFilterSongs(candidateSongs);
+      if (dedupedSongs.length < 60) {
+        final ytmQueries = [
+          '$cleanName official audio',
+          '$cleanName top songs',
+        ];
+        final ytmBatches = await Future.wait(
+          ytmQueries.map((q) async {
+            if (ytmFallbackSearch != null) {
+              return ytmFallbackSearch!(
+                q,
+                limit: 35,
+              ).timeout(tierTimeout).catchError((_) => const <SongModel>[]);
+            }
+            if (audioRepository is AudioRepositoryImpl) {
+              return (audioRepository as AudioRepositoryImpl)
+                  .searchYtmArtistFallback(q, limit: 35)
+                  .timeout(tierTimeout)
+                  .catchError((_) => const <SongModel>[]);
+            }
+            return audioRepository
+                .generateAlgorithmicQueue(
+                  seedSong: SongModel(
+                    id: '',
+                    title: q,
+                    artist: cleanName,
+                    album: '',
+                    thumbnailUrl: '',
+                    streamUrl: '',
+                    duration: Duration.zero,
+                  ),
+                  limit: 35,
+                )
+                .timeout(tierTimeout)
+                .catchError((_) => const <SongModel>[]);
+          }),
+        );
+        if (_isDisposed || epoch != _loadEpoch) return;
+        for (final batch in ytmBatches) {
+          candidateSongs.addAll(batch);
+        }
         dedupedSongs = _dedupAndFilterSongs(candidateSongs);
       }
 
-      // Rank & cap at 30-60 clean playable tracks
+      // Rank & cap up to 240 clean playable tracks (up to 8 x 30-song slides)
       final rankedSongs = _rankTracks(
         dedupedSongs,
         targetArtist: cleanName,
@@ -409,6 +460,8 @@ class ArtistDetailViewModel extends ChangeNotifier {
       _topAlbums = curatedAlbums;
       _isLoading = false;
       notifyListeners();
+
+      unawaited(_upgradeVisibleSquareCovers(epoch: epoch));
     } catch (_) {
       if (_isDisposed || epoch != _loadEpoch) return;
       _isLoading = false;
@@ -489,6 +542,19 @@ class ArtistDetailViewModel extends ChangeNotifier {
     return scored.map((e) => e.song).toList();
   }
 
+  Future<void> _upgradeVisibleSquareCovers({required int epoch}) async {
+    final upgraded = await _artUpgrader.upgradeTopVisibleTracks(
+      _topSongs,
+      audioRepository: audioRepository,
+      maxTracks: 12,
+      chunkSize: 3,
+    );
+    if (upgraded != null && !_isDisposed && epoch == _loadEpoch) {
+      _topSongs = upgraded;
+      notifyListeners();
+    }
+  }
+
   List<AlbumModel> _dedupAndFilterAlbums(List<AlbumModel> raw) {
     final seenIds = <String>{};
     final seenTitleKeys = <String>{};
@@ -504,7 +570,7 @@ class ArtistDetailViewModel extends ChangeNotifier {
           thumbnailUrl: ImageUtils.toHighResUrl(album.thumbnailUrl),
         ),
       );
-      if (out.length >= 24) break;
+      if (out.length >= maxCatalogAlbums) break;
     }
     return out;
   }
