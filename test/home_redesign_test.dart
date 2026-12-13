@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dilse/core/theme/app_theme.dart';
+import 'package:dilse/core/theme/theme_transition_overlay.dart';
 import 'package:dilse/core/theme/theme_viewmodel.dart';
 import 'package:dilse/data/datasources/local/play_telemetry_datasource.dart';
 import 'package:dilse/data/datasources/local/queue_manager.dart';
@@ -1328,6 +1329,54 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
         }
         expect(find.byType(CollectionDetailScreen), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ThemeTransitionOverlay triggers center-origin toggle cleanly without ThemeData.lerp lag or leftover animation state',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final themeVm = ThemeViewModel(initialMode: ThemeMode.dark);
+        addTearDown(themeVm.dispose);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<ThemeViewModel>.value(
+            value: themeVm,
+            child: Consumer<ThemeViewModel>(
+              builder: (context, vm, _) => MaterialApp(
+                theme: AppTheme.lightTheme,
+                darkTheme: AppTheme.darkTheme,
+                themeMode: vm.themeMode,
+                themeAnimationDuration: Duration.zero,
+                builder: (context, child) => ThemeTransitionOverlay(
+                  themeViewModel: vm,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+                home: Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      onPressed: () =>
+                          context.read<ThemeViewModel>().toggleTheme(),
+                      child: Text(vm.isDarkMode ? 'DarkActive' : 'LightActive'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('DarkActive'), findsOneWidget);
+        await tester.tap(find.text('DarkActive'));
+        await tester.pumpAndSettle();
+
+        expect(themeVm.isDarkMode, isFalse);
+        expect(find.text('LightActive'), findsOneWidget);
+
+        await tester.tap(find.text('LightActive'));
+        await tester.pumpAndSettle();
+        expect(themeVm.isDarkMode, isTrue);
+        expect(find.text('DarkActive'), findsOneWidget);
       },
     );
   });

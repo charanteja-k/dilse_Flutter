@@ -103,9 +103,9 @@ class SearchCategory {
       accentColorValue: 0xFF27856A,
       icon: Icons.public_rounded,
       editorialPlaylists: [
-        'Today Top Hits English',
+        'Today Top Hits Global 2025 2026',
         'Pop Rising Global',
-        'Global Chartbusters',
+        'Hot Hits Global Chartbusters',
       ],
       signatureArtists: {
         'english': [
@@ -148,9 +148,9 @@ class SearchCategory {
       accentColorValue: 0xFFBA5D07,
       icon: Icons.mic_external_on_rounded,
       editorialPlaylists: [
-        'RapCaviar Global',
-        'Global Hip-Hop Anthems',
-        'Rap 91 India',
+        'RapCaviar Global 2025 2026',
+        'Global Hip-Hop Rap Hits',
+        'Rap 91 Desi Hip Hop',
       ],
       signatureArtists: {
         'english': [
@@ -161,6 +161,8 @@ class SearchCategory {
           'Eminem',
           'Metro Boomin',
           'Tyler, The Creator',
+          'Future',
+          'Playboi Carti',
         ],
         'hindi': [
           'DIVINE',
@@ -168,17 +170,19 @@ class SearchCategory {
           'Seedhe Maut',
           'Raftaar',
           'Ikka',
+          'Karma',
           'MC Stan',
         ],
         'punjabi': ['Karan Aujla', 'Sidhu Moose Wala', 'Shubh', 'AP Dhillon'],
-        'tamil': ['Hiphop Tamizha', 'Asal Kolaar'],
-        'malayalam': ['Hanumankind', 'Dabzee', 'Fejo'],
+        'tamil': ['Hiphop Tamizha', 'Asal Kolaar', 'Paal Dabba'],
+        'malayalam': ['Hanumankind', 'Dabzee', 'Fejo', 'Vedan'],
         'kannada': ['Brodha V'],
         'telugu': ['Roll Rida', 'Noel Sean'],
       },
       searchArchetypes: [
         (language: 'english', query: 'Kendrick Lamar Not Like Us HUMBLE'),
         (language: 'english', query: 'Travis Scott FEIN Drake God Plan'),
+        (language: 'english', query: 'Kendrick Lamar GNX luther Metro Boomin'),
         (language: 'hindi', query: 'DIVINE Kohinoor Seedhe Maut Khatta Flow'),
         (language: 'hindi', query: r'KR$NA Prarthana Raftaar Mantoiyat'),
         (
@@ -194,6 +198,14 @@ class SearchCategory {
         'freestyle instrumental',
         'karaoke',
         'bhajan',
+        'ramayana',
+        'mangal rang',
+        'fifa',
+        'world cup',
+        'brazil 2014',
+        'bappi lahiri',
+        'devotional',
+        'rap song)',
       ],
     ),
     SearchCategory(
@@ -458,8 +470,8 @@ class SearchCategory {
       icon: Icons.electric_bolt_rounded,
       editorialPlaylists: [
         'Rock Classics Global',
-        'All New Rock & Alternative',
-        'Indian Rock & Folk Fusion',
+        'All New Rock Alternative 2025',
+        'Indian Rock Band Classics',
       ],
       signatureArtists: {
         'english': [

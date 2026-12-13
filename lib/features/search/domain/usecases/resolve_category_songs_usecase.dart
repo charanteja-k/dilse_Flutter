@@ -43,8 +43,26 @@ class ResolveCategorySongsUseCase {
 
   static bool _usesGlobalYtmPriority(SearchCategory category) =>
       category.id == 'pop_global' ||
+      category.id == 'hip_hop' ||
+      category.id == 'rock_metal' ||
+      category.id == 'lofi' ||
       category.id == 'workout' ||
       category.id == 'romance';
+
+  static final Map<String, String> _resolvedArtistIdCache = {};
+
+  static final RegExp _clickbaitSuffixRegex = RegExp(
+    r'\(\s*(?:rap|hip[\s\-]?hop|lo[-\s]?fi|rock|metal|dj|club|sad|party|workout|devotional|ghazal)\s*(?:song|track|mix|music|version)?\s*\)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _soundtrackTagRegex = RegExp(
+    r'\(\s*from\s+"[^"]+"\s*\)|\btitle\s+track\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _recentYearRegex = RegExp(r'\b(2024|2025|2026)\b');
+  static final RegExp _stalePopYearRegex = RegExp(r'\b(200[0-9]|201[0-6])\b');
 
   static List<String> _ytmGlobalQueriesFor(
     SearchCategory category, {
@@ -129,6 +147,7 @@ class ResolveCategorySongsUseCase {
     TasteProfile tasteProfile = TasteProfile.empty,
     List<SongPlayStatsModel> stats = const [],
     List<SongModel> likedSongs = const [],
+    Set<String> recentlyServedIds = const {},
     int rotationSeed = 0,
     int targetCount = 35,
   }) async {
@@ -162,9 +181,9 @@ class ResolveCategorySongsUseCase {
               .fetchCategoryEditorialPlaylistTracks(
                 plQuery,
                 maxPlaylists: 2,
-                limitPerPlaylist: 14,
+                limitPerPlaylist: 16,
               )
-              .timeout(const Duration(milliseconds: 3500));
+              .timeout(const Duration(milliseconds: 2600));
           return songs
               .map(
                 (s) => _TaggedCandidate(
@@ -187,7 +206,7 @@ class ResolveCategorySongsUseCase {
           try {
             final songs = await homeCatalogRepository
                 .fetchTopChartSongs(language: lang, limit: 18)
-                .timeout(const Duration(milliseconds: 3500));
+                .timeout(const Duration(milliseconds: 2600));
             return songs
                 .map(
                   (s) => _TaggedCandidate(
@@ -209,32 +228,29 @@ class ResolveCategorySongsUseCase {
             rotationSeed: rotationSeed,
           ),
         );
-      } else {
-        for (final lang in activeLangs.take(3)) {
-          final chartLang = lang == 'global' ? 'english' : lang;
-          futures.add(() async {
-            try {
-              final songs = await homeCatalogRepository
-                  .fetchTopChartSongs(language: chartLang, limit: 10)
-                  .timeout(const Duration(milliseconds: 3500));
-              return songs
-                  .map(
-                    (s) => _TaggedCandidate(
-                      song: s,
-                      language: lang,
-                      origin: 'chart',
-                    ),
-                  )
-                  .toList();
-            } catch (_) {
-              return const <_TaggedCandidate>[];
-            }
-          }());
-        }
+      } else if (category.id == 'pop_global') {
+        futures.add(() async {
+          try {
+            final songs = await homeCatalogRepository
+                .fetchTopChartSongs(language: 'english', limit: 15)
+                .timeout(const Duration(milliseconds: 2600));
+            return songs
+                .map(
+                  (s) => _TaggedCandidate(
+                    song: s,
+                    language: 'english',
+                    origin: 'chart',
+                  ),
+                )
+                .toList();
+          } catch (_) {
+            return const <_TaggedCandidate>[];
+          }
+        }());
       }
     }
 
-    // LEVEL 2A: Signature Artist Top Songs (directly via CuratedArtistsCatalog ID or searchArtists)
+    // LEVEL 2A: Signature Artist Top Songs (cached artistId lookup + getArtistDetails)
     final pickedArtists = _pickRotatingArtists(
       category: category,
       activeLanguages: activeLangs,
@@ -259,7 +275,7 @@ class ResolveCategorySongsUseCase {
         try {
           final songs = await audioRepository
               .searchSongs(q.query, limit: 12, page: page)
-              .timeout(const Duration(milliseconds: 3500));
+              .timeout(const Duration(milliseconds: 2600));
           return songs
               .map(
                 (s) => _TaggedCandidate(
@@ -275,7 +291,7 @@ class ResolveCategorySongsUseCase {
       }());
     }
 
-    // LEVEL 2C: Global YouTube Music Priority Routing (/ytm/search) for Pop, Workout & Romance
+    // LEVEL 2C: Global YouTube Music Priority Routing (/ytm/search)
     if (audioRepository is AudioRepositoryImpl &&
         _usesGlobalYtmPriority(category)) {
       final ytmQueries = _ytmGlobalQueriesFor(
@@ -286,8 +302,8 @@ class ResolveCategorySongsUseCase {
         futures.add(() async {
           try {
             final ytmTracks = await audioRepository
-                .searchYtmArtistFallback(ytmQuery, limit: 14)
-                .timeout(const Duration(milliseconds: 3500));
+                .searchYtmArtistFallback(ytmQuery, limit: 16)
+                .timeout(const Duration(milliseconds: 2600));
             return ytmTracks
                 .map(
                   (s) => _TaggedCandidate(
@@ -311,36 +327,113 @@ class ResolveCategorySongsUseCase {
       for (final batch in level12Batches) ...batch,
     ];
 
-    // LEVEL 3: Collaborative Co-Listening Graph (/ytm/radio via generateAlgorithmicQueue)
-    // Pick up to 2 clean seeds from distinct languages in Levels 1+2.
-    final cleanSeeds = <SongModel>[];
-    final seenSeedLangs = <String>{};
+    // Check Level 1+2 clean genre-eligible density before paying Level 3 latency
+    final level12Eligible = <_TaggedCandidate>[];
+    final level12Langs = <String>{};
     for (final cand in rawPool) {
       final normSong = cand.song.copyWith(
         thumbnailUrl: ImageUtils.toHighResUrl(cand.song.thumbnailUrl),
       );
       if (!isCleanCategoryTrack(normSong, category)) continue;
-      final lang = _resolveSongLanguage(normSong, fallback: cand.language);
-      if (seenSeedLangs.add(lang)) {
-        cleanSeeds.add(normSong);
-        if (cleanSeeds.length >= 2) break;
+      if (!_passesGenreRelevance(
+        song: normSong,
+        category: category,
+        origin: cand.origin,
+        signatureArtists: signatureArtistSet,
+      )) {
+        continue;
+      }
+      level12Eligible.add(
+        _TaggedCandidate(
+          song: normSong,
+          language: _resolveSongLanguage(normSong, fallback: cand.language),
+          origin: cand.origin,
+        ),
+      );
+      level12Langs.add(_resolveSongLanguage(normSong, fallback: cand.language));
+    }
+
+    // LEVEL 3: Collaborative Co-Listening Graph (/ytm/radio)
+    // Early-exit when Level 1+2 already yields >= 40 clean multi-language candidates.
+    final needsCollabExpansion =
+        level12Eligible.length < 40 || level12Langs.length < 2;
+    if (needsCollabExpansion) {
+      // Prioritize genuine genre-verified seeds (signatureArtist / ytm_global / artist_catalog)
+      final prioritizedSeeds = List<_TaggedCandidate>.from(level12Eligible)
+        ..sort((a, b) {
+          final sigA = SongIdentity.artistTokens(
+            a.song.artist,
+          ).any(signatureArtistSet.contains);
+          final sigB = SongIdentity.artistTokens(
+            b.song.artist,
+          ).any(signatureArtistSet.contains);
+          if (sigA != sigB) return sigA ? -1 : 1;
+          return 0;
+        });
+
+      final cleanSeeds = <SongModel>[];
+      final seenSeedLangs = <String>{};
+      for (final cand in prioritizedSeeds) {
+        if (seenSeedLangs.add(cand.language)) {
+          cleanSeeds.add(cand.song);
+          if (cleanSeeds.length >= 2) break;
+        }
+      }
+
+      if (cleanSeeds.isNotEmpty) {
+        final collabBatches = await Future.wait(
+          cleanSeeds.map((seed) async {
+            try {
+              final seedLang = QueueCalibrator.inferSongLanguage(seed);
+              final songs = await audioRepository
+                  .generateAlgorithmicQueue(seedSong: seed, limit: 15)
+                  .timeout(const Duration(milliseconds: 2800));
+              return songs
+                  .map(
+                    (s) => _TaggedCandidate(
+                      song: s,
+                      language: seedLang != 'unknown' ? seedLang : 'other',
+                      origin: 'collab',
+                    ),
+                  )
+                  .toList();
+            } catch (_) {
+              return const <_TaggedCandidate>[];
+            }
+          }),
+        );
+        for (final b in collabBatches) {
+          rawPool.addAll(b);
+        }
       }
     }
 
-    if (cleanSeeds.isNotEmpty) {
-      final collabBatches = await Future.wait(
-        cleanSeeds.map((seed) async {
+    // YTM Safety-Net fallback only if clean eligible pool is still sparse (< 18)
+    final preFilterCleanCount = rawPool.where((c) {
+      final norm = c.song.copyWith(
+        thumbnailUrl: ImageUtils.toHighResUrl(c.song.thumbnailUrl),
+      );
+      return isCleanCategoryTrack(norm, category) &&
+          _passesGenreRelevance(
+            song: norm,
+            category: category,
+            origin: c.origin,
+            signatureArtists: signatureArtistSet,
+          );
+    }).length;
+    if (preFilterCleanCount < 18 && audioRepository is AudioRepositoryImpl) {
+      final fallbackYtm = await Future.wait(
+        queries.take(2).map((q) async {
           try {
-            final seedLang = QueueCalibrator.inferSongLanguage(seed);
-            final songs = await audioRepository
-                .generateAlgorithmicQueue(seedSong: seed, limit: 15)
-                .timeout(const Duration(milliseconds: 3500));
-            return songs
+            final ytm = await audioRepository
+                .searchYtmArtistFallback(q.query, limit: 15)
+                .timeout(const Duration(milliseconds: 2600));
+            return ytm
                 .map(
                   (s) => _TaggedCandidate(
                     song: s,
-                    language: seedLang != 'unknown' ? seedLang : 'other',
-                    origin: 'collab',
+                    language: q.language,
+                    origin: 'ytm_fallback',
                   ),
                 )
                 .toList();
@@ -349,38 +442,8 @@ class ResolveCategorySongsUseCase {
           }
         }),
       );
-      for (final b in collabBatches) {
+      for (final b in fallbackYtm) {
         rawPool.addAll(b);
-      }
-    }
-
-    // YTM Safety-Net fallback if cleaned pool is still sparse
-    final preFilterCleanCount = rawPool
-        .where(
-          (c) => isCleanCategoryTrack(
-            c.song.copyWith(
-              thumbnailUrl: ImageUtils.toHighResUrl(c.song.thumbnailUrl),
-            ),
-            category,
-          ),
-        )
-        .length;
-    if (preFilterCleanCount < 18 && audioRepository is AudioRepositoryImpl) {
-      for (final q in queries.take(2)) {
-        try {
-          final ytm = await audioRepository
-              .searchYtmArtistFallback(q.query, limit: 15)
-              .timeout(const Duration(milliseconds: 3500));
-          rawPool.addAll(
-            ytm.map(
-              (s) => _TaggedCandidate(
-                song: s,
-                language: q.language,
-                origin: 'ytm_fallback',
-              ),
-            ),
-          );
-        } catch (_) {}
       }
     }
 
@@ -413,6 +476,7 @@ class ResolveCategorySongsUseCase {
         langHint: raw.language,
         activeLangs: activeLangs,
         signatureArtists: signatureArtistSet,
+        recentlyServedIds: recentlyServedIds,
         scorer: scorer,
         rotationSeed: rotationSeed,
       );
@@ -512,13 +576,19 @@ class ResolveCategorySongsUseCase {
       }
     }
 
-    // Inject an adaptive TasteProfile favorite-artist blend query when aligned
-    final lovedArtists = [
-      ...tasteProfile.lovedArtists,
-      ...tasteProfile.likedArtists,
-    ];
-    if (lovedArtists.isNotEmpty) {
-      final pickedArtist = lovedArtists[rotationSeed % lovedArtists.length];
+    // Only inject a TasteProfile favorite artist if that artist aligns with
+    // this category's signature artists (never inject Bollywood OST singers into Hip-Hop).
+    final categoryArtistKeys = <String>{
+      for (final list in category.signatureArtists.values)
+        for (final name in list) _normalizeArtistKey(name),
+    };
+    final alignedLovedArtists =
+        [...tasteProfile.lovedArtists, ...tasteProfile.likedArtists]
+            .where((a) => categoryArtistKeys.contains(_normalizeArtistKey(a)))
+            .toList();
+    if (alignedLovedArtists.isNotEmpty) {
+      final pickedArtist =
+          alignedLovedArtists[rotationSeed % alignedLovedArtists.length];
       final genreLabel = category.title.split('&').first.trim();
       final hintQuery = '$pickedArtist $genreLabel'.trim();
       if (!out.any((q) => q.query == hintQuery)) {
@@ -558,7 +628,8 @@ class ResolveCategorySongsUseCase {
 
     if (_seoSpamArtistOrAlbumRegex.hasMatch(artist) ||
         _seoSpamArtistOrAlbumRegex.hasMatch(song.album) ||
-        _spamAlbumRegex.hasMatch(song.album)) {
+        _spamAlbumRegex.hasMatch(song.album) ||
+        _clickbaitSuffixRegex.hasMatch(title)) {
       return false;
     }
 
@@ -594,8 +665,30 @@ class ResolveCategorySongsUseCase {
     required String origin,
     required Set<String> signatureArtists,
   }) {
-    if (origin == 'editorial_playlist' ||
-        origin == 'artist_catalog' ||
+    final artistTokens = SongIdentity.artistTokens(song.artist);
+    final isSignatureMatch = artistTokens.any(signatureArtists.contains);
+    final hay = '${song.title} ${song.album} ${song.artist}'.toLowerCase();
+    final hasPositiveCue = category.positiveGenreCues.any(
+      (cue) => cue.isNotEmpty && hay.contains(cue.toLowerCase()),
+    );
+
+    // Block random movie soundtracks (`(From "...")` / `Title Track`) leaking into
+    // pure non-soundtrack genres unless backed by a signature artist or genre cue.
+    final isPureNonOstGenre =
+        category.id == 'hip_hop' ||
+        category.id == 'rock_metal' ||
+        category.id == 'lofi' ||
+        category.id == 'indie' ||
+        category.id == 'sleep' ||
+        category.id == 'ghazals_sufi';
+    if (isPureNonOstGenre &&
+        !isSignatureMatch &&
+        !hasPositiveCue &&
+        _soundtrackTagRegex.hasMatch(song.title)) {
+      return false;
+    }
+
+    if (origin == 'artist_catalog' ||
         origin == 'ytm_global' ||
         origin == 'archetype' ||
         origin == 'ytm_fallback' ||
@@ -603,22 +696,20 @@ class ResolveCategorySongsUseCase {
       return true;
     }
 
-    final artistTokens = SongIdentity.artistTokens(song.artist);
-    for (final token in artistTokens) {
-      if (signatureArtists.contains(token)) return true;
+    if (origin == 'editorial_playlist') {
+      if (!isPureNonOstGenre || isSignatureMatch || hasPositiveCue) {
+        return true;
+      }
+      // Keep clean editorial tracks that don't carry movie OST tags
+      return !_soundtrackTagRegex.hasMatch(song.title);
     }
 
-    final hay = '${song.title} ${song.album} ${song.artist}'.toLowerCase();
-    for (final cue in category.positiveGenreCues) {
-      if (cue.isNotEmpty && hay.contains(cue.toLowerCase())) return true;
-    }
+    if (isSignatureMatch || hasPositiveCue) return true;
 
-    // For generic regional charts (`bollywood`, `telugu`, `tamil`, `punjabi`, `malayalam`)
-    // and general collab graph tracks, allow clean tracks.
-    if (category.isRegionalCategory ||
-        origin == 'collab' ||
-        origin == 'chart') {
-      return true;
+    // Regional hubs (`bollywood`, `telugu`, etc.) & Pop accept broad chart/collab mixes;
+    // specialized non-chart genres reject unverified chart/collab tracks cleanly.
+    if (category.isRegionalCategory || category.id == 'pop_global') {
+      return origin == 'collab' || origin == 'chart';
     }
 
     return false;
@@ -631,30 +722,45 @@ class ResolveCategorySongsUseCase {
     required String langHint,
     required List<String> activeLangs,
     required Set<String> signatureArtists,
+    Set<String> recentlyServedIds = const {},
     required TasteMatrixScorer scorer,
     required int rotationSeed,
   }) {
     var base = switch (origin) {
       'editorial_playlist' => 5.5,
-      'ytm_global' => 5.3,
-      'artist_catalog' => 5.2,
+      'ytm_global' => 5.4,
+      'artist_catalog' => 5.3,
       'album' => 4.8,
       'archetype' => 4.4,
-      'collab' => 3.6,
-      'chart' => 3.2,
+      'collab' => 3.4,
+      'chart' => 3.0,
       _ => 2.0,
     };
 
     final tokens = SongIdentity.artistTokens(song.artist);
-    if (tokens.any(signatureArtists.contains)) {
-      base += 6.0;
+    final isSignature = tokens.any(signatureArtists.contains);
+    if (isSignature) {
+      base += 6.5;
     }
 
     final hay = '${song.title} ${song.album} ${song.artist}'.toLowerCase();
     for (final cue in category.positiveGenreCues) {
       if (cue.isNotEmpty && hay.contains(cue.toLowerCase())) {
-        base += 1.5;
+        base += 1.6;
       }
+    }
+
+    // Freshness bonus for 2024-2026 releases; gentle penalty for dated non-signature tracks
+    if (_recentYearRegex.hasMatch('${song.album} ${song.title}')) {
+      base += 2.2;
+    } else if (!isSignature &&
+        _stalePopYearRegex.hasMatch('${song.album} ${song.title}')) {
+      base -= 2.5;
+    }
+
+    // Avoid recycling identical tracks across adjacent category tabs in the same session
+    if (recentlyServedIds.contains(song.id)) {
+      base -= 6.0;
     }
 
     final resolvedLang = _resolveSongLanguage(song, fallback: langHint);
@@ -785,19 +891,25 @@ class ResolveCategorySongsUseCase {
     required AudioRepository audioRepository,
   }) async {
     try {
-      var artistId = CuratedArtistsCatalog.findByName(artistName)?.id ?? '';
+      final normName = _normalizeArtistKey(artistName);
+      var artistId =
+          CuratedArtistsCatalog.findByName(artistName)?.id ??
+          _resolvedArtistIdCache[normName] ??
+          '';
       if (artistId.isEmpty || artistId.contains('_')) {
         final found = await audioRepository
             .searchArtists(artistName, limit: 3)
-            .timeout(const Duration(milliseconds: 3500))
+            .timeout(const Duration(milliseconds: 2600))
             .catchError((_) => const <ArtistModel>[]);
-        final targetKey = _normalizeArtistKey(artistName);
         for (final a in found) {
           final foundKey = _normalizeArtistKey(a.name);
-          if (foundKey == targetKey ||
-              foundKey.contains(targetKey) ||
-              targetKey.contains(foundKey)) {
+          if (foundKey == normName ||
+              foundKey.contains(normName) ||
+              normName.contains(foundKey)) {
             artistId = a.id;
+            if (artistId.isNotEmpty && !artistId.contains('_')) {
+              _resolvedArtistIdCache[normName] = artistId;
+            }
             break;
           }
         }
@@ -805,7 +917,7 @@ class ResolveCategorySongsUseCase {
       if (artistId.isNotEmpty) {
         final details = await audioRepository
             .getArtistDetails(artistId)
-            .timeout(const Duration(milliseconds: 3500));
+            .timeout(const Duration(milliseconds: 2600));
         if (details.topSongs.isNotEmpty) {
           return details.topSongs
               .take(10)

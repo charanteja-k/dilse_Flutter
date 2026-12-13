@@ -555,6 +555,12 @@ class SearchViewModel extends ChangeNotifier {
       }
     }
 
+    final otherCategoryIds = <String>{
+      for (final entry in _categorySongCache.entries)
+        if (entry.key != category.id)
+          for (final s in entry.value.songs) s.id,
+    };
+
     final tracks = await resolveCategorySongsUseCase.execute(
       category: category,
       audioRepository: audioRepository,
@@ -563,6 +569,7 @@ class SearchViewModel extends ChangeNotifier {
       tasteProfile: profile,
       stats: stats,
       likedSongs: liked,
+      recentlyServedIds: otherCategoryIds,
       rotationSeed: rotationSeed,
       targetCount: 35,
     );

@@ -14,17 +14,64 @@ import '../models/song_model.dart';
 import '../models/song_play_stats_model.dart';
 import 'home_catalog_repository.dart';
 
+class _HomeCacheEntry {
+  final Object value;
+  final DateTime expiresAt;
+  const _HomeCacheEntry(this.value, this.expiresAt);
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
+}
+
 class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
+  static const Duration _catalogCacheTtl = Duration(minutes: 3);
+
   final http.Client client;
   final CloudflareEdgeDatasource cloudflareDatasource;
 
   int _albumsLoadCycle = 0;
   final Set<String> _recentlyShownAlbumIds = <String>{};
+  final Map<String, _HomeCacheEntry> _catalogCache = {};
+  final Map<String, Future<dynamic>> _inflightCatalog = {};
 
   HomeCatalogRepositoryImpl({
     required this.client,
     required this.cloudflareDatasource,
   });
+
+  Future<List<T>> _coalesceCatalogList<T>(
+    String key,
+    Future<List<T>> Function() loader,
+  ) {
+    final cached = _catalogCache[key];
+    if (cached != null) {
+      if (!cached.isExpired) {
+        return Future.value(cached.value as List<T>);
+      }
+      _catalogCache.remove(key);
+    }
+    final existing = _inflightCatalog[key];
+    if (existing != null) {
+      return existing.then((v) => v as List<T>);
+    }
+
+    late final Future<List<T>> tracked;
+    tracked = loader()
+        .then((result) {
+          if (result.isNotEmpty) {
+            _catalogCache[key] = _HomeCacheEntry(
+              List<T>.unmodifiable(result),
+              DateTime.now().add(_catalogCacheTtl),
+            );
+          }
+          return result;
+        })
+        .whenComplete(() {
+          if (identical(_inflightCatalog[key], tracked)) {
+            _inflightCatalog.remove(key);
+          }
+        });
+    _inflightCatalog[key] = tracked;
+    return tracked;
+  }
 
   static final RegExp spamAndJunkFilter = RegExp(
     r'(\b(trending(\s+version)?|1\s*min(\s*mix)?|reels?(\s*version)?|viral(\s*version)?|'
@@ -232,10 +279,21 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   Future<List<SongModel>> fetchTopChartSongs({
     String? language,
     int limit = 18,
-  }) async {
+  }) {
     final resolvedLang = (language != null && language.trim().isNotEmpty)
         ? language.trim().toLowerCase()
         : 'english';
+    return _coalesceCatalogList(
+      'charts:$resolvedLang:$limit',
+      () => _fetchTopChartSongsUncached(language: resolvedLang, limit: limit),
+    );
+  }
+
+  Future<List<SongModel>> _fetchTopChartSongsUncached({
+    required String language,
+    int limit = 18,
+  }) async {
+    final resolvedLang = language;
     final isGlobalOrEnglish =
         resolvedLang == 'english' || resolvedLang == 'global';
     final jioLang = resolvedLang == 'global' ? 'english' : resolvedLang;
@@ -709,10 +767,21 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   Future<List<AlbumModel>> fetchFeaturedAlbums({
     String? language,
     int limit = 12,
-  }) async {
+  }) {
     final resolvedLang = (language != null && language.trim().isNotEmpty)
         ? language.trim().toLowerCase()
         : 'english';
+    return _coalesceCatalogList(
+      'feat_alb:$resolvedLang:$limit',
+      () => _fetchFeaturedAlbumsUncached(language: resolvedLang, limit: limit),
+    );
+  }
+
+  Future<List<AlbumModel>> _fetchFeaturedAlbumsUncached({
+    required String language,
+    int limit = 12,
+  }) async {
+    final resolvedLang = language;
     final parsed = <AlbumModel>[];
 
     try {

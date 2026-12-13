@@ -829,5 +829,147 @@ void main() {
         }
       },
     );
+
+    test(
+      'Hip-Hop & Rap skips generic fetchTopChartSongs, blocks Ramayana OST & (Rap Song) clickbait, and keeps unrelated TasteProfile artists out of queries',
+      () async {
+        final hipHop = _byId('hip_hop');
+        const profile = TasteProfile(
+          languages: ['english', 'hindi'],
+          lovedArtists: ['A.R. Rahman', 'DIVINE'],
+        );
+
+        final adaptiveQueries =
+            ResolveCategorySongsUseCase.buildAdaptiveQueries(
+              category: hipHop,
+              activeLanguages: const ['english', 'hindi'],
+              tasteProfile: profile,
+              rotationSeed: 0,
+            ).map((e) => e.query).toList();
+        expect(adaptiveQueries.any((q) => q.contains('A.R. Rahman')), isFalse);
+
+        final trackingHomeRepo = _CategoryFakeHomeCatalogRepo();
+        var chartFetchedCount = 0;
+        final countingHomeRepo = _CountingHomeCatalogRepo(
+          delegate: trackingHomeRepo,
+          onFetchCharts: () => chartFetchedCount++,
+        );
+
+        final repo = _CategoryFakeAudioRepo()
+          ..queryMap = {
+            'Kendrick Lamar Not Like Us HUMBLE': [
+              _song('hh_clean_1', 'Not Like Us', 'Kendrick Lamar'),
+              _song(
+                'hh_clean_2',
+                'luther',
+                'Kendrick Lamar, SZA',
+                album: 'GNX 2024',
+              ),
+              _song(
+                'hh_clickbait',
+                'Sidhu Moose Wala ( Rap Song )',
+                'K King, Sidhu Moose Wala',
+              ),
+              _song(
+                'hh_ost_leak',
+                'Mangal Rang (From "Ramayana")',
+                'A.R. Rahman, Kumar Vishwas',
+              ),
+              _song(
+                'hh_old_fifa',
+                'La La La (Brazil 2014)',
+                'Shakira',
+                album: 'World Cup 2014',
+              ),
+            ],
+          }
+          ..collabSongs = [
+            _song(
+              'collab_ost_junk',
+              'Mangal Rang (From "Ramayana")',
+              'A.R. Rahman',
+            ),
+            _song('collab_pop_junk', 'Kisi Aur Naal', 'Asees Kaur'),
+            _song('collab_hip_valid', 'Kohinoor', 'DIVINE'),
+          ];
+
+        final out = await const ResolveCategorySongsUseCase().execute(
+          category: hipHop,
+          audioRepository: repo,
+          homeCatalogRepository: countingHomeRepo,
+          preferredLanguages: const ['english', 'hindi'],
+          tasteProfile: profile,
+          targetCount: 20,
+        );
+
+        expect(chartFetchedCount, equals(0));
+        final titles = out.map((s) => s.title).toList();
+        expect(titles, containsAll(['Not Like Us', 'luther', 'Kohinoor']));
+        expect(titles, isNot(contains('Sidhu Moose Wala ( Rap Song )')));
+        expect(titles, isNot(contains('Mangal Rang (From "Ramayana")')));
+        expect(titles, isNot(contains('Kisi Aur Naal')));
+      },
+    );
+
+    test(
+      'AudioRepositoryImpl coalesces concurrent searchSongs & serves TTL cache on immediate repeats',
+      () async {
+        var httpCalls = 0;
+        final client = http_testing.MockClient((req) async {
+          httpCalls++;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'c1',
+                'title': 'Not Like Us',
+                'author': 'Kendrick Lamar',
+                'thumbnail': 'https://c.saavncdn.com/1/nlu-150x150.jpg',
+                'durationSeconds': 274,
+              },
+            ]),
+            200,
+          );
+        });
+        final repo = AudioRepositoryImpl(
+          remoteDatasource: CloudflareEdgeDatasourceImpl(client: client),
+        );
+
+        final concurrent = await Future.wait([
+          repo.searchSongs('Kendrick Lamar Not Like Us', limit: 1, page: 1),
+          repo.searchSongs('Kendrick Lamar Not Like Us', limit: 1, page: 1),
+        ]);
+        expect(concurrent[0].first.title, equals('Not Like Us'));
+        expect(concurrent[1].first.title, equals('Not Like Us'));
+        expect(httpCalls, equals(1));
+
+        final cached = await repo.searchSongs(
+          'Kendrick Lamar Not Like Us',
+          limit: 1,
+          page: 1,
+        );
+        expect(cached.first.id, equals('c1'));
+        expect(httpCalls, equals(1));
+      },
+    );
   });
+}
+
+class _CountingHomeCatalogRepo extends _CategoryFakeHomeCatalogRepo {
+  final _CategoryFakeHomeCatalogRepo delegate;
+  final VoidCallback onFetchCharts;
+
+  _CountingHomeCatalogRepo({
+    required this.delegate,
+    required this.onFetchCharts,
+  });
+
+  @override
+  Future<List<SongModel>> fetchTopChartSongs({
+    String? language,
+    int limit = 18,
+  }) {
+    onFetchCharts();
+    return delegate.fetchTopChartSongs(language: language, limit: limit);
+  }
 }

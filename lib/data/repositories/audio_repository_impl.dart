@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:collection';
 import 'package:dilse/core/services/queue_calibrator.dart';
 import 'package:dilse/data/datasources/remote/cloudflare_edge_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
@@ -6,12 +8,70 @@ import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 
+class _CacheEntry {
+  final Object value;
+  final DateTime expiresAt;
+  const _CacheEntry(this.value, this.expiresAt);
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
+}
+
 /// Implementation of AudioRepository.
 /// Follows MVVM tripartite protocol and zero-singleton architecture.
 class AudioRepositoryImpl implements AudioRepository {
+  static const Duration _cacheTtl = Duration(minutes: 4);
+  static const int _maxCacheEntries = 120;
+
   final CloudflareEdgeDatasource remoteDatasource;
+  final LinkedHashMap<String, _CacheEntry> _responseCache = LinkedHashMap();
+  final Map<String, Future<dynamic>> _inflightRequests = {};
 
   AudioRepositoryImpl({required this.remoteDatasource});
+
+  Future<T> _coalesceAndCache<T>(
+    String key,
+    Future<T> Function() loader, {
+    bool Function(T value)? shouldCache,
+  }) {
+    final cached = _responseCache[key];
+    if (cached != null) {
+      if (!cached.isExpired) {
+        // Refresh LRU order
+        _responseCache.remove(key);
+        _responseCache[key] = cached;
+        return Future.value(cached.value as T);
+      }
+      _responseCache.remove(key);
+    }
+
+    final existing = _inflightRequests[key];
+    if (existing != null) {
+      return existing.then((v) => v as T);
+    }
+
+    late final Future<T> tracked;
+    tracked = loader()
+        .then((result) {
+          final cacheable = shouldCache != null ? shouldCache(result) : true;
+          if (cacheable) {
+            if (_responseCache.length >= _maxCacheEntries) {
+              _responseCache.remove(_responseCache.keys.first);
+            }
+            _responseCache[key] = _CacheEntry(
+              result as Object,
+              DateTime.now().add(_cacheTtl),
+            );
+          }
+          return result;
+        })
+        .whenComplete(() {
+          if (identical(_inflightRequests[key], tracked)) {
+            _inflightRequests.remove(key);
+          }
+        });
+
+    _inflightRequests[key] = tracked;
+    return tracked;
+  }
 
   @override
   Future<List<AlbumModel>> searchAlbums(
@@ -19,7 +79,12 @@ class AudioRepositoryImpl implements AudioRepository {
     int limit = 15,
     int page = 1,
   }) {
-    return remoteDatasource.searchAlbums(query, limit: limit, page: page);
+    final key = 'alb:${query.trim().toLowerCase()}:$limit:$page';
+    return _coalesceAndCache(
+      key,
+      () => remoteDatasource.searchAlbums(query, limit: limit, page: page),
+      shouldCache: (v) => v.isNotEmpty,
+    );
   }
 
   @override
@@ -28,11 +93,29 @@ class AudioRepositoryImpl implements AudioRepository {
     int limit = 15,
     int page = 1,
   }) {
-    return remoteDatasource.searchArtists(query, limit: limit, page: page);
+    final key = 'art:${query.trim().toLowerCase()}:$limit:$page';
+    return _coalesceAndCache(
+      key,
+      () => remoteDatasource.searchArtists(query, limit: limit, page: page),
+      shouldCache: (v) => v.isNotEmpty,
+    );
   }
 
   @override
   Future<List<SongModel>> searchSongs(
+    String query, {
+    int limit = 20,
+    int page = 1,
+  }) {
+    final key = 'sng:${query.trim().toLowerCase()}:$limit:$page';
+    return _coalesceAndCache(
+      key,
+      () => _fetchAndDedupSongs(query, limit: limit, page: page),
+      shouldCache: (v) => v.isNotEmpty,
+    );
+  }
+
+  Future<List<SongModel>> _fetchAndDedupSongs(
     String query, {
     int limit = 20,
     int page = 1,
@@ -219,7 +302,12 @@ class AudioRepositoryImpl implements AudioRepository {
 
   @override
   Future<List<SongModel>> getAlbumDetails(String albumId) {
-    return remoteDatasource.getAlbumDetails(albumId);
+    final key = 'alb_det:${albumId.trim()}';
+    return _coalesceAndCache(
+      key,
+      () => remoteDatasource.getAlbumDetails(albumId),
+      shouldCache: (v) => v.isNotEmpty,
+    );
   }
 
   @override
@@ -227,7 +315,12 @@ class AudioRepositoryImpl implements AudioRepository {
     ({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})
   >
   getArtistDetails(String artistId) {
-    return remoteDatasource.getArtistDetails(artistId);
+    final key = 'art_det:${artistId.trim()}';
+    return _coalesceAndCache(
+      key,
+      () => remoteDatasource.getArtistDetails(artistId),
+      shouldCache: (v) => v.topSongs.isNotEmpty || v.topAlbums.isNotEmpty,
+    );
   }
 
   /// Safety-net YouTube Music search (`/ytm/search`) via Cloudflare Edge datasource.
@@ -237,7 +330,12 @@ class AudioRepositoryImpl implements AudioRepository {
   }) {
     final ds = remoteDatasource;
     if (ds is CloudflareEdgeDatasourceImpl) {
-      return ds.searchYtmTracks(query, limit: limit);
+      final key = 'ytm:${query.trim().toLowerCase()}:$limit';
+      return _coalesceAndCache(
+        key,
+        () => ds.searchYtmTracks(query, limit: limit),
+        shouldCache: (v) => v.isNotEmpty,
+      );
     }
     return Future.value(const []);
   }
@@ -250,10 +348,16 @@ class AudioRepositoryImpl implements AudioRepository {
   }) {
     final ds = remoteDatasource;
     if (ds is CloudflareEdgeDatasourceImpl) {
-      return ds.searchEditorialPlaylistTracks(
-        playlistQuery,
-        maxPlaylists: maxPlaylists,
-        limitPerPlaylist: limitPerPlaylist,
+      final key =
+          'ed:${playlistQuery.trim().toLowerCase()}:$maxPlaylists:$limitPerPlaylist';
+      return _coalesceAndCache(
+        key,
+        () => ds.searchEditorialPlaylistTracks(
+          playlistQuery,
+          maxPlaylists: maxPlaylists,
+          limitPerPlaylist: limitPerPlaylist,
+        ),
+        shouldCache: (v) => v.isNotEmpty,
       );
     }
     return Future.value(const []);

@@ -11,6 +11,7 @@ import 'features/artists/data/services/artist_image_resolver.dart';
 import 'features/artists/data/services/artist_personalization_service.dart';
 
 import 'core/theme/app_theme.dart';
+import 'core/theme/theme_transition_overlay.dart';
 import 'data/datasources/local/audio_handler.dart';
 import 'data/datasources/local/audio_stream_buffer_manager.dart';
 import 'data/datasources/local/play_telemetry_datasource.dart';
@@ -457,6 +458,11 @@ class DilseApp extends StatelessWidget {
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
             themeMode: themeVm.themeMode,
+            themeAnimationDuration: Duration.zero,
+            builder: (context, child) => ThemeTransitionOverlay(
+              themeViewModel: themeVm,
+              child: child ?? const SizedBox.shrink(),
+            ),
             home: const DilSeAuthGate(),
           );
         },
