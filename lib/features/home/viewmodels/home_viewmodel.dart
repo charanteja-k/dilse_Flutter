@@ -21,6 +21,7 @@ import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
+import '../../../data/repositories/home_catalog_repository_impl.dart';
 import '../../albums/data/services/album_artwork_resolver.dart';
 import '../../artists/data/services/artist_image_resolver.dart';
 import '../../artists/data/services/artist_personalization_service.dart';
@@ -196,6 +197,8 @@ class HomeViewModel extends ChangeNotifier {
   final Map<String, List<AlbumModel>> _vibeAlbumsCache = {};
   final Map<String, List<ArtistModel>> _vibeArtistsCache = {};
   final Map<int, Set<String>> _assignedMoodTrackIds = {};
+  final Map<int, Set<String>> _assignedMoodAlbumIds = {};
+  String _selectedMoodLanguage = 'all';
 
   HomeViewModel({
     required this.audioRepository,
@@ -441,6 +444,38 @@ class HomeViewModel extends ChangeNotifier {
   List<SongModel> get vibeRadioTracks => List.unmodifiable(_vibeRadioTracks);
   List<AlbumModel> get vibeAlbums => List.unmodifiable(_vibeAlbums);
   List<ArtistModel> get vibeArtists => List.unmodifiable(_vibeArtists);
+  String get selectedMoodLanguage => _selectedMoodLanguage;
+
+  static const List<String> _globalMoodLanguageCatalog = [
+    'english',
+    'hindi',
+    'punjabi',
+    'telugu',
+    'tamil',
+    'malayalam',
+    'kannada',
+    'korean',
+    'spanish',
+    'bengali',
+    'marathi',
+    'japanese',
+  ];
+
+  /// Ordered global + regional languages exposed in the Mood Language Selector.
+  List<String> get availableMoodLanguages {
+    final ordered = <String>['all'];
+    final seen = <String>{'all'};
+    for (final lang in [
+      ..._preferredLanguages,
+      ..._globalMoodLanguageCatalog,
+    ]) {
+      final norm = lang.trim().toLowerCase();
+      if (norm.isEmpty || norm == 'global') continue;
+      if (seen.add(norm)) ordered.add(norm);
+    }
+    return List.unmodifiable(ordered);
+  }
+
   DilSeRadioState? get dilSeRadio => _dilSeRadio;
   ListeningInsightsSnapshot get listeningInsights => _listeningInsights;
   List<MadeForYouCrossoverMix> get madeForYouCrossovers =>
@@ -482,6 +517,7 @@ class HomeViewModel extends ChangeNotifier {
       maxDurationSec: 600,
       tempoProfile: 'low_tempo',
       vocalDensityWeight: 0.55,
+      deezerGenreIds: [132, 85, 113],
       positiveAcousticCues: [
         'acoustic',
         'unplugged',
@@ -520,11 +556,35 @@ class HomeViewModel extends ChangeNotifier {
           'Malayalam Acoustic Melodies Vineeth Sreenivasan',
           'Malayalam Soft Melodies',
         ],
+        'korean': [
+          'Korean Indie Acoustic Ballads IU',
+          'K-Pop Soft R&B Melodies Crush',
+        ],
+        'spanish': [
+          'Latin Acoustic Baladas Pablo Alboran',
+          'Spanish Indie Folk Soft Hits',
+        ],
+        'japanese': [
+          'Japanese City Pop Acoustic Aimyon',
+          'J-Pop Soft Acoustic Melodies',
+        ],
       },
       fallbackEditorialQueries: [
         'Acoustic Indie Folk Melodies',
         'Soft Acoustic Singer Songwriter Hits',
       ],
+      languageAlbumQueries: {
+        'english': ['Folklore Taylor Swift', 'Hozier Unreal Unearth Acoustic'],
+        'hindi': ['Rockstar A R Rahman', 'Yeh Jawaani Hai Deewani Unplugged'],
+        'telugu': ['Sita Ramam', 'Fidaa Telugu', 'Orange Harris Jayaraj'],
+        'tamil': ['96 Govind Vasantha', 'Vinnaithaandi Varuvaayaa'],
+        'punjabi': ['Hidden Gems AP Dhillon', 'MoonChild Era Diljit Dosanjh'],
+        'malayalam': ['Premam Malayalam', 'Hridayam Hesham Abdul Wahab'],
+        'kannada': ['Dia Kannada', 'Mungaru Male'],
+        'korean': ['LILAC IU', 'Palette IU'],
+        'spanish': ['Motomami Acoustic', 'Prometo Pablo Alboran'],
+      },
+      fallbackAlbumQueries: ['Folklore Taylor Swift', 'Norah Jones Indie Folk'],
     ),
     MoodCategory(
       id: 'focus',
@@ -535,6 +595,7 @@ class HomeViewModel extends ChangeNotifier {
       maxDurationSec: 600,
       tempoProfile: 'ambient_instrumental',
       vocalDensityWeight: 0.15,
+      deezerGenreIds: [98, 129, 464],
       positiveAcousticCues: [
         'instrumental',
         'piano',
@@ -584,10 +645,42 @@ class HomeViewModel extends ChangeNotifier {
           'Malayalam Instrumental Flute Violin',
           'Piano Acoustic Score Instrumentals',
         ],
+        'korean': [
+          'Yiruma River Flows In You Piano',
+          'Korean Drama Instrumental OST',
+        ],
+        'spanish': [
+          'Spanish Classical Acoustic Guitar',
+          'Flamenco Acoustic Instrumental',
+        ],
+        'japanese': [
+          'Joe Hisaishi Studio Ghibli Piano',
+          'Ryuichi Sakamoto Ambient Piano',
+        ],
       },
       fallbackEditorialQueries: [
         'Ludovico Einaudi Calm Piano',
         'Hans Zimmer Ambient Instrumental Score',
+      ],
+      languageAlbumQueries: {
+        'english': ['Interstellar Hans Zimmer', 'Islands Ludovico Einaudi'],
+        'hindi': ['Bombay Theme Instrumental', 'Swades Background Score'],
+        'telugu': [
+          'Baahubali Original Score',
+          'Jersey Background Score Anirudh',
+        ],
+        'tamil': ['Roja Instrumental', 'Vikram Original Score'],
+        'punjabi': ['Sitar Flute Meditation', 'Acoustic Instrumental Sessions'],
+        'malayalam': [
+          'Manichitrathazhu Background Score',
+          'Charlie Violin Theme',
+        ],
+        'korean': ['First Love Yiruma Piano'],
+        'japanese': ['Joe Hisaishi Piano Stories'],
+      },
+      fallbackAlbumQueries: [
+        'Islands Ludovico Einaudi',
+        'Interstellar Hans Zimmer',
       ],
     ),
     MoodCategory(
@@ -599,6 +692,7 @@ class HomeViewModel extends ChangeNotifier {
       maxDurationSec: 600,
       tempoProfile: 'high_bpm',
       vocalDensityWeight: 0.85,
+      deezerGenreIds: [116, 106, 152],
       positiveAcousticCues: [
         'mass',
         'anthem',
@@ -647,11 +741,55 @@ class HomeViewModel extends ChangeNotifier {
           'Malayalam High Energy Rhythm Hits',
           'Malayalam Fast Beat Movie Songs',
         ],
+        'korean': [
+          'Stray Kids BTS High Energy Hip Hop',
+          'BLACKPINK ATEEZ Power Anthems',
+        ],
+        'spanish': [
+          'Daddy Yankee Bad Bunny Reggaeton Bass',
+          'Latin Trap High Tempo Hits',
+        ],
+        'japanese': [
+          'YOASOBI Eve Upbeat J-Rock',
+          'Anime High Energy Rock Anthems',
+        ],
       },
       fallbackEditorialQueries: [
         'The Weeknd Dua Lipa Upbeat Pop Hits',
         'Imagine Dragons Kendrick Lamar Power Anthems',
       ],
+      languageAlbumQueries: {
+        'english': [
+          'GNX Kendrick Lamar',
+          'Utopia Travis Scott',
+          'Evolve Imagine Dragons',
+        ],
+        'hindi': [
+          'Lunch Break Seedhe Maut',
+          'Kohinoor Divine',
+          'Sultan Vishal Shekhar',
+        ],
+        'telugu': [
+          'Pushpa 2 The Rule',
+          'RRR Original',
+          'Ala Vaikunthapurramuloo',
+        ],
+        'tamil': [
+          'Leo Anirudh Ravichander',
+          'Jailer Anirudh',
+          'Master Anirudh',
+        ],
+        'punjabi': [
+          'Making Memories Karan Aujla',
+          'Ghost Diljit Dosanjh',
+          'Moosetape',
+        ],
+        'malayalam': ['Aavesham Sushin Shyam', 'Thallumaala Vishnu Vijay'],
+        'kannada': ['KGF Chapter 2', 'Kantara Ajaneesh Loknath'],
+        'korean': ['5-STAR Stray Kids', 'BORN PINK BLACKPINK'],
+        'spanish': ['Un Verano Sin Ti', 'MAÑANA SERÁ BONITO'],
+      },
+      fallbackAlbumQueries: ['GNX Kendrick Lamar', 'Utopia Travis Scott'],
     ),
     MoodCategory(
       id: 'night',
@@ -662,6 +800,7 @@ class HomeViewModel extends ChangeNotifier {
       maxDurationSec: 600,
       tempoProfile: 'nocturnal_mid',
       vocalDensityWeight: 0.65,
+      deezerGenreIds: [165, 85, 144],
       positiveAcousticCues: [
         'r&b',
         'soul',
@@ -702,11 +841,26 @@ class HomeViewModel extends ChangeNotifier {
           'Malayalam Soulful Slow Melodies',
           'Malayalam Rainy Acoustic Love Songs',
         ],
+        'korean': ['DEAN Colde Korean R&B Soul', 'Heize Baekhyun Slow Ballads'],
+        'spanish': ['Kali Uchis Slow Latin R&B', 'C. Tangana Nocturnal Soul'],
+        'japanese': ['Fujii Kaze Synth Soul', 'Miki Matsubara City Pop'],
       },
       fallbackEditorialQueries: [
         'Atmospheric R&B Soulful Melodies',
         'Slow Acoustic Synth Love Songs',
       ],
+      languageAlbumQueries: {
+        'english': ['After Hours The Weeknd', 'Blonde Frank Ocean', 'SOS SZA'],
+        'hindi': ['Aashiqui 2', 'Tamasha A R Rahman', 'Kabir Singh'],
+        'telugu': ['Arjun Reddy', 'Geetha Govindam', 'Dear Comrade'],
+        'tamil': ['Vaaranam Aayiram', '3 Moonu Anirudh'],
+        'punjabi': ['Still Rollin Shubh', 'Two Hearts Never Break The Same'],
+        'malayalam': ['Bangalore Days', 'Kumbalangi Nights Sushin Shyam'],
+        'kannada': ['777 Charlie', 'Sapta Sagaradaache Ello'],
+        'korean': ['130 Mood TRBL DEAN'],
+        'spanish': ['Red Moon In Venus Kali Uchis'],
+      },
+      fallbackAlbumQueries: ['After Hours The Weeknd', 'SOS SZA'],
     ),
     MoodCategory(
       id: 'party',
@@ -717,6 +871,7 @@ class HomeViewModel extends ChangeNotifier {
       maxDurationSec: 600,
       tempoProfile: 'high_dance',
       vocalDensityWeight: 0.9,
+      deezerGenreIds: [113, 106, 197],
       positiveAcousticCues: [
         'dance',
         'club',
@@ -751,11 +906,41 @@ class HomeViewModel extends ChangeNotifier {
         ],
         'kannada': ['Kannada Dance Floor Hits', 'Kannada Club Dance Anthems'],
         'malayalam': ['Malayalam Dance Floor Hits', 'Malayalam Club Grooves'],
+        'korean': ['NewJeans aespa Dance Pop', 'SEVENTEEN Dance Floor Anthems'],
+        'spanish': [
+          'Karol G Feid Reggaeton Fiesta',
+          'Rauw Alejandro Club Hits',
+        ],
+        'japanese': ['Perfume Kyary Dance Pop', 'Creepy Nuts J-Pop Dance Hits'],
       },
       fallbackEditorialQueries: [
         'Dance Pop Electronic Club Anthems',
         'Calvin Harris Dua Lipa Festival House Hits',
       ],
+      languageAlbumQueries: {
+        'english': [
+          'Radical Optimism Dua Lipa',
+          'actual life Fred again',
+          'BRAT Charli xcx',
+        ],
+        'hindi': [
+          'Pathaan Vishal Shekhar',
+          'Stree 2',
+          'International Villager',
+        ],
+        'telugu': ['Guntur Kaaram', 'Tillu Square', 'Sankranthiki Vasthunam'],
+        'tamil': ['Beast Anirudh', 'Vikram Anirudh', 'Jawan Anirudh'],
+        'punjabi': [
+          'Patiala Peg',
+          'Street Dreams Karan Aujla',
+          'G.O.A.T. Diljit',
+        ],
+        'malayalam': ['Romancham Sushin Shyam', 'Aavesham'],
+        'kannada': ['Vikrant Rona', 'Martin Kannada'],
+        'korean': ['Get Up NewJeans', 'Armageddon aespa'],
+        'spanish': ['FERXXOCALIPSIS Feid', 'SATURNO Rauw Alejandro'],
+      },
+      fallbackAlbumQueries: ['BRAT Charli xcx', 'Radical Optimism Dua Lipa'],
     ),
   ];
 
@@ -2740,10 +2925,11 @@ class HomeViewModel extends ChangeNotifier {
     _vibeAlbumsCache.clear();
     _vibeArtistsCache.clear();
     _assignedMoodTrackIds.clear();
+    _assignedMoodAlbumIds.clear();
   }
 
   String _vibeCacheKey(int index, List<String> langs) =>
-      '${index}_${langs.join(',')}';
+      '${index}_${_selectedMoodLanguage}_${langs.join(',')}';
 
   List<SongModel> _selectCollabSeedsForMood({
     required MoodCategory mood,
@@ -2806,6 +2992,26 @@ class HomeViewModel extends ChangeNotifier {
     if (_selectedMoodIndex == index) return;
 
     _selectedMoodIndex = index;
+    await _loadActiveVibe();
+  }
+
+  /// Switches the active Mood Language Filter (`all`, `english`, `hindi`,
+  /// `punjabi`, `telugu`, `tamil`, `malayalam`, etc.) and recalibrates the
+  /// current mood's tracks, albums, and artists live.
+  Future<void> setMoodLanguage(String language) async {
+    final normalized = language.trim().toLowerCase();
+    final next = normalized.isEmpty ? 'all' : normalized;
+    if (_selectedMoodLanguage == next) return;
+    _selectedMoodLanguage = next;
+    if (_selectedMoodIndex == 0) {
+      _safeNotify();
+      return;
+    }
+    await _loadActiveVibe();
+  }
+
+  Future<void> _loadActiveVibe() async {
+    final index = _selectedMoodIndex;
     final currentVibeEpoch = ++_vibeEpoch;
 
     if (index == 0) {
@@ -2848,11 +3054,15 @@ class HomeViewModel extends ChangeNotifier {
       if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
       _preferredLanguages = langs;
 
-      final cacheKey = _vibeCacheKey(index, langs);
+      final effectiveLangs = _selectedMoodLanguage != 'all'
+          ? <String>[_selectedMoodLanguage]
+          : (langs.isNotEmpty ? langs.take(4).toList() : const ['english']);
+
+      final cacheKey = _vibeCacheKey(index, effectiveLangs);
       final cached = _vibeCache[cacheKey];
       if (cached != null) {
         _vibeRadioTracks = cached;
-        _vibeAlbums = _vibeAlbumsCache[cacheKey] ?? _mightLikeAlbums;
+        _vibeAlbums = _vibeAlbumsCache[cacheKey] ?? const [];
         _vibeArtists = _vibeArtistsCache[cacheKey] ?? const [];
         _isLoadingVibe = false;
         _safeNotify();
@@ -2866,9 +3076,7 @@ class HomeViewModel extends ChangeNotifier {
         return;
       }
 
-      final activeLangs = langs.isNotEmpty
-          ? langs.take(4).toList()
-          : const ['english'];
+      final activeLangs = effectiveLangs;
       final activeGenres = [
         ..._tasteProfile.lovedGenres,
         ..._tasteProfile.likedGenres,
@@ -2885,7 +3093,7 @@ class HomeViewModel extends ChangeNotifier {
       final taggedFutures =
           <Future<({String lang, String origin, List<SongModel> songs})>>[];
 
-      // Stage B Sources per active language: /jio/trending + /jio/charts + Acoustic-Intent Editorial/Genre Discovery
+      // Stage B Sources per active language: /jio/trending + /jio/charts + Deezer Genre Charts + Acoustic-Intent Editorial Discovery
       for (var lIdx = 0; lIdx < activeLangs.length; lIdx++) {
         final lang = activeLangs[lIdx];
         final editorialQueries = mood.editorialQueriesFor(lang);
@@ -2911,6 +3119,20 @@ class HomeViewModel extends ChangeNotifier {
                 .catchError((_) => const <SongModel>[])
                 .then((songs) => (lang: lang, origin: 'chart', songs: songs)),
           );
+          if (homeCatalogRepository is HomeCatalogRepositoryImpl) {
+            taggedFutures.add(
+              (homeCatalogRepository as HomeCatalogRepositoryImpl)
+                  .fetchMoodGenreChartTracks(
+                    mood: mood,
+                    language: lang,
+                    limit: 15,
+                  )
+                  .catchError((_) => const <SongModel>[])
+                  .then(
+                    (songs) => (lang: lang, origin: 'editorial', songs: songs),
+                  ),
+            );
+          }
         }
 
         for (final q in editorialQueries.take(queryCap)) {
@@ -2967,6 +3189,10 @@ class HomeViewModel extends ChangeNotifier {
             thumbnailUrl: upgradeThumbnailUrl(rawSong.thumbnailUrl),
           );
           if (!isCleanMoodSong(song)) continue;
+          if (!MoodCategory.isCleanMoodAlbumTitle(song.album) &&
+              song.album.trim().isNotEmpty) {
+            continue;
+          }
           final secs = song.duration.inSeconds;
           if (secs > 0 &&
               (secs < mood.minDurationSec || secs > mood.maxDurationSec)) {
@@ -3023,7 +3249,7 @@ class HomeViewModel extends ChangeNotifier {
         if (activeLangs.contains(lang)) {
           baseScore += 3.5;
         } else if (lang != 'unknown') {
-          baseScore -= 4.0;
+          baseScore -= _selectedMoodLanguage != 'all' ? 8.0 : 4.0;
         }
         if (editorialSongIds.contains(song.id)) baseScore += 2.5;
         if (collabSongIds.contains(song.id)) baseScore += 2.0;
@@ -3081,32 +3307,141 @@ class HomeViewModel extends ChangeNotifier {
       }
       _assignedMoodTrackIds[index] = assignedSet;
 
-      // Build language-balanced Mood Albums & Mood Artists shelves
-      var moodAlbums = _mightLikeAlbums
-          .where(
-            (a) =>
-                a.language.trim().isEmpty ||
-                activeLangs.contains(a.language.trim().toLowerCase()),
-          )
-          .take(8)
-          .toList();
-      if (moodAlbums.isEmpty && homeCatalogRepository != null) {
-        final albumBatches = await Future.wait(
-          activeLangs.map(
-            (l) => homeCatalogRepository!
-                .fetchFeaturedAlbums(language: l, limit: 6)
-                .catchError((_) => const <AlbumModel>[]),
-          ),
-        );
-        moodAlbums = interleaveBalancedAlbums(
-          albumsByLanguage: {
-            for (var i = 0; i < activeLangs.length; i++)
-              activeLangs[i]: albumBatches[i],
-          },
-          activeLanguages: activeLangs,
-          cap: 8,
+      // Build distinct, mood-aligned Albums (never copying _mightLikeAlbums across moods)
+      final moodAlbumFutures =
+          <Future<({String lang, List<AlbumModel> albums})>>[];
+      for (final lang in activeLangs) {
+        if (homeCatalogRepository is HomeCatalogRepositoryImpl) {
+          moodAlbumFutures.add(
+            (homeCatalogRepository as HomeCatalogRepositoryImpl)
+                .fetchMoodAlbums(mood: mood, language: lang, limit: 8)
+                .catchError((_) => const <AlbumModel>[])
+                .then((albs) => (lang: lang, albums: albs)),
+          );
+        }
+        final albumQueries = mood.albumQueriesFor(lang);
+        if (albumQueries.isNotEmpty) {
+          moodAlbumFutures.add(
+            audioRepository
+                .searchAlbums(albumQueries.first, limit: 6)
+                .catchError((_) => const <AlbumModel>[])
+                .then((albs) => (lang: lang, albums: albs)),
+          );
+        }
+      }
+
+      // Source C: Derive studio LPs organically from curated tracks matching this mood
+      final trackAlbumQueries = <({String lang, String query})>[];
+      final seenTrackAlbs = <String>{};
+      for (final track in curated) {
+        final rawAlb = track.album.trim();
+        final rawArt = track.artist
+            .split(RegExp(r'[,&]|feat\.?|ft\.', caseSensitive: false))
+            .first
+            .trim();
+        if (rawAlb.isEmpty ||
+            rawAlb.toLowerCase() == 'dilse' ||
+            !MoodCategory.isCleanMoodAlbumTitle(rawAlb)) {
+          continue;
+        }
+        final k = canonicalDedupKey(rawAlb);
+        if (k.isEmpty || !seenTrackAlbs.add(k)) continue;
+        final tLang =
+            langHints[track.id] ?? QueueCalibrator.inferSongLanguage(track);
+        trackAlbumQueries.add((
+          lang: tLang != 'unknown' ? tLang : activeLangs.first,
+          query: '$rawAlb $rawArt'.trim(),
+        ));
+        if (trackAlbumQueries.length >= 3) break;
+      }
+      for (final tq in trackAlbumQueries) {
+        moodAlbumFutures.add(
+          audioRepository
+              .searchAlbums(tq.query, limit: 3)
+              .catchError((_) => const <AlbumModel>[])
+              .then((albs) => (lang: tq.lang, albums: albs)),
         );
       }
+
+      final albumResults = await Future.wait(moodAlbumFutures);
+      if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
+
+      final otherMoodAlbumKeys = <String>{};
+      _assignedMoodAlbumIds.forEach((moodIdx, keys) {
+        if (moodIdx != index) otherMoodAlbumKeys.addAll(keys);
+      });
+
+      final moodAlbumsByLang = <String, List<AlbumModel>>{
+        for (final l in activeLangs) l: <AlbumModel>[],
+      };
+      final fallbackSharedByLang = <String, List<AlbumModel>>{
+        for (final l in activeLangs) l: <AlbumModel>[],
+      };
+      final seenMoodAlbumKeys = <String>{};
+      for (final batch in albumResults) {
+        final targetLang = moodAlbumsByLang.containsKey(batch.lang)
+            ? batch.lang
+            : activeLangs.first;
+        for (final alb in batch.albums) {
+          if (!MoodCategory.isCleanMoodAlbumTitle(alb.title)) continue;
+          if ((targetLang == 'english' || targetLang == 'global') &&
+              !HomeCatalogRepositoryImpl.isPureEnglishAlbum(alb)) {
+            continue;
+          }
+          final ak = canonicalDedupKey(alb.title);
+          if (ak.isEmpty || !seenMoodAlbumKeys.add(ak)) continue;
+          final normalizedAlb = alb.copyWith(
+            thumbnailUrl: upgradeThumbnailUrl(alb.thumbnailUrl),
+          );
+          if (otherMoodAlbumKeys.contains(ak) ||
+              otherMoodAlbumKeys.contains(normalizedAlb.id)) {
+            fallbackSharedByLang[targetLang]!.add(normalizedAlb);
+          } else {
+            moodAlbumsByLang[targetLang]!.add(normalizedAlb);
+          }
+        }
+      }
+
+      var moodAlbums = interleaveBalancedAlbums(
+        albumsByLanguage: moodAlbumsByLang,
+        activeLanguages: activeLangs,
+        cap: 8,
+      );
+      if (moodAlbums.isEmpty) {
+        moodAlbums = _mightLikeAlbums
+            .where((a) {
+              if (!MoodCategory.isCleanMoodAlbumTitle(a.title)) return false;
+              final ak = canonicalDedupKey(a.title);
+              if (otherMoodAlbumKeys.contains(ak) ||
+                  otherMoodAlbumKeys.contains(a.id)) {
+                return false;
+              }
+              return a.language.trim().isEmpty ||
+                  activeLangs.contains(a.language.trim().toLowerCase());
+            })
+            .take(6)
+            .toList();
+      }
+      if (moodAlbums.isEmpty) {
+        moodAlbums = interleaveBalancedAlbums(
+          albumsByLanguage: fallbackSharedByLang,
+          activeLanguages: activeLangs,
+          cap: 4,
+        );
+      }
+
+      if (albumArtworkResolver != null && moodAlbums.isNotEmpty) {
+        unawaited(
+          albumArtworkResolver!.enrichAlbums(moodAlbums, maxConcurrency: 3),
+        );
+      }
+
+      _assignedMoodAlbumIds[index] = {
+        for (final a in moodAlbums) ...[
+          if (a.id.isNotEmpty) a.id,
+          if (canonicalDedupKey(a.title).isNotEmpty) canonicalDedupKey(a.title),
+        ],
+      };
       if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
 
       final moodArtists = await _resolveRegionalArtists(

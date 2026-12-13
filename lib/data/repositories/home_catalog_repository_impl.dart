@@ -10,6 +10,7 @@ import '../datasources/remote/cloudflare_edge_datasource.dart';
 import '../models/album_model.dart';
 import '../models/artist_model.dart';
 import '../models/dilse_radio_state.dart';
+import '../models/mood_category.dart';
 import '../models/song_model.dart';
 import '../models/song_play_stats_model.dart';
 import 'home_catalog_repository.dart';
@@ -1557,6 +1558,212 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       );
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Fetches real Spotify/Deezer-grade genre-chart tracks aligned to [mood.deezerGenreIds].
+  Future<List<SongModel>> fetchMoodGenreChartTracks({
+    required MoodCategory mood,
+    required String language,
+    int limit = 18,
+  }) async {
+    final normLang = language.trim().toLowerCase();
+    final isGlobalOrEnglish =
+        normLang == 'english' || normLang == 'global' || normLang == 'all';
+    if (!isGlobalOrEnglish || mood.deezerGenreIds.isEmpty) {
+      return const [];
+    }
+
+    return _coalesceCatalogList(
+      'mood_genre:${mood.id}:$normLang:$limit',
+      () async {
+        final genreIds = mood.deezerGenreIds.take(2).toList();
+        final batches = await Future.wait(
+          genreIds.map((gid) => _fetchDeezerGenreTracks(gid, limit: 15)),
+        );
+        final combined = <SongModel>[];
+        final maxLen = batches.fold<int>(0, (m, l) => math.max(m, l.length));
+        for (var i = 0; i < maxLen; i++) {
+          for (final batch in batches) {
+            if (i < batch.length) combined.add(batch[i]);
+          }
+        }
+        final filtered = combined.where((s) {
+          if (!_isPureGlobalEnglishTrack(s)) return false;
+          if (!MoodCategory.isCleanMoodAlbumTitle(s.album)) return false;
+          final secs = s.duration.inSeconds;
+          if (secs > 0 &&
+              (secs < mood.minDurationSec || secs > mood.maxDurationSec)) {
+            return false;
+          }
+          return true;
+        });
+        return _dedupSongs(filtered, limit: limit);
+      },
+    );
+  }
+
+  /// Discovers distinct mood-aligned studio LPs & soundtracks from Deezer genre
+  /// charts and language-specific mood album queries (eliminating cross-mood duplicates).
+  Future<List<AlbumModel>> fetchMoodAlbums({
+    required MoodCategory mood,
+    required String language,
+    int limit = 8,
+  }) async {
+    final normLang = language.trim().toLowerCase().isEmpty
+        ? 'english'
+        : language.trim().toLowerCase();
+    final isGlobalOrEnglish = normLang == 'english' || normLang == 'global';
+
+    final deezerFuture = (isGlobalOrEnglish && mood.deezerGenreIds.isNotEmpty)
+        ? Future.wait(
+            mood.deezerGenreIds
+                .take(2)
+                .map((gid) => _fetchDeezerGenreAlbums(gid, limit: 8)),
+          )
+        : Future.value(const <List<AlbumModel>>[]);
+
+    final queries = mood.albumQueriesFor(normLang).take(2).toList();
+    final searchFuture = Future.wait(
+      queries.map(
+        (q) => cloudflareDatasource
+            .searchAlbums(q, limit: 6)
+            .catchError((_) => const <AlbumModel>[]),
+      ),
+    );
+
+    final results = await Future.wait([deezerFuture, searchFuture]);
+    final genreBatches = results[0];
+    final searchBatches = results[1];
+
+    final pool = <AlbumModel>[];
+    for (final b in searchBatches) {
+      pool.addAll(b);
+    }
+    for (final b in genreBatches) {
+      pool.addAll(b);
+    }
+
+    final clean = pool.where((a) {
+      if (!MoodCategory.isCleanMoodAlbumTitle(a.title)) return false;
+      if (isGlobalOrEnglish) return isPureEnglishAlbum(a);
+      if (_indianRegionalLanguages.contains(normLang)) {
+        return _matchesRequestedRegionalAlbum(a, normLang);
+      }
+      return true;
+    });
+
+    return _filterAndDedupAlbums(
+      clean,
+      limit: limit,
+      excludePre2018Compilations: true,
+    );
+  }
+
+  Future<List<SongModel>> _fetchDeezerGenreTracks(
+    int genreId, {
+    int limit = 15,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://api.deezer.com/chart/$genreId/tracks?limit=$limit',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map || decoded['data'] is! List) return const [];
+      final out = <SongModel>[];
+      for (final item in (decoded['data'] as List)) {
+        if (item is! Map) continue;
+        final title = _cleanHtml((item['title'] ?? '').toString()).trim();
+        final artistMap = item['artist'] is Map
+            ? Map<String, dynamic>.from(item['artist'] as Map)
+            : const <String, dynamic>{};
+        final albumMap = item['album'] is Map
+            ? Map<String, dynamic>.from(item['album'] as Map)
+            : const <String, dynamic>{};
+        final artist = _cleanHtml((artistMap['name'] ?? '').toString()).trim();
+        final album = _cleanHtml((albumMap['title'] ?? '').toString()).trim();
+        final rawCover =
+            (albumMap['cover_xl'] ??
+                    albumMap['cover_big'] ??
+                    albumMap['cover_medium'] ??
+                    '')
+                .toString();
+        final thumb = ImageUtils.toHighResUrl(rawCover);
+        final durSec = int.tryParse((item['duration'] ?? '0').toString()) ?? 0;
+        final id = (item['id'] ?? '').toString();
+        if (title.isEmpty ||
+            artist.isEmpty ||
+            spamAndJunkFilter.hasMatch(title)) {
+          continue;
+        }
+        out.add(
+          SongModel(
+            id: id.isNotEmpty ? 'deezer_g${genreId}_$id' : 'deezer_g$genreId',
+            title: title,
+            artist: artist,
+            album: album,
+            thumbnailUrl: thumb,
+            streamUrl: '',
+            duration: Duration(seconds: durSec > 0 ? durSec : 180),
+            source: 'deezer_genre',
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<AlbumModel>> _fetchDeezerGenreAlbums(
+    int genreId, {
+    int limit = 8,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://api.deezer.com/chart/$genreId/albums?limit=$limit',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map || decoded['data'] is! List) return const [];
+      final out = <AlbumModel>[];
+      for (final item in (decoded['data'] as List)) {
+        if (item is! Map) continue;
+        final title = _cleanHtml((item['title'] ?? '').toString()).trim();
+        final artistMap = item['artist'] is Map
+            ? Map<String, dynamic>.from(item['artist'] as Map)
+            : const <String, dynamic>{};
+        final artist = _cleanHtml((artistMap['name'] ?? '').toString()).trim();
+        final rawCover =
+            (item['cover_xl'] ??
+                    item['cover_big'] ??
+                    item['cover_medium'] ??
+                    '')
+                .toString();
+        final artwork = ImageUtils.toHighResUrl(rawCover);
+        final id = (item['id'] ?? '').toString();
+        if (title.isEmpty || artist.isEmpty || artwork.isEmpty) continue;
+        out.add(
+          AlbumModel(
+            id: id.isNotEmpty
+                ? 'deezer_alb_$id'
+                : 'deezer_alb_g${genreId}_${out.length}',
+            title: title,
+            subtitle: artist,
+            artist: artist,
+            year: '',
+            language: 'english',
+            thumbnailUrl: artwork,
+            songCount: 10,
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
     }
   }
 }

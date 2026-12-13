@@ -218,6 +218,34 @@ class ApiEndpoints {
     return Uri.parse('$cleanBase/dilse/radio?offset=$offset&limit=$limit');
   }
 
+  /// Cloudflare Edge CORS-safe JioSaavn artist portrait proxy (`GET /jio/artists`).
+  static Uri jioArtistsProxyUri({
+    required String query,
+    int limit = 10,
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse(
+      '$cleanBase/jio/artists?q=${Uri.encodeComponent(query)}&limit=$limit',
+    );
+  }
+
+  /// Cloudflare Edge CORS-safe Deezer artist portrait proxy (`GET /deezer/artist`).
+  static Uri deezerArtistProxyUri({
+    required String query,
+    int limit = 8,
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse(
+      '$cleanBase/deezer/artist?q=${Uri.encodeComponent(query)}&limit=$limit',
+    );
+  }
+
   /// GitHub REST API endpoint for the latest published release.
   static Uri githubLatestReleaseUri({
     required String owner,

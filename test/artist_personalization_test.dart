@@ -5,6 +5,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dilse/data/datasources/local/play_telemetry_datasource.dart';
 import 'package:dilse/data/datasources/local/storage_datasource.dart';
+import 'package:dilse/data/datasources/remote/cloudflare_edge_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/playback_resume_snapshot.dart';
@@ -532,6 +533,57 @@ void main() {
         expect(jioDirectCalled, isFalse);
         expect(saiUrl, contains('mzstatic.com'));
         expect(smUrl, contains('upload.wikimedia.org'));
+      },
+    );
+
+    test(
+      'CloudflareEdgeDatasourceImpl.searchArtists parses /jio/artists and /deezer/artist CORS proxy routes and degrades cleanly on 404',
+      () async {
+        final mockClient = MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/jio/artists')) {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'id': 'jio_sm_1',
+                    'name': 'Seedhe Maut',
+                    'role': 'Hip Hop Duo',
+                    'thumbnailUrl':
+                        'https://c.saavncdn.com/artists/Seedhe_Maut_150x150.jpg',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (path.endsWith('/deezer/artist')) {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'id': 'deezer_art_77',
+                    'name': 'Fred again..',
+                    'role': 'Artist',
+                    'thumbnailUrl':
+                        'https://cdn-images.dzcdn.net/images/artist/fred/500x500-000000-80-0-0.jpg',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('Not found', 404);
+        });
+
+        final edge = CloudflareEdgeDatasourceImpl(client: mockClient);
+        final artists = await edge.searchArtists('Seedhe Maut', limit: 8);
+        expect(artists.any((a) => a.name == 'Seedhe Maut'), isTrue);
+        expect(
+          artists.firstWhere((a) => a.name == 'Seedhe Maut').thumbnailUrl,
+          contains('500x500'),
+        );
+        expect(artists.any((a) => a.name == 'Fred again..'), isTrue);
       },
     );
   });

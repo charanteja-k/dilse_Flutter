@@ -929,17 +929,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           0,
           homeVm.moodCategories.length - 1,
         )];
-    if (homeVm.isLoadingVibe) {
-      return Padding(
-        padding: EdgeInsets.symmetric(vertical: context.spacing.xl),
-        child: Center(
-          child: CircularProgressIndicator(
-            color: context.colors.textPrimary,
-            strokeWidth: context.spacing.xxs,
-          ),
-        ),
-      );
-    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -960,7 +949,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
               ),
-              if (homeVm.vibeRadioTracks.isNotEmpty)
+              if (homeVm.vibeRadioTracks.isNotEmpty && !homeVm.isLoadingVibe)
                 GestureDetector(
                   onTap: () {
                     HapticFeedback.lightImpact();
@@ -990,7 +979,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ),
         SizedBox(height: context.spacing.sm),
-        if (homeVm.vibeRadioTracks.isEmpty)
+        _buildMoodLanguageSelector(context, homeVm),
+        SizedBox(height: context.spacing.sm),
+        if (homeVm.isLoadingVibe)
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: context.spacing.xl),
+            child: Center(
+              child: CircularProgressIndicator(
+                color: context.colors.textPrimary,
+                strokeWidth: context.spacing.xxs,
+              ),
+            ),
+          )
+        else if (homeVm.vibeRadioTracks.isEmpty)
           Padding(
             padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
             child: Container(
@@ -1030,7 +1031,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             context,
             homeVm.vibeRadioTracks,
             controller: _vibePageController,
-            pageKey: ValueKey('vibe_carousel_${homeVm.selectedMoodIndex}'),
+            pageKey: ValueKey(
+              'vibe_carousel_${homeVm.selectedMoodIndex}_${homeVm.selectedMoodLanguage}',
+            ),
             artworkSize: 52.0,
             artworkRadius: 10.0,
           ),
@@ -1056,6 +1059,65 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ],
         ],
       ],
+    );
+  }
+
+  Widget _buildMoodLanguageSelector(
+    BuildContext context,
+    HomeViewModel homeVm,
+  ) {
+    final languages = homeVm.availableMoodLanguages;
+    return SizedBox(
+      height: 32,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+        itemCount: languages.length,
+        separatorBuilder: (_, _) => SizedBox(width: context.spacing.xs),
+        itemBuilder: (context, idx) {
+          final lang = languages[idx];
+          final isSelected = homeVm.selectedMoodLanguage == lang;
+          final label = lang == 'all'
+              ? 'All Languages'
+              : ListeningInsightsCalculator.displayLanguage(lang);
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              homeVm.setMoodLanguage(lang);
+              if (_vibePageController.hasClients) {
+                _vibePageController.jumpToPage(0);
+              }
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? context.colors.textPrimary
+                    : context.colors.cardDarkSurface,
+                borderRadius: context.radius.asBorderRadiusFull,
+                border: Border.all(
+                  color: isSelected
+                      ? context.colors.textPrimary
+                      : context.colors.solidMatteBorder,
+                  width: context.sizes.borderThin,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                label,
+                style: context.typography.captionMuted.copyWith(
+                  color: isSelected
+                      ? context.colors.oledBackground
+                      : context.colors.textSecondary,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 

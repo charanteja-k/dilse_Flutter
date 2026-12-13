@@ -207,6 +207,19 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     final jioFuture = kIsWeb
         ? Future.value(const <ArtistModel>[])
         : _fetchJioSaavnArtists(clean, limit: limit, page: page);
+    final edgeJioProxyFuture = page == 1
+        ? _fetchProxyArtists(
+            ApiEndpoints.jioArtistsProxyUri(query: clean, limit: limit),
+          )
+        : Future.value(const <ArtistModel>[]);
+    final edgeDeezerProxyFuture = page == 1
+        ? _fetchProxyArtists(
+            ApiEndpoints.deezerArtistProxyUri(
+              query: clean,
+              limit: math.min(limit, 8),
+            ),
+          )
+        : Future.value(const <ArtistModel>[]);
     final deezerFuture = (page == 1 && !kIsWeb)
         ? _fetchDeezerArtists(clean, limit: math.min(limit, 8))
         : Future.value(const <ArtistModel>[]);
@@ -219,6 +232,8 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
 
     final combined = await Future.wait([
       jioFuture,
+      edgeJioProxyFuture,
+      edgeDeezerProxyFuture,
       deezerFuture,
       itunesFuture,
       edgeTrackFuture,
@@ -229,6 +244,8 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
       ...combined[1],
       ...combined[2],
       ...combined[3],
+      ...combined[4],
+      ...combined[5],
     ];
     if (merged.isEmpty) return const [];
 
@@ -273,6 +290,28 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
       }
     }
     return byKey.values.take(limit).toList();
+  }
+
+  Future<List<ArtistModel>> _fetchProxyArtists(Uri uri) async {
+    try {
+      final response = await client
+          .get(uri)
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode != 200) return const [];
+      final decoded = jsonDecode(response.body);
+      final rawList = decoded is List
+          ? decoded
+          : (decoded is Map && decoded['results'] is List
+                ? decoded['results'] as List
+                : const []);
+      return rawList
+          .whereType<Map>()
+          .map((item) => ArtistModel.fromJson(Map<String, dynamic>.from(item)))
+          .where((a) => a.name.trim().isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<List<ArtistModel>> _fetchJioSaavnArtists(

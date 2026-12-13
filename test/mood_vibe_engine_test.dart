@@ -185,6 +185,7 @@ class _ConfigurableAudioRepository implements AudioRepository {
   onGenerateAlgorithmicQueue;
   Future<SongModel?> Function(String title, String? artist)?
   onResolveSingleTrack;
+  Future<List<AlbumModel>> Function(String query, int limit)? onSearchAlbums;
 
   final List<String> searchQueries = [];
 
@@ -236,7 +237,12 @@ class _ConfigurableAudioRepository implements AudioRepository {
     String query, {
     int limit = 15,
     int page = 1,
-  }) async => const [];
+  }) async {
+    if (onSearchAlbums != null) {
+      return onSearchAlbums!(query, limit);
+    }
+    return const [];
+  }
 
   @override
   Future<List<ArtistModel>> searchArtists(
@@ -2540,6 +2546,284 @@ void main() {
         expect(stubAudio.albumSearches, isNotEmpty);
         expect(detailVm.tracks, isNotEmpty);
         detailVm.dispose();
+      },
+    );
+
+    test(
+      'Distinct Mood Albums never copy seasonal _mightLikeAlbums across moods and support interactive Mood Language Selector',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final audio = _ConfigurableAudioRepository()
+          ..onSearchSongs = (query, limit) async {
+            final ql = query.toLowerCase();
+            if (ql.contains('punjabi')) {
+              return [
+                const SongModel(
+                  id: 'pa_w_1',
+                  title: 'Softly',
+                  artist: 'Karan Aujla',
+                  album: 'Making Memories',
+                  thumbnailUrl: 'https://c.saavncdn.com/11/mm_500x500.jpg',
+                  streamUrl: '',
+                  duration: Duration(minutes: 3),
+                ),
+                const SongModel(
+                  id: 'pa_w_2',
+                  title: 'Born to Shine',
+                  artist: 'Diljit Dosanjh',
+                  album: 'G.O.A.T.',
+                  thumbnailUrl: 'https://c.saavncdn.com/12/goat_500x500.jpg',
+                  streamUrl: '',
+                  duration: Duration(minutes: 3, seconds: 20),
+                ),
+              ];
+            }
+            if (ql.contains('kendrick') || ql.contains('weeknd')) {
+              return [
+                const SongModel(
+                  id: 'en_w_1',
+                  title: 'Blinding Lights',
+                  artist: 'The Weeknd',
+                  album: 'After Hours',
+                  thumbnailUrl: 'https://c.saavncdn.com/21/ah_500x500.jpg',
+                  streamUrl: '',
+                  duration: Duration(minutes: 3, seconds: 20),
+                ),
+              ];
+            }
+            return [
+              const SongModel(
+                id: 'en_c_1',
+                title: 'Cardigan',
+                artist: 'Taylor Swift',
+                album: 'Folklore',
+                thumbnailUrl: 'https://c.saavncdn.com/31/fl_500x500.jpg',
+                streamUrl: '',
+                duration: Duration(minutes: 3, seconds: 59),
+              ),
+            ];
+          }
+          ..onSearchAlbums = (query, limit) async {
+            final ql = query.toLowerCase();
+            if (ql.contains('making memories') ||
+                ql.contains('karan aujla') ||
+                ql.contains('punjabi')) {
+              return const [
+                AlbumModel(
+                  id: 'pa_alb_1',
+                  title: 'Making Memories',
+                  subtitle: 'Karan Aujla',
+                  artist: 'Karan Aujla',
+                  year: '2023',
+                  language: 'punjabi',
+                  thumbnailUrl: 'https://c.saavncdn.com/11/mm_500x500.jpg',
+                  songCount: 9,
+                ),
+              ];
+            }
+            if (ql.contains('gnx') ||
+                ql.contains('kendrick') ||
+                ql.contains('after hours')) {
+              return const [
+                AlbumModel(
+                  id: 'wk_alb_1',
+                  title: 'GNX',
+                  subtitle: 'Kendrick Lamar',
+                  artist: 'Kendrick Lamar',
+                  year: '2024',
+                  language: 'english',
+                  thumbnailUrl: 'https://c.saavncdn.com/22/gnx_500x500.jpg',
+                  songCount: 12,
+                ),
+              ];
+            }
+            if (ql.contains('folklore') || ql.contains('hozier')) {
+              return const [
+                AlbumModel(
+                  id: 'ch_alb_1',
+                  title: 'Folklore',
+                  subtitle: 'Taylor Swift',
+                  artist: 'Taylor Swift',
+                  year: '2020',
+                  language: 'english',
+                  thumbnailUrl: 'https://c.saavncdn.com/31/fl_500x500.jpg',
+                  songCount: 16,
+                ),
+              ];
+            }
+            return const [];
+          };
+
+        final catalog = _ConfigurableCatalogRepository();
+        catalog.onFetchTopChartSongs = (lang, limit) async => [
+          const SongModel(
+            id: 'cht_1',
+            title: 'Die With A Smile',
+            artist: 'Lady Gaga, Bruno Mars',
+            album: 'Mayhem',
+            thumbnailUrl: 'https://c.saavncdn.com/40/dwas_500x500.jpg',
+            streamUrl: '',
+            duration: Duration(minutes: 4),
+          ),
+        ];
+        catalog.onFetchFeaturedAlbums = (lang, limit) async => const [
+          AlbumModel(
+            id: 'xmas_home_1',
+            title: 'Christmas (Deluxe Special Edition)',
+            subtitle: 'Michael Buble',
+            artist: 'Michael Buble',
+            year: '2011',
+            language: 'english',
+            thumbnailUrl: 'https://c.saavncdn.com/99/xmas_500x500.jpg',
+            songCount: 18,
+          ),
+          AlbumModel(
+            id: 'xmas_home_2',
+            title: 'A Charlie Brown Christmas',
+            subtitle: 'Vince Guaraldi Trio',
+            artist: 'Vince Guaraldi Trio',
+            year: '1965',
+            language: 'english',
+            thumbnailUrl: 'https://c.saavncdn.com/98/cb_500x500.jpg',
+            songCount: 14,
+          ),
+        ];
+
+        final vm = HomeViewModel(
+          audioRepository: audio,
+          homeCatalogRepository: catalog,
+          storageDatasource: _StubStorageDatasource(),
+          telemetryDatasource: _StubTelemetryDatasource(),
+        );
+        addTearDown(vm.dispose);
+
+        await vm.setPreferredLanguages(const ['english']);
+        await vm.loadHomeFeed();
+
+        expect(
+          vm.availableMoodLanguages,
+          containsAll([
+            'all',
+            'english',
+            'hindi',
+            'punjabi',
+            'telugu',
+            'tamil',
+            'malayalam',
+          ]),
+        );
+
+        final workoutIdx = vm.moodCategories.indexWhere(
+          (m) => m.id == 'workout',
+        );
+        final chillIdx = vm.moodCategories.indexWhere((m) => m.id == 'chill');
+
+        await vm.selectMood(workoutIdx);
+        final workoutAlbIds = vm.vibeAlbums.map((a) => a.id).toSet();
+        expect(workoutAlbIds, isNot(contains('xmas_home_1')));
+        expect(workoutAlbIds, isNot(contains('xmas_home_2')));
+        expect(workoutAlbIds, contains('wk_alb_1'));
+
+        await vm.selectMood(chillIdx);
+        final chillAlbIds = vm.vibeAlbums.map((a) => a.id).toSet();
+        expect(chillAlbIds, isNot(contains('xmas_home_1')));
+        expect(chillAlbIds, contains('ch_alb_1'));
+        expect(chillAlbIds.intersection(workoutAlbIds), isEmpty);
+
+        // Switch Mood Language Selector inside Chill/Workout -> recalibrates live
+        await vm.selectMood(workoutIdx);
+        await vm.setMoodLanguage('punjabi');
+        expect(vm.selectedMoodLanguage, equals('punjabi'));
+        expect(vm.vibeAlbums.map((a) => a.title), contains('Making Memories'));
+        expect(vm.vibeRadioTracks.map((s) => s.id), contains('pa_w_1'));
+      },
+    );
+
+    test(
+      'HomeCatalogRepositoryImpl.fetchMoodAlbums & fetchMoodGenreChartTracks blend Deezer genre charts while purging holiday spam',
+      () async {
+        final mockClient = MockClient((request) async {
+          final host = request.url.host;
+          final path = request.url.path;
+          if (host == 'api.deezer.com' && path.contains('/chart/116/tracks')) {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': 3001,
+                    'title': 'squabble up',
+                    'duration': 157,
+                    'artist': {'name': 'Kendrick Lamar'},
+                    'album': {
+                      'title': 'GNX',
+                      'cover_xl':
+                          'https://cdn-images.dzcdn.net/images/cover/gnx/1000x1000.jpg',
+                    },
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (host == 'api.deezer.com' && path.contains('/chart/116/albums')) {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': 4001,
+                    'title': 'GNX',
+                    'artist': {'name': 'Kendrick Lamar'},
+                    'cover_xl':
+                        'https://cdn-images.dzcdn.net/images/cover/gnx/1000x1000.jpg',
+                  },
+                  {
+                    'id': 4002,
+                    'title': 'Christmas Hip-Hop Party',
+                    'artist': {'name': 'Holiday DJ'},
+                    'cover_xl':
+                        'https://cdn-images.dzcdn.net/images/cover/xmas/1000x1000.jpg',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('[]', 200);
+        });
+
+        final catalogRepo = HomeCatalogRepositoryImpl(
+          client: mockClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: mockClient,
+          ),
+        );
+        const workoutMood = MoodCategory(
+          id: 'workout',
+          label: 'Workout',
+          description: 'Power',
+          deezerGenreIds: [116, 106],
+          languageAlbumQueries: {
+            'english': ['GNX Kendrick Lamar'],
+          },
+        );
+
+        final tracks = await catalogRepo.fetchMoodGenreChartTracks(
+          mood: workoutMood,
+          language: 'english',
+          limit: 10,
+        );
+        expect(tracks.map((s) => s.title), contains('squabble up'));
+
+        final albums = await catalogRepo.fetchMoodAlbums(
+          mood: workoutMood,
+          language: 'english',
+          limit: 6,
+        );
+        expect(albums.map((a) => a.title), contains('GNX'));
+        expect(
+          albums.map((a) => a.title),
+          isNot(contains('Christmas Hip-Hop Party')),
+        );
       },
     );
   });
