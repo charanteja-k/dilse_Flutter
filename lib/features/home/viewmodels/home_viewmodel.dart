@@ -166,7 +166,13 @@ class HomeViewModel extends ChangeNotifier {
   List<SongModel> _heroQueue = [];
   String _heroSubtitle = 'Curated from your listening taste';
   List<SongModel> _topChartsIndia = [];
+  List<SongModel> _globalTopCharts = [];
+  List<SongModel> _regionalTopCharts = [];
+  int _chartScopeIndex =
+      0; // 0 = All Languages, 1 = Global English, 2 = Regional
   List<AlbumModel> _mightLikeAlbums = [];
+  List<AlbumModel> _globalAlbums = [];
+  List<AlbumModel> _regionalAlbums = [];
   List<ArtistModel> _frequentArtists = [];
   List<SongModel> _vibeRadioTracks = [];
   List<AlbumModel> _vibeAlbums = [];
@@ -374,7 +380,61 @@ class HomeViewModel extends ChangeNotifier {
       _heroQueue.isNotEmpty ? _heroQueue.first : null;
   String get heroSubtitle => _heroSubtitle;
   List<SongModel> get topChartsIndia => List.unmodifiable(_topChartsIndia);
+  List<SongModel> get globalTopCharts => List.unmodifiable(_globalTopCharts);
+  List<SongModel> get regionalTopCharts =>
+      List.unmodifiable(_regionalTopCharts);
+  int get chartScopeIndex => _chartScopeIndex;
+  bool get hasRegionalAndGlobalChartsSplit =>
+      _globalTopCharts.isNotEmpty && _regionalTopCharts.isNotEmpty;
+  List<SongModel> get activeChartTracks {
+    if (_chartScopeIndex == 1 && _globalTopCharts.isNotEmpty) {
+      return List.unmodifiable(_globalTopCharts);
+    }
+    if (_chartScopeIndex == 2 && _regionalTopCharts.isNotEmpty) {
+      return List.unmodifiable(_regionalTopCharts);
+    }
+    return List.unmodifiable(_topChartsIndia);
+  }
+
+  String get regionalSectionLabel {
+    final regional = _preferredLanguages
+        .map((l) => l.trim().toLowerCase())
+        .where(_isRegionalLanguage)
+        .map(ListeningInsightsCalculator.displayLanguage)
+        .toList();
+    if (regional.isNotEmpty) {
+      return regional.take(2).join(' & ');
+    }
+    return activeCity.id != 'global' ? activeCity.name : 'Regional';
+  }
+
+  String get activeChartSubtitle {
+    if (_chartScopeIndex == 1 && _globalTopCharts.isNotEmpty) {
+      return 'Worldwide & English hits adapted to your taste';
+    }
+    if (_chartScopeIndex == 2 && _regionalTopCharts.isNotEmpty) {
+      return 'Curated for ${activeCity.name} ($regionalSectionLabel)';
+    }
+    if (hasRegionalAndGlobalChartsSplit) {
+      return 'Global Pop & ${activeCity.name} ($regionalSectionLabel) • Daily charts';
+    }
+    return _preferredLanguages.isNotEmpty
+        ? 'Updated daily for ${_preferredLanguages.take(2).map(ListeningInsightsCalculator.displayLanguage).join(' & ')}'
+        : 'Updated daily worldwide';
+  }
+
+  void setChartScopeIndex(int index) {
+    final next = index.clamp(0, 2);
+    if (_chartScopeIndex == next) return;
+    _chartScopeIndex = next;
+    _safeNotify();
+  }
+
   List<AlbumModel> get mightLikeAlbums => List.unmodifiable(_mightLikeAlbums);
+  List<AlbumModel> get globalAlbums => List.unmodifiable(_globalAlbums);
+  List<AlbumModel> get regionalAlbums => List.unmodifiable(_regionalAlbums);
+  bool get hasRegionalAndGlobalAlbumsSplit =>
+      _globalAlbums.isNotEmpty && _regionalAlbums.isNotEmpty;
   List<ArtistModel> get frequentArtists => List.unmodifiable(_frequentArtists);
   List<SongModel> get vibeRadioTracks => List.unmodifiable(_vibeRadioTracks);
   List<AlbumModel> get vibeAlbums => List.unmodifiable(_vibeAlbums);
@@ -1144,11 +1204,32 @@ class HomeViewModel extends ChangeNotifier {
         likedSongs: likedSongs,
         charts: _topChartsIndia,
       );
+      _globalAlbums = _seedAlbumArtworkFromTracks(
+        _globalAlbums,
+        stats: allStats,
+        likedSongs: likedSongs,
+        charts: _globalTopCharts.isNotEmpty
+            ? _globalTopCharts
+            : _topChartsIndia,
+      );
+      _regionalAlbums = _seedAlbumArtworkFromTracks(
+        _regionalAlbums,
+        stats: allStats,
+        likedSongs: likedSongs,
+        charts: _regionalTopCharts.isNotEmpty
+            ? _regionalTopCharts
+            : _topChartsIndia,
+      );
+      final allToEnrich = <AlbumModel>[
+        ..._mightLikeAlbums,
+        ..._globalAlbums,
+        ..._regionalAlbums,
+      ];
       if (albumArtworkResolver != null &&
-          _mightLikeAlbums.any(
+          allToEnrich.any(
             (a) => albumArtworkResolver!.getCachedOrSanitized(a).isEmpty,
           )) {
-        unawaited(albumArtworkResolver!.enrichAlbums(_mightLikeAlbums));
+        unawaited(albumArtworkResolver!.enrichAlbums(allToEnrich));
       }
       final warmArtists = remote[5] as List<ArtistModel>;
       _frequentArtists = await _resolveRegionalArtists(
@@ -1299,6 +1380,7 @@ class HomeViewModel extends ChangeNotifier {
       audioRepository: audioRepository,
       homeCatalogRepository: homeCatalogRepository,
       insights: _listeningInsights,
+      activeCityName: activeCity.name,
       now: now,
     );
     if (_isDisposed || epoch != _crossoverEpoch) return;
@@ -1896,11 +1978,46 @@ class HomeViewModel extends ChangeNotifier {
     return out;
   }
 
+  static const Set<String> _regionalLanguageSet = {
+    'hindi',
+    'telugu',
+    'tamil',
+    'punjabi',
+    'malayalam',
+    'kannada',
+    'bengali',
+    'marathi',
+    'gujarati',
+    'bhojpuri',
+  };
+
+  static bool _isRegionalLanguage(String lang) =>
+      _regionalLanguageSet.contains(lang.trim().toLowerCase());
+
+  static bool _isGlobalEnglishAlbum(AlbumModel a) {
+    final lang = a.language.trim().toLowerCase();
+    if (_isRegionalLanguage(lang)) return false;
+    final meta = '${a.title} ${a.artist} ${a.subtitle}';
+    if (RegExp(r'[\u0900-\u0D7F]').hasMatch(meta)) return false;
+    if (RegExp(
+      r'\b(hindi|india|bollywood|telugu|tollywood|tamil|kollywood|punjabi|malayalam|kannada|bhojpuri|marathi|bengali|gujarati)\b',
+      caseSensitive: false,
+    ).hasMatch(meta)) {
+      return false;
+    }
+    if (RegExp(r'\bfrom\s+"[^"]+"\b', caseSensitive: false).hasMatch(a.title)) {
+      return false;
+    }
+    return true;
+  }
+
   Future<List<SongModel>> _fetchRegionalTopCharts({
     required List<String> languages,
     required List<SongPlayStatsModel> stats,
     required List<SongModel> likedSongs,
   }) async {
+    _globalTopCharts = const [];
+    _regionalTopCharts = const [];
     final scorer = TasteMatrixScorer(
       stats: stats,
       likedSongs: likedSongs,
@@ -1929,7 +2046,13 @@ class HomeViewModel extends ChangeNotifier {
         final raw = await audioRepository
             .searchSongs(query, limit: 18)
             .catchError((_) => const <SongModel>[]);
-        return scorer.rankAndSequenceSingle(raw, limit: 18);
+        final rankedSingle = scorer.rankAndSequenceSingle(raw, limit: 18);
+        if (primary == 'english' || primary == 'global') {
+          _globalTopCharts = rankedSingle;
+        } else {
+          _regionalTopCharts = rankedSingle;
+        }
+        return rankedSingle;
       }
       final batches = await Future.wait(
         activeLangs.map(
@@ -1946,21 +2069,34 @@ class HomeViewModel extends ChangeNotifier {
         ),
       );
       final deduped = <SongModel>[];
+      final globalPool = <SongModel>[];
+      final regionalPool = <SongModel>[];
       final hints = <String, String>{};
       for (var i = 0; i < activeLangs.length; i++) {
+        final batchLang = activeLangs[i];
         for (final raw in batches[i]) {
           final song = raw.copyWith(
             thumbnailUrl: upgradeThumbnailUrl(raw.thumbnailUrl),
           );
+          if (batchLang == 'english' || batchLang == 'global') {
+            globalPool.add(song);
+          } else {
+            regionalPool.add(song);
+          }
           if (!deduped.any(
             (e) =>
                 SongIdentity.isSameSong(song, e) || areDuplicateSongs(song, e),
           )) {
             deduped.add(song);
-            hints[song.id] = activeLangs[i];
+            hints[song.id] = batchLang;
           }
         }
       }
+      _globalTopCharts = scorer.rankAndSequenceSingle(globalPool, limit: 18);
+      _regionalTopCharts = scorer.rankAndSequenceSingle(
+        regionalPool,
+        limit: 18,
+      );
       final ranked =
           deduped
               .asMap()
@@ -1990,7 +2126,13 @@ class HomeViewModel extends ChangeNotifier {
       final raw = await homeCatalogRepository!
           .fetchTopChartSongs(language: targetLang, limit: 18)
           .catchError((_) => const <SongModel>[]);
-      return scorer.rankAndSequenceSingle(raw, limit: 18);
+      final rankedSingle = scorer.rankAndSequenceSingle(raw, limit: 18);
+      if (targetLang == 'english' || targetLang == 'global') {
+        _globalTopCharts = rankedSingle;
+      } else {
+        _regionalTopCharts = rankedSingle;
+      }
+      return rankedSingle;
     }
 
     final batches = await Future.wait([
@@ -2004,6 +2146,8 @@ class HomeViewModel extends ChangeNotifier {
     ]);
 
     final deduped = <SongModel>[];
+    final globalPool = <SongModel>[];
+    final regionalPool = <SongModel>[];
     final langHints = <String, String>{};
     for (var bIdx = 0; bIdx < activeLangs.length; bIdx++) {
       final batchLang = activeLangs[bIdx];
@@ -2011,6 +2155,11 @@ class HomeViewModel extends ChangeNotifier {
         final song = raw.copyWith(
           thumbnailUrl: upgradeThumbnailUrl(raw.thumbnailUrl),
         );
+        if (batchLang == 'english' || batchLang == 'global') {
+          globalPool.add(song);
+        } else {
+          regionalPool.add(song);
+        }
         final alreadyExists = deduped.any(
           (e) => SongIdentity.isSameSong(song, e) || areDuplicateSongs(song, e),
         );
@@ -2021,6 +2170,8 @@ class HomeViewModel extends ChangeNotifier {
         }
       }
     }
+    _globalTopCharts = scorer.rankAndSequenceSingle(globalPool, limit: 18);
+    _regionalTopCharts = scorer.rankAndSequenceSingle(regionalPool, limit: 18);
     if (deduped.isEmpty) return const [];
 
     final scored = deduped.asMap().entries.map((entry) {
@@ -2085,6 +2236,8 @@ class HomeViewModel extends ChangeNotifier {
     required List<String> languages,
     required List<String> topArtists,
   }) async {
+    _globalAlbums = const [];
+    _regionalAlbums = const [];
     if (homeCatalogRepository == null) return const [];
 
     List<AlbumModel> dedupAndCap(Iterable<AlbumModel> items, {int cap = 12}) {
@@ -2105,22 +2258,40 @@ class HomeViewModel extends ChangeNotifier {
       return out;
     }
 
+    void partitionAlbums(Iterable<AlbumModel> items) {
+      final g = <AlbumModel>[];
+      final r = <AlbumModel>[];
+      for (final a in items) {
+        if (_isGlobalEnglishAlbum(a)) {
+          g.add(a);
+        } else {
+          r.add(a);
+        }
+      }
+      _globalAlbums = dedupAndCap(g, cap: 10);
+      _regionalAlbums = dedupAndCap(r, cap: 10);
+    }
+
     if (topArtists.isNotEmpty) {
       final warmAlbums = await homeCatalogRepository!
           .fetchAlbumsForTopArtists(topArtists, limit: 10)
           .catchError((_) => const <AlbumModel>[]);
       if (languages.length <= 1) {
         if (warmAlbums.length >= 6) {
-          return dedupAndCap(warmAlbums, cap: 12);
+          final result = dedupAndCap(warmAlbums, cap: 12);
+          partitionAlbums(result);
+          return result;
         }
         final primaryLang = languages.isNotEmpty ? languages.first : 'english';
         final regionalFill = await homeCatalogRepository!
             .fetchFeaturedAlbums(language: primaryLang, limit: 4)
             .catchError((_) => const <AlbumModel>[]);
-        return dedupAndCap([...warmAlbums, ...regionalFill], cap: 10);
+        final result = dedupAndCap([...warmAlbums, ...regionalFill], cap: 10);
+        partitionAlbums(result);
+        return result;
       }
 
-      // Multi-language warm users: seed regional albums from EVERY active language so albums never skew to 1 language
+      // Multi-language warm users: seed albums from EVERY active language so albums never skew to 1 language
       final activeLangs = languages.take(5).toList();
       final regionalBatches = await Future.wait(
         activeLangs.map(
@@ -2140,6 +2311,24 @@ class HomeViewModel extends ChangeNotifier {
       for (var i = 0; i < activeLangs.length; i++) {
         byLang.putIfAbsent(activeLangs[i], () => []).addAll(regionalBatches[i]);
       }
+      final gBucket = <AlbumModel>[
+        for (final a in warmAlbums)
+          if (_isGlobalEnglishAlbum(a)) a,
+      ];
+      final rBucket = <AlbumModel>[
+        for (final a in warmAlbums)
+          if (!_isGlobalEnglishAlbum(a)) a,
+      ];
+      for (var i = 0; i < activeLangs.length; i++) {
+        final l = activeLangs[i];
+        if (l == 'english' || l == 'global' || !_isRegionalLanguage(l)) {
+          gBucket.addAll(regionalBatches[i].where(_isGlobalEnglishAlbum));
+        } else {
+          rBucket.addAll(regionalBatches[i]);
+        }
+      }
+      _globalAlbums = dedupAndCap(gBucket, cap: 10);
+      _regionalAlbums = dedupAndCap(rBucket, cap: 10);
       return interleaveBalancedAlbums(
         albumsByLanguage: byLang,
         activeLanguages: activeLangs,
@@ -2156,7 +2345,9 @@ class HomeViewModel extends ChangeNotifier {
       final albums = await homeCatalogRepository!
           .fetchFeaturedAlbums(language: lang, limit: 12)
           .catchError((_) => const <AlbumModel>[]);
-      return dedupAndCap(albums, cap: 12);
+      final result = dedupAndCap(albums, cap: 12);
+      partitionAlbums(result);
+      return result;
     }
 
     final batches = await Future.wait(
@@ -2169,6 +2360,18 @@ class HomeViewModel extends ChangeNotifier {
     final byLang = <String, List<AlbumModel>>{
       for (var i = 0; i < activeLangs.length; i++) activeLangs[i]: batches[i],
     };
+    final gBucket = <AlbumModel>[];
+    final rBucket = <AlbumModel>[];
+    for (var i = 0; i < activeLangs.length; i++) {
+      final l = activeLangs[i];
+      if (l == 'english' || l == 'global' || !_isRegionalLanguage(l)) {
+        gBucket.addAll(batches[i].where(_isGlobalEnglishAlbum));
+      } else {
+        rBucket.addAll(batches[i]);
+      }
+    }
+    _globalAlbums = dedupAndCap(gBucket, cap: 10);
+    _regionalAlbums = dedupAndCap(rBucket, cap: 10);
     return interleaveBalancedAlbums(
       albumsByLanguage: byLang,
       activeLanguages: activeLangs,

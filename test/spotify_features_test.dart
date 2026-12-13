@@ -621,6 +621,14 @@ void main() {
           expect(lowerTitle, isNot(equals('evening acoustic unplugged')));
           expect(mix.songs, isNotEmpty);
         }
+        expect(
+          warmOut.any((m) => m.id.startsWith('crossover_global_')),
+          isTrue,
+        );
+        expect(
+          warmOut.any((m) => m.id.startsWith('crossover_regional_')),
+          isTrue,
+        );
       },
     );
   });

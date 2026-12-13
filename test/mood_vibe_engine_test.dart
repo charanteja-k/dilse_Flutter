@@ -2174,6 +2174,97 @@ void main() {
         expect(tracks.map((t) => t.id), isNot(contains('ytm_spam_mix')));
       },
     );
+
+    test(
+      'fetchFeaturedAlbums(language: english) purges Hindi/regional leaks and discovers English albums organically from live charts',
+      () async {
+        final mockClient = MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/jio/featured_albums')) {
+            return http.Response(
+              jsonEncode([
+                {
+                  'id': 'leaked_hi_alb',
+                  'title': 'Kesariya (From "Brahmastra")',
+                  'artist': 'Pritam, Arijit Singh',
+                  'language': 'hindi',
+                  'image': 'https://c.saavncdn.com/10/hi-150x150.jpg',
+                },
+                {
+                  'id': 'clean_en_alb_1',
+                  'title': 'After Hours',
+                  'artist': 'The Weeknd',
+                  'language': 'english',
+                  'year': '2020',
+                  'image': 'https://c.saavncdn.com/11/wk-150x150.jpg',
+                },
+              ]),
+              200,
+            );
+          }
+          if (path.endsWith('/jio/trending')) {
+            return http.Response(
+              jsonEncode([
+                {
+                  'id': 'chart_en_1',
+                  'title': 'Espresso',
+                  'author': 'Sabrina Carpenter',
+                  'album': 'Short n Sweet',
+                  'thumbnail': 'https://c.saavncdn.com/12/sc-150x150.jpg',
+                  'durationSeconds': 175,
+                },
+              ]),
+              200,
+            );
+          }
+          if (request.url.queryParameters['__call'] ==
+              'search.getAlbumResults') {
+            final q = request.url.queryParameters['q'] ?? '';
+            if (q.contains('Short n Sweet')) {
+              return http.Response(
+                jsonEncode({
+                  'results': [
+                    {
+                      'id': 'organic_en_alb_2',
+                      'title': 'Short n Sweet',
+                      'subtitle': 'Sabrina Carpenter',
+                      'year': '2024',
+                      'language': 'english',
+                      'image': 'https://c.saavncdn.com/13/sns-150x150.jpg',
+                    },
+                  ],
+                }),
+                200,
+              );
+            }
+          }
+          return http.Response('[]', 200);
+        });
+
+        final catalogRepo = HomeCatalogRepositoryImpl(
+          client: mockClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: mockClient,
+          ),
+        );
+
+        final albums = await catalogRepo.fetchFeaturedAlbums(
+          language: 'english',
+          limit: 6,
+        );
+        expect(albums.map((a) => a.id), isNot(contains('leaked_hi_alb')));
+        expect(albums.map((a) => a.id), contains('clean_en_alb_1'));
+        expect(albums.map((a) => a.id), contains('organic_en_alb_2'));
+        expect(
+          albums.firstWhere((a) => a.id == 'clean_en_alb_1').subtitle,
+          contains('The Weeknd'),
+        );
+        expect(
+          albums.firstWhere((a) => a.id == 'organic_en_alb_2').thumbnailUrl,
+          contains('500x500'),
+        );
+      },
+    );
   });
 }
 

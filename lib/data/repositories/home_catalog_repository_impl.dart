@@ -67,6 +67,29 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     return true;
   }
 
+  static bool isPureEnglishAlbum(AlbumModel a) {
+    final lang = a.language.trim().toLowerCase();
+    if (_indianRegionalLanguages.contains(lang)) return false;
+    final meta = '${a.title} ${a.artist} ${a.subtitle}';
+    if (_indicScriptRegex.hasMatch(meta) ||
+        _regionalChartTitleRegex.hasMatch(meta)) {
+      return false;
+    }
+    if (RegExp(r'\bfrom\s+"[^"]+"\b', caseSensitive: false).hasMatch(a.title)) {
+      return false;
+    }
+    return true;
+  }
+
+  static bool _matchesRequestedRegionalAlbum(
+    AlbumModel a,
+    String resolvedLang,
+  ) {
+    final albLang = a.language.trim().toLowerCase();
+    if (albLang.isEmpty || albLang == 'unknown') return true;
+    return albLang == resolvedLang;
+  }
+
   static final RegExp _compilationHintPattern = RegExp(
     r'\b(hits|collection|vol\.?\s*\d+|best|special|evergreen|golden|non[\s\-]?stop|pack|superhits)\b',
     caseSensitive: false,
@@ -475,12 +498,18 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
         }
       }
       final art = _upgradeAlbumArt(raw.thumbnailUrl);
+      final cleanedArtist = _cleanHtml(raw.artist);
+      final cleanedSubtitle = _cleanHtml(raw.subtitle);
+      final fallbackDesc = [
+        if (cleanedArtist.isNotEmpty) cleanedArtist,
+        if (raw.year.trim().isNotEmpty) raw.year.trim(),
+      ].join(' • ');
       albums.add(
         AlbumModel(
           id: raw.id,
           title: title,
-          subtitle: _cleanHtml(raw.subtitle),
-          artist: _cleanHtml(raw.artist),
+          subtitle: cleanedSubtitle.isNotEmpty ? cleanedSubtitle : fallbackDesc,
+          artist: cleanedArtist,
           year: raw.year,
           language: raw.language,
           thumbnailUrl: art,
@@ -721,21 +750,78 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       }
     } catch (_) {}
 
+    final isGlobalOrEnglish =
+        resolvedLang == 'english' || resolvedLang == 'global';
+    final langFilteredParsed = parsed.where((a) {
+      if (isGlobalOrEnglish) return isPureEnglishAlbum(a);
+      if (_indianRegionalLanguages.contains(resolvedLang)) {
+        return _matchesRequestedRegionalAlbum(a, resolvedLang);
+      }
+      return true;
+    });
+
     var filtered = _filterAndDedupAlbums(
-      parsed,
+      langFilteredParsed,
       limit: limit,
       excludePre2018Compilations: true,
     );
-    if (filtered.isEmpty) {
-      final fallbackAlbumQuery =
-          (resolvedLang == 'english' || resolvedLang == 'global')
-          ? 'global pop top hits albums'
-          : '$resolvedLang latest albums hits';
-      final fallback = await cloudflareDatasource
-          .searchAlbums(fallbackAlbumQuery, limit: limit)
-          .catchError((_) => const <AlbumModel>[]);
+
+    if (filtered.length < limit) {
+      // Zero synthetic data: derive real album searches organically from live
+      // chart tracks for the target language/market when featured_albums is sparse.
+      final liveTracks = await fetchTopChartSongs(
+        language: resolvedLang,
+        limit: limit,
+      ).catchError((_) => const <SongModel>[]);
+      final albumQueries = <String>[];
+      final seenQ = <String>{};
+      for (final track in liveTracks) {
+        final rawAlb = _cleanHtml(track.album).trim();
+        final rawArt = _cleanHtml(
+          track.artist,
+        ).split(RegExp(r'[,;&]')).first.trim();
+        final q = (rawAlb.isNotEmpty && rawAlb.toLowerCase() != 'dilse')
+            ? '$rawAlb $rawArt'.trim()
+            : '${_cleanHtml(track.title)} $rawArt'.trim();
+        if (q.length >= 3 && seenQ.add(q.toLowerCase())) {
+          albumQueries.add(q);
+          if (albumQueries.length >= 3) break;
+        }
+      }
+
+      final fallbackBatches = <AlbumModel>[];
+      if (albumQueries.isNotEmpty) {
+        final searchBatches = await Future.wait(
+          albumQueries.map(
+            (q) => cloudflareDatasource
+                .searchAlbums(q, limit: 4)
+                .catchError((_) => const <AlbumModel>[]),
+          ),
+        );
+        for (final batch in searchBatches) {
+          fallbackBatches.addAll(batch);
+        }
+      } else {
+        final genericQuery = isGlobalOrEnglish
+            ? 'global pop top hits albums'
+            : '$resolvedLang latest albums hits';
+        fallbackBatches.addAll(
+          await cloudflareDatasource
+              .searchAlbums(genericQuery, limit: limit)
+              .catchError((_) => const <AlbumModel>[]),
+        );
+      }
+
+      final cleanFallback = fallbackBatches.where((a) {
+        if (isGlobalOrEnglish) return isPureEnglishAlbum(a);
+        if (_indianRegionalLanguages.contains(resolvedLang)) {
+          return _matchesRequestedRegionalAlbum(a, resolvedLang);
+        }
+        return true;
+      });
+
       filtered = _filterAndDedupAlbums(
-        fallback,
+        [...filtered, ...cleanFallback],
         limit: limit,
         excludePre2018Compilations: true,
       );

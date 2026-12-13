@@ -82,7 +82,7 @@ class MadeForYouCrossoverEngine {
   }
 
   /// Resolves up to 3 dynamic, data-driven crossover mixes blending multiple
-  /// genres, artists, albums, and active languages.
+  /// genres, artists, albums, and separated Global vs Regional user languages.
   Future<List<MadeForYouCrossoverMix>> generateCrossovers({
     required TasteProfile tasteProfile,
     required List<SongPlayStatsModel> stats,
@@ -92,6 +92,7 @@ class MadeForYouCrossoverEngine {
     required AudioRepository audioRepository,
     HomeCatalogRepository? homeCatalogRepository,
     ListeningInsightsSnapshot? insights,
+    String? activeCityName,
     DateTime? now,
   }) async {
     if (!isEligibleForUser(
@@ -147,32 +148,93 @@ class MadeForYouCrossoverEngine {
     final daySeed =
         currentNow.year * 366 + currentNow.month * 31 + currentNow.day;
 
-    // Generate 3 algorithmically distinct crossover specifications
+    const regionalSet = {
+      'hindi',
+      'telugu',
+      'tamil',
+      'punjabi',
+      'malayalam',
+      'kannada',
+      'bengali',
+      'marathi',
+      'gujarati',
+    };
+    final globalLangs = languages
+        .where(
+          (l) => l == 'english' || l == 'global' || !regionalSet.contains(l),
+        )
+        .toList();
+    final regionalLangs = languages
+        .where((l) => regionalSet.contains(l))
+        .toList();
+    final hasGlobalAndRegional =
+        globalLangs.isNotEmpty && regionalLangs.isNotEmpty;
+
+    bool isGlobalArtist(String name) {
+      final entry = CuratedArtistsCatalog.findByName(name);
+      if (entry != null) return !regionalSet.contains(entry.language);
+      return false;
+    }
+
+    final globalAnchor = anchorArtists
+        .where(isGlobalArtist)
+        .cast<String?>()
+        .firstWhere((_) => true, orElse: () => null);
+    final regionalAnchor = anchorArtists
+        .where((a) => !isGlobalArtist(a))
+        .cast<String?>()
+        .firstWhere((_) => true, orElse: () => null);
+
+    // Generate 3 distinct genre-driven specs separating Global Pop and Regional recommendations when both exist
     final specs = [
       (
-        id: 'crossover_dual_${catPrimary.id}_${catSecondary.id}',
+        id: 'crossover_global_${catPrimary.id}_${catSecondary.id}',
         catA: catPrimary,
         catB: catSecondary,
-        anchorArtist: anchorArtists.isNotEmpty ? anchorArtists.first : null,
-        badge: _phaseBadge(phaseBucket, variant: 0),
+        scopeLanguages: hasGlobalAndRegional ? globalLangs : languages,
+        anchorArtist: hasGlobalAndRegional
+            ? globalAnchor
+            : (anchorArtists.isNotEmpty ? anchorArtists.first : null),
+        badge: hasGlobalAndRegional
+            ? 'GLOBAL • ${_shortLabel(catPrimary).toUpperCase()}'
+            : _phaseBadge(phaseBucket, variant: 0),
         seed: daySeed,
         includeAlbums: false,
       ),
-      (
-        id: 'crossover_artist_${catPrimary.id}_${catTertiary.id}',
-        catA: catTertiary,
-        catB: catPrimary,
-        anchorArtist: anchorArtists.length > 1
-            ? anchorArtists[1]
-            : (anchorArtists.isNotEmpty ? anchorArtists.first : null),
-        badge: 'ARTIST × ALBUM',
-        seed: daySeed + 1,
-        includeAlbums: true,
-      ),
+      if (hasGlobalAndRegional)
+        (
+          id: 'crossover_regional_${catPrimary.id}_${catTertiary.id}',
+          catA: catPrimary,
+          catB: catTertiary,
+          scopeLanguages: regionalLangs,
+          anchorArtist: regionalAnchor,
+          badge:
+              (activeCityName != null &&
+                  activeCityName.isNotEmpty &&
+                  activeCityName != 'Global')
+              ? '${activeCityName.toUpperCase()} GENRES'
+              : 'REGIONAL MIX',
+          seed: daySeed + 1,
+          includeAlbums: true,
+        )
+      else
+        (
+          id: 'crossover_artist_${catPrimary.id}_${catTertiary.id}',
+          catA: catTertiary,
+          catB: catPrimary,
+          scopeLanguages: languages,
+          anchorArtist: anchorArtists.length > 1
+              ? anchorArtists[1]
+              : (anchorArtists.isNotEmpty ? anchorArtists.first : null),
+          badge: 'ARTIST × ALBUM',
+          seed: daySeed + 1,
+          includeAlbums: true,
+        ),
       (
         id: 'crossover_frontier_${catSecondary.id}_${catQuaternary.id}',
         catA: catQuaternary,
         catB: catSecondary,
+        scopeLanguages: languages,
         anchorArtist: anchorArtists.length > 2 ? anchorArtists[2] : null,
         badge: _phaseBadge(phaseBucket, variant: 2),
         seed: daySeed + 2,
@@ -184,12 +246,13 @@ class MadeForYouCrossoverEngine {
       specs.map(
         (spec) => _buildSingleCrossover(
           spec: spec,
-          languages: languages,
+          languages: spec.scopeLanguages,
           tasteProfile: tasteProfile,
           stats: stats,
           likedSongs: likedSongs,
           audioRepository: audioRepository,
           homeCatalogRepository: homeCatalogRepository,
+          activeCityName: activeCityName,
           phaseBucket: phaseBucket,
         ),
       ),
@@ -209,6 +272,7 @@ class MadeForYouCrossoverEngine {
       String id,
       SearchCategory catA,
       SearchCategory catB,
+      List<String> scopeLanguages,
       String? anchorArtist,
       String badge,
       int seed,
@@ -221,6 +285,7 @@ class MadeForYouCrossoverEngine {
     required List<SongModel> likedSongs,
     required AudioRepository audioRepository,
     HomeCatalogRepository? homeCatalogRepository,
+    String? activeCityName,
     required int phaseBucket,
   }) async {
     try {
@@ -332,10 +397,16 @@ class MadeForYouCrossoverEngine {
           .take(3)
           .map(ListeningInsightsCalculator.displayLanguage)
           .join(' • ');
+      final citySuffix =
+          (activeCityName != null &&
+              activeCityName.isNotEmpty &&
+              activeCityName != 'Global')
+          ? ' • $activeCityName taste'
+          : '';
       final subtitle =
           (spec.anchorArtist != null && spec.anchorArtist!.isNotEmpty)
-          ? '$langLabel • Rooted in ${spec.anchorArtist}'
-          : '$langLabel • ${_shortLabel(spec.catA)} + ${_shortLabel(spec.catB)}';
+          ? '$langLabel • ${_shortLabel(spec.catA)} & ${spec.anchorArtist}'
+          : '$langLabel • ${_shortLabel(spec.catA)} + ${_shortLabel(spec.catB)}$citySuffix';
 
       var cover = '';
       for (final s in finalSongs) {

@@ -236,13 +236,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   if (homeVm.selectedMoodIndex != 0)
                                     _buildVibeRadioView(context, homeVm)
                                   else ...[
+                                    // 1. FIRST: Top Charts across all active languages (with Global vs Regional isolation toggles)
+                                    if (homeVm.topChartsIndia.isNotEmpty) ...[
+                                      _buildSectionHeader(
+                                        context,
+                                        'Top Charts',
+                                        homeVm.activeChartSubtitle,
+                                      ),
+                                      if (homeVm
+                                          .hasRegionalAndGlobalChartsSplit) ...[
+                                        SizedBox(height: context.spacing.xs),
+                                        _buildChartScopeChips(context, homeVm),
+                                      ],
+                                      SizedBox(height: context.spacing.sm),
+                                      _buildTopChartsCarousel(
+                                        context,
+                                        homeVm.activeChartTracks,
+                                      ),
+                                      SizedBox(height: context.spacing.lg),
+                                    ],
+
+                                    // 2. SECOND: Genre-Based Personalized Recommendations (Global Pop & Regional separated)
                                     if (homeVm
                                         .madeForYouCrossovers
                                         .isNotEmpty) ...[
                                       _buildSectionHeader(
                                         context,
                                         'Made For You',
-                                        'Language & mood crossovers tailored to your vibe',
+                                        'Genre-based mixes tailored to your taste & city',
                                       ),
                                       SizedBox(height: context.spacing.sm),
                                       _buildMadeForYouCrossoversShelf(
@@ -252,25 +273,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       SizedBox(height: context.spacing.lg),
                                     ],
 
-                                    if (homeVm.topChartsIndia.isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'Top Charts',
-                                        'Updated daily across India & Global',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildTopChartsCarousel(
-                                        context,
-                                        homeVm.topChartsIndia,
-                                      ),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    if (homeVm.mightLikeAlbums.isNotEmpty) ...[
+                                    // 3. THIRD: Distinct Global & Regional Albums with descriptions & hi-res covers
+                                    if (homeVm
+                                        .hasRegionalAndGlobalAlbumsSplit) ...[
                                       _buildSectionHeader(
                                         context,
                                         'Albums You Might Like',
-                                        'From your top-listened artists',
+                                        'Global & English studio releases for your taste',
+                                      ),
+                                      SizedBox(height: context.spacing.sm),
+                                      _buildMightLikeAlbums(
+                                        context,
+                                        homeVm.globalAlbums,
+                                      ),
+                                      SizedBox(height: context.spacing.lg),
+                                      _buildSectionHeader(
+                                        context,
+                                        '${homeVm.regionalSectionLabel} Albums',
+                                        'Curated for ${homeVm.activeCity.name}',
+                                      ),
+                                      SizedBox(height: context.spacing.sm),
+                                      _buildMightLikeAlbums(
+                                        context,
+                                        homeVm.regionalAlbums,
+                                      ),
+                                      SizedBox(height: context.spacing.lg),
+                                    ] else if (homeVm
+                                        .mightLikeAlbums
+                                        .isNotEmpty) ...[
+                                      _buildSectionHeader(
+                                        context,
+                                        'Albums You Might Like',
+                                        'From your top-listened artists & taste',
                                       ),
                                       SizedBox(height: context.spacing.sm),
                                       _buildMightLikeAlbums(
@@ -1013,6 +1047,54 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   /// Signature Apple Music 3-row numbered horizontal paged chart carousel.
+  Widget _buildChartScopeChips(BuildContext context, HomeViewModel homeVm) {
+    final labels = ['All Languages', 'Global', homeVm.regionalSectionLabel];
+    return SizedBox(
+      height: 30,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+        itemCount: labels.length,
+        separatorBuilder: (_, _) => SizedBox(width: context.spacing.xs),
+        itemBuilder: (context, idx) {
+          final selected = homeVm.chartScopeIndex == idx;
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              homeVm.setChartScopeIndex(idx);
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: selected
+                    ? context.colors.textPrimary
+                    : context.colors.cardDarkSurface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: selected
+                      ? context.colors.textPrimary
+                      : context.colors.solidMatteBorder,
+                  width: context.sizes.borderThin,
+                ),
+              ),
+              child: Text(
+                labels[idx],
+                style: context.typography.captionMuted.copyWith(
+                  color: selected
+                      ? context.colors.oledBackground
+                      : context.colors.textSecondary,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildTopChartsCarousel(BuildContext context, List<SongModel> charts) {
     return _buildTrackPageCarousel(
       context,
@@ -1203,7 +1285,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    album.artist.isNotEmpty ? album.artist : album.year,
+                    album.subtitle.isNotEmpty
+                        ? album.subtitle
+                        : (album.artist.isNotEmpty ? album.artist : album.year),
                     style: context.typography.captionMuted,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
