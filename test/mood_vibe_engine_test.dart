@@ -32,6 +32,7 @@ import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.da
 import 'package:dilse/features/home/viewmodels/home_viewmodel.dart';
 import 'package:dilse/features/home/views/city_selector_sheet.dart';
 import 'package:dilse/features/home/views/home_screen.dart';
+import 'package:dilse/features/search/viewmodels/album_detail_viewmodel.dart';
 
 class _StubAudioDriver implements SoLoudAudioDriver {
   final _stateCtrl = StreamController<PlaybackState>.broadcast();
@@ -2373,7 +2374,225 @@ void main() {
         expect(allIds, isNot(contains('leaked_hi_radio')));
       },
     );
+
+    test(
+      'fetchTopChartSongs(language: english) prioritizes live Deezer & Apple iTunes stream charts and blocks Bollywood-guest film leaks',
+      () async {
+        final mockClient = MockClient((request) async {
+          final host = request.url.host;
+          final path = request.url.path;
+          if (host == 'api.deezer.com' && path.contains('/chart/0/tracks')) {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': 901,
+                    'title': 'Die With A Smile',
+                    'duration': 251,
+                    'artist': {
+                      'name': 'Lady Gaga & Bruno Mars',
+                      'picture_big':
+                          'https://cdn-images.dzcdn.net/images/artist/dwas/500x500.jpg',
+                    },
+                    'album': {
+                      'title': 'Die With A Smile',
+                      'cover_xl':
+                          'https://cdn-images.dzcdn.net/images/cover/dwas/1000x1000.jpg',
+                    },
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (host == 'itunes.apple.com' &&
+              path.contains('/us/rss/topsongs/')) {
+            return http.Response(
+              jsonEncode({
+                'feed': {
+                  'entry': [
+                    {
+                      'id': {
+                        'attributes': {'im:id': '8801'},
+                      },
+                      'im:name': {'label': 'APT.'},
+                      'im:artist': {'label': 'ROSE & Bruno Mars'},
+                      'im:collection': {
+                        'im:name': {'label': 'APT. - Single'},
+                      },
+                      'im:image': [
+                        {
+                          'label':
+                              'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/apt/170x170bb.jpg',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              }),
+              200,
+            );
+          }
+          if (path.endsWith('/jio/trending')) {
+            return http.Response(
+              jsonEncode([
+                {
+                  'id': 'leak_nazar',
+                  'title': 'Nazar Lagi',
+                  'author': 'Goldie Sohel, Asees Kaur',
+                  'album': 'Nazar Lagi',
+                  'thumbnail': 'https://c.saavncdn.com/1/nl-150x150.jpg',
+                  'durationSeconds': 200,
+                },
+                {
+                  'id': 'leak_king',
+                  'title': 'Tu Mil Jaaye (From "KING")',
+                  'author': 'Sachin-Jigar, Ed Sheeran, Kumaar',
+                  'album': 'KING',
+                  'thumbnail': 'https://c.saavncdn.com/2/king-150x150.jpg',
+                  'durationSeconds': 210,
+                },
+                {
+                  'id': 'leak_casa',
+                  'title': 'Casa Tupka Anthemo',
+                  'author': 'Yo Yo Honey Singh',
+                  'album': 'Glory',
+                  'thumbnail': 'https://c.saavncdn.com/3/casa-150x150.jpg',
+                  'durationSeconds': 190,
+                },
+              ]),
+              200,
+            );
+          }
+          return http.Response('[]', 200);
+        });
+
+        final catalogRepo = HomeCatalogRepositoryImpl(
+          client: mockClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: mockClient,
+          ),
+        );
+
+        final tracks = await catalogRepo.fetchTopChartSongs(
+          language: 'english',
+          limit: 12,
+        );
+        final titles = tracks.map((t) => t.title).toList();
+        expect(titles, containsAll(['Die With A Smile', 'APT.']));
+        expect(tracks.first.title, equals('Die With A Smile'));
+        expect(titles, isNot(contains('Nazar Lagi')));
+        expect(titles, isNot(contains('Tu Mil Jaaye (From "KING")')));
+        expect(titles, isNot(contains('Casa Tupka Anthemo')));
+        expect(
+          tracks.firstWhere((t) => t.title == 'APT.').thumbnailUrl,
+          contains('600x600bb.jpg'),
+        );
+      },
+    );
+
+    test(
+      'fetchFeaturedAlbums(language: english) surfaces Deezer Global albums and AlbumDetailViewModel resolves synthetic chart albums',
+      () async {
+        final mockClient = MockClient((request) async {
+          final host = request.url.host;
+          final path = request.url.path;
+          if (host == 'api.deezer.com' && path.contains('/chart/0/albums')) {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': 55501,
+                    'title': 'Short n Sweet',
+                    'artist': {'name': 'Sabrina Carpenter'},
+                    'cover_xl':
+                        'https://cdn-images.dzcdn.net/images/cover/sns/1000x1000.jpg',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('[]', 200);
+        });
+
+        final catalogRepo = HomeCatalogRepositoryImpl(
+          client: mockClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: mockClient,
+          ),
+        );
+        final albums = await catalogRepo.fetchFeaturedAlbums(
+          language: 'english',
+          limit: 6,
+        );
+        final chartAlb = albums.firstWhere((a) => a.title == 'Short n Sweet');
+        expect(chartAlb.id, equals('deezer_alb_55501'));
+        expect(chartAlb.thumbnailUrl, startsWith('https://'));
+
+        // Verify AlbumDetailViewModel resolves deezer_alb_* via searchAlbums -> getAlbumDetails fallback
+        final stubAudio = _RecordingAudioRepo();
+        final detailVm = AlbumDetailViewModel(
+          audioRepository: stubAudio,
+          album: chartAlb,
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(stubAudio.albumSearches, isNotEmpty);
+        expect(detailVm.tracks, isNotEmpty);
+        detailVm.dispose();
+      },
+    );
   });
+}
+
+class _RecordingAudioRepo extends Fake implements AudioRepository {
+  final List<String> albumSearches = [];
+
+  @override
+  Future<List<AlbumModel>> searchAlbums(
+    String query, {
+    int limit = 15,
+    int page = 1,
+  }) async {
+    albumSearches.add(query);
+    return const [
+      AlbumModel(
+        id: 'jio_sns_1',
+        title: 'Short n Sweet',
+        subtitle: 'Sabrina Carpenter',
+        artist: 'Sabrina Carpenter',
+        year: '2024',
+        language: 'english',
+        thumbnailUrl: 'https://c.saavncdn.com/1/sns_500x500.jpg',
+        songCount: 12,
+      ),
+    ];
+  }
+
+  @override
+  Future<List<SongModel>> getAlbumDetails(String albumId) async {
+    if (albumId == 'jio_sns_1') {
+      return const [
+        SongModel(
+          id: 'espresso_1',
+          title: 'Espresso',
+          artist: 'Sabrina Carpenter',
+          album: 'Short n Sweet',
+          thumbnailUrl: 'https://c.saavncdn.com/1/sns_500x500.jpg',
+          streamUrl: '',
+          duration: Duration(minutes: 3),
+        ),
+      ];
+    }
+    return const [];
+  }
+
+  @override
+  Future<List<SongModel>> searchSongs(
+    String query, {
+    int limit = 20,
+    int page = 1,
+  }) async => const [];
 }
 
 class _StubCatalogRepository extends _ConfigurableCatalogRepository {}

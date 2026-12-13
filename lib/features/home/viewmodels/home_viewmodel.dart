@@ -1328,6 +1328,7 @@ class HomeViewModel extends ChangeNotifier {
       _safeNotify();
 
       unawaited(_enrichTopChartsArtworkInBackground(epoch: currentEpoch));
+      unawaited(_enrichInsightsArtworkInBackground(epoch: currentEpoch));
 
       if (MadeForYouCrossoverEngine.isEligibleForUser(
         tasteProfile: _tasteProfile,
@@ -2096,10 +2097,15 @@ class HomeViewModel extends ChangeNotifier {
           }
         }
       }
-      _globalTopCharts = scorer.rankAndSequenceSingle(globalPool, limit: 18);
+      _globalTopCharts = scorer.rankAndSequenceSingle(
+        globalPool,
+        limit: 18,
+        preserveChartOrder: true,
+      );
       _regionalTopCharts = scorer.rankAndSequenceSingle(
         regionalPool,
         limit: 18,
+        preserveChartOrder: true,
       );
       final ranked =
           deduped
@@ -2130,7 +2136,11 @@ class HomeViewModel extends ChangeNotifier {
       final raw = await homeCatalogRepository!
           .fetchTopChartSongs(language: targetLang, limit: 18)
           .catchError((_) => const <SongModel>[]);
-      final rankedSingle = scorer.rankAndSequenceSingle(raw, limit: 18);
+      final rankedSingle = scorer.rankAndSequenceSingle(
+        raw,
+        limit: 18,
+        preserveChartOrder: true,
+      );
       if (targetLang == 'english' || targetLang == 'global') {
         _globalTopCharts = rankedSingle;
       } else {
@@ -2174,8 +2184,16 @@ class HomeViewModel extends ChangeNotifier {
         }
       }
     }
-    _globalTopCharts = scorer.rankAndSequenceSingle(globalPool, limit: 18);
-    _regionalTopCharts = scorer.rankAndSequenceSingle(regionalPool, limit: 18);
+    _globalTopCharts = scorer.rankAndSequenceSingle(
+      globalPool,
+      limit: 18,
+      preserveChartOrder: true,
+    );
+    _regionalTopCharts = scorer.rankAndSequenceSingle(
+      regionalPool,
+      limit: 18,
+      preserveChartOrder: true,
+    );
     if (deduped.isEmpty) return const [];
 
     final scored = deduped.asMap().entries.map((entry) {
@@ -3237,6 +3255,56 @@ class HomeViewModel extends ChangeNotifier {
     }
   }
 
+  Future<void> _enrichInsightsArtworkInBackground({required int epoch}) async {
+    final onRepeat = _listeningInsights.onRepeatSongs;
+    final rediscover = _listeningInsights.rediscoverSongs;
+    if (onRepeat.isEmpty && rediscover.isEmpty) return;
+
+    final results = await Future.wait([
+      _squareArtUpgrader.upgradeTopVisibleTracks(
+        onRepeat,
+        audioRepository: audioRepository,
+        maxTracks: 8,
+        chunkSize: 3,
+      ),
+      _squareArtUpgrader.upgradeTopVisibleTracks(
+        rediscover,
+        audioRepository: audioRepository,
+        maxTracks: 8,
+        chunkSize: 3,
+      ),
+    ]);
+
+    if (_isDisposed || epoch != _loadEpoch) return;
+
+    final updatedOnRepeat = results[0];
+    final updatedRediscover = results[1];
+    if (updatedOnRepeat == null && updatedRediscover == null) return;
+
+    _listeningInsights = _listeningInsights.copyWith(
+      onRepeatSongs: updatedOnRepeat,
+      rediscoverSongs: updatedRediscover,
+    );
+
+    if (telemetryDatasource != null) {
+      final statsById = <String, SongPlayStatsModel>{
+        for (final st in _cachedStats) st.songId: st,
+      };
+      for (final song in [...?updatedOnRepeat, ...?updatedRediscover]) {
+        if (song.thumbnailUrl.trim().isEmpty) continue;
+        final existing = statsById[song.id];
+        if (existing != null && existing.thumbnailUrl.trim().isEmpty) {
+          unawaited(
+            telemetryDatasource!
+                .upsertStat(existing.copyWith(thumbnailUrl: song.thumbnailUrl))
+                .catchError((_) {}),
+          );
+        }
+      }
+    }
+    _safeNotify();
+  }
+
   Future<void> _enrichMoodThumbnailsInBackground(
     List<SongModel> tracks, {
     required String cacheKey,
@@ -3436,6 +3504,7 @@ class TasteMatrixScorer {
   List<SongModel> rankAndSequenceSingle(
     List<SongModel> candidates, {
     int limit = 18,
+    bool preserveChartOrder = false,
   }) {
     if (candidates.isEmpty) return const [];
     final deduped = <SongModel>[];
@@ -3449,8 +3518,9 @@ class TasteMatrixScorer {
       if (!alreadyExists) deduped.add(song);
     }
 
+    final posScale = preserveChartOrder ? 3.5 : 1.5;
     final scored = deduped.asMap().entries.map((entry) {
-      final posWeight = math.max(0.0, (24 - entry.key) / 24.0) * 1.5;
+      final posWeight = math.max(0.0, (24 - entry.key) / 24.0) * posScale;
       return (
         song: entry.value,
         score: scoreCandidate(entry.value, baseScore: posWeight),

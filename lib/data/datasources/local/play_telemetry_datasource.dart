@@ -52,7 +52,17 @@ class LocalPlayTelemetryDatasourceImpl implements PlayTelemetryDatasource {
     final current = List<SongPlayStatsModel>.from(await getAllStats());
     final idx = current.indexWhere((s) => s.songId == stat.songId);
     if (idx != -1) {
-      current[idx] = stat;
+      final prev = current[idx];
+      current[idx] = stat.copyWith(
+        album: stat.album.trim().isNotEmpty ? stat.album : prev.album,
+        thumbnailUrl: stat.thumbnailUrl.trim().isNotEmpty
+            ? stat.thumbnailUrl
+            : prev.thumbnailUrl,
+        language:
+            (stat.language.trim().isNotEmpty && stat.language != 'unknown')
+            ? stat.language
+            : prev.language,
+      );
     } else {
       current.add(stat);
     }

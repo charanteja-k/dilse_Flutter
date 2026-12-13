@@ -49,6 +49,8 @@ class _TestAudioRepo implements AudioRepository {
   Map<String, List<SongModel>> artistTopSongs = {};
   List<AlbumModel> albumResults = [];
   List<SongModel> albumTracks = [];
+  String resolvedThumbnailUrl = '';
+  int resolveSingleCalls = 0;
 
   @override
   Future<List<SongModel>> searchSongs(
@@ -88,16 +90,18 @@ class _TestAudioRepo implements AudioRepository {
   Future<List<SongModel>> getAlbumDetails(String albumId) async => albumTracks;
 
   @override
-  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async =>
-      SongModel(
-        id: 'resolved_${title.hashCode}',
-        title: title,
-        artist: artist ?? '',
-        album: 'Studio',
-        thumbnailUrl: '',
-        streamUrl: 'https://example.com/stream.m4a',
-        duration: const Duration(minutes: 3),
-      );
+  Future<SongModel?> resolveSingleTrack(String title, {String? artist}) async {
+    resolveSingleCalls++;
+    return SongModel(
+      id: 'resolved_${title.hashCode}',
+      title: title,
+      artist: artist ?? '',
+      album: 'Studio',
+      thumbnailUrl: resolvedThumbnailUrl,
+      streamUrl: 'https://example.com/stream.m4a',
+      duration: const Duration(minutes: 3),
+    );
+  }
 
   @override
   Future<List<SongModel>> getRecommendations({
@@ -458,6 +462,61 @@ void main() {
         expect(playerVm.queue.map((s) => s.id), contains('r1'));
       },
     );
+
+    testWidgets(
+      'CollectionDetailScreen hydrates empty track thumbnails via AudioRepository resolveSingleTrack',
+      (tester) async {
+        final repo = _TestAudioRepo()
+          ..resolvedThumbnailUrl = 'https://c.saavncdn.com/99/yemi_500x500.jpg';
+        final playerVm = AudioPlayerViewModel(
+          audioDriver: _FakePlayerDriver(),
+          queueManager: QueueManager(),
+          audioRepository: repo,
+        );
+        addTearDown(playerVm.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              Provider<AudioRepository>.value(value: repo),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: playerVm,
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: CollectionDetailScreen(
+                item: const QuickAccessItem(
+                  id: 'rediscover',
+                  title: 'Rediscover',
+                  subtitle: 'Tracks you loved before',
+                  iconKey: 'rediscover',
+                  songs: [
+                    SongModel(
+                      id: 'legacy_1',
+                      title: 'Yemi Cheyamanduve',
+                      artist: 'Shankar Mahadevan',
+                      album: '',
+                      thumbnailUrl: '',
+                      streamUrl: '',
+                      duration: Duration(minutes: 4),
+                    ),
+                  ],
+                ),
+                fallbackIcon: Icons.history_rounded,
+              ),
+            ),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(repo.resolveSingleCalls, greaterThanOrEqualTo(1));
+      },
+    );
   });
 
   group('3. Global Listening Insights (Zero Cold-Start)', () {
@@ -552,6 +611,61 @@ void main() {
         expect(
           insights.rediscoverSongs.map((s) => s.id),
           containsAll(['es_1', 'hi_1']),
+        );
+      },
+    );
+
+    test(
+      'Preserves SongPlayStatsModel thumbnailUrl and cross-hydrates empty stats art from listeningHistory',
+      () {
+        final now = DateTime(2026, 12, 13, 12);
+        final stats = [
+          SongPlayStatsModel(
+            songId: 'st_with_thumb',
+            title: 'Oka Maru Kalisina Andam',
+            artist: 'Karthik, Harris Jayaraj',
+            thumbnailUrl: 'https://c.saavncdn.com/11/okamaru-150x150.jpg',
+            playCount: 5,
+            completedCount: 5,
+            lastPlayedAtMs: now.millisecondsSinceEpoch,
+          ),
+          SongPlayStatsModel(
+            songId: 'st_legacy_blank',
+            title: 'Yemi Cheyamanduve',
+            artist: 'Shankar Mahadevan',
+            thumbnailUrl: '',
+            playCount: 3,
+            completedCount: 2,
+            lastPlayedAtMs: now
+                .subtract(const Duration(days: 10))
+                .millisecondsSinceEpoch,
+          ),
+        ];
+
+        final insights = ListeningInsightsCalculator.compute(
+          stats: stats,
+          likedSongs: const [],
+          listeningHistory: const [
+            SongModel(
+              id: 'hist_match_1',
+              title: 'Yemi Cheyamanduve',
+              artist: 'Shankar Mahadevan',
+              album: 'Priyuraalu Pilichindi',
+              thumbnailUrl: 'https://c.saavncdn.com/22/yemi_150x150.jpg',
+              streamUrl: '',
+              duration: Duration(minutes: 4),
+            ),
+          ],
+          now: now,
+        );
+
+        expect(
+          insights.onRepeatSongs.first.thumbnailUrl,
+          equals('https://c.saavncdn.com/11/okamaru-500x500.jpg'),
+        );
+        expect(
+          insights.rediscoverSongs.first.thumbnailUrl,
+          equals('https://c.saavncdn.com/22/yemi_500x500.jpg'),
         );
       },
     );

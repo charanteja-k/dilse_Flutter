@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/utils/image_utils.dart';
+import '../../../core/utils/track_square_art_upgrader.dart';
 import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/repositories/audio_repository.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
 import '../../audio_player/views/mini_player.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
@@ -36,12 +39,14 @@ class CollectionDetailScreen extends StatefulWidget {
 
 class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
   final ScrollController _scrollController = ScrollController();
+  final TrackSquareArtUpgrader _artUpgrader = TrackSquareArtUpgrader();
   late List<SongModel> _songs;
   bool _isLoading = false;
   bool _isRefreshing = false;
   bool _isLoadingMore = false;
   bool _hasRefreshedHero = false;
   bool _noMoreNewTracks = false;
+  int _hydrationEpoch = 0;
 
   @override
   void initState() {
@@ -49,7 +54,31 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
     _songs = widget.item.songs;
     if (_songs.isEmpty && widget.songLoader != null) {
       _loadRemoteSongs();
+    } else if (_songs.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_hydrateMissingTrackArt());
+      });
     }
+  }
+
+  Future<void> _hydrateMissingTrackArt() async {
+    AudioRepository? repo;
+    try {
+      repo = Provider.of<AudioRepository?>(context, listen: false);
+    } catch (_) {}
+    if (repo == null || _songs.isEmpty) return;
+
+    final epoch = ++_hydrationEpoch;
+    final updated = await _artUpgrader.upgradeTopVisibleTracks(
+      _songs,
+      audioRepository: repo,
+      maxTracks: 18,
+      chunkSize: 3,
+    );
+    if (!mounted || epoch != _hydrationEpoch || updated == null) return;
+    setState(() {
+      _songs = updated;
+    });
   }
 
   @override
@@ -68,6 +97,7 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
           _isLoading = false;
           _noMoreNewTracks = false;
         });
+        unawaited(_hydrateMissingTrackArt());
       }
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
@@ -94,6 +124,7 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
         }
         _isRefreshing = false;
       });
+      unawaited(_hydrateMissingTrackArt());
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
           0,
@@ -127,6 +158,7 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
         _isLoadingMore = false;
         _noMoreNewTracks = merged.length <= previousCount;
       });
+      unawaited(_hydrateMissingTrackArt());
     } catch (_) {
       if (mounted) setState(() => _isLoadingMore = false);
     }

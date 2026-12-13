@@ -42,7 +42,36 @@ class AlbumDetailViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final results = await audioRepository.getAlbumDetails(album.id);
+      final isChartOrigin =
+          album.id.startsWith('deezer_alb_') ||
+          album.id.startsWith('itunes_alb_');
+      var results = (!isChartOrigin && album.id.isNotEmpty)
+          ? await audioRepository.getAlbumDetails(album.id)
+          : const <SongModel>[];
+      if (_isDisposed) return;
+
+      if (results.isEmpty && album.title.trim().isNotEmpty) {
+        final query = '${album.title} ${album.artist}'.trim();
+        final matchedAlbums = await audioRepository
+            .searchAlbums(query, limit: 4)
+            .catchError((_) => const <AlbumModel>[]);
+        if (_isDisposed) return;
+        for (final candidate in matchedAlbums) {
+          if (candidate.id.isEmpty) continue;
+          final tracks = await audioRepository
+              .getAlbumDetails(candidate.id)
+              .catchError((_) => const <SongModel>[]);
+          if (tracks.isNotEmpty) {
+            results = tracks;
+            break;
+          }
+        }
+        if (results.isEmpty) {
+          results = await audioRepository
+              .searchSongs(query, limit: 15)
+              .catchError((_) => const <SongModel>[]);
+        }
+      }
       if (_isDisposed) return;
       _tracks = results;
       _isLoading = false;

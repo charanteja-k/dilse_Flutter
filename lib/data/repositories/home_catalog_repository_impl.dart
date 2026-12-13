@@ -100,15 +100,32 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     'bhojpuri',
   };
 
+  static final RegExp _indianMusicEntityRegex = RegExp(
+    r'\b(sachin[\s\-]?jigar|goldie\s+sohel|asees\s+kaur|yo\s+yo\s+honey\s+singh|honey\s+singh|'
+    r'arijit\s+singh|shreya\s+ghoshal|pritam|bappi\s+lahiri|anirudh(\s+ravichander)?|'
+    r'thaman\s*s|s\.?\s*thaman|devi\s+sri\s+prasad|dsp|a\.?\s*r\.?\s*rahman|ar\s+rahman|'
+    r'yuvan\s+shankar|harris\s+jayaraj|sid\s+sriram|tanishk\s+bagchi|mithoon|'
+    r'vishal[\s\-]?shekhar|vishal\s+dadlani|shekhar\s+ravjiani|salim[\s\-]?sulaiman|'
+    r'shankar\s+mahadevan|amit\s+trivedi|ajay[\s\-]?atul|sonu\s+nigam|neha\s+kakkar|'
+    r'badshah|diljit\s+dosanjh|karan\s+aujla|ap\s+dhillon|shubh|sidhu\s+moose\s+wala|'
+    r'kumaar|irshad\s+kamil|manoj\s+muntashir|jubin\s+nautiyal|darshan\s+raval|'
+    r'armaan\s+malik|sunidhi\s+chauhan|kumar\s+sanu|udit\s+narayan|alka\s+yagnik|'
+    r'mohit\s+chauhan|rahat\s+fateh|atif\s+aslam|sushin\s+shyam|santhosh\s+narayanan|'
+    r'gv\s+prakash|m\.?\s*m\.?\s*keerava?ni|sai\s+abhyankkar|ram\s+miriyala|'
+    r'anurag\s+kulkarni|mangli|kaala\s+bhairava|ramajogayya|chandrabose|sirivennela|'
+    r'nazar\s+lagi|tu\s+mil\s+jaaye|casa\s+tupka)\b',
+    caseSensitive: false,
+  );
+
   static bool _isPureGlobalEnglishTrack(SongModel s) {
     final inferred = QueueCalibrator.inferSongLanguage(s);
     if (_indianRegionalLanguages.contains(inferred)) return false;
     final meta = '${s.title} ${s.artist} ${s.album}';
     if (_indicScriptRegex.hasMatch(meta)) return false;
-    // Drop Hindi/Indian soundtrack film tags (`(From "...")`) leaked into JioSaavn English charts.
+    if (_indianMusicEntityRegex.hasMatch(meta)) return false;
+    // Block JioSaavn Indian soundtrack film releases (`(From "...")`) even with Western guest vocalists.
     if (s.source != 'ytm' &&
-        RegExp(r'\bfrom\s+"[^"]+"\b', caseSensitive: false).hasMatch(s.title) &&
-        inferred != 'english') {
+        RegExp(r'\bfrom\s+"[^"]+"\b', caseSensitive: false).hasMatch(s.title)) {
       return false;
     }
     return true;
@@ -119,13 +136,47 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     if (_indianRegionalLanguages.contains(lang)) return false;
     final meta = '${a.title} ${a.artist} ${a.subtitle}';
     if (_indicScriptRegex.hasMatch(meta) ||
-        _regionalChartTitleRegex.hasMatch(meta)) {
+        _regionalChartTitleRegex.hasMatch(meta) ||
+        _indianMusicEntityRegex.hasMatch(meta)) {
       return false;
     }
     if (RegExp(r'\bfrom\s+"[^"]+"\b', caseSensitive: false).hasMatch(a.title)) {
       return false;
     }
     return true;
+  }
+
+  static bool _matchesRegionalTrackPurity(SongModel s, String lang) {
+    final inferred = QueueCalibrator.inferSongLanguage(s);
+    if (inferred == lang) return true;
+    if (inferred == 'unknown') return true;
+    // Allow cross-language tracks only when not purely Hindi/English inside South/Punjabi charts
+    if (lang == 'hindi') return inferred != 'english';
+    return inferred != 'hindi' && inferred != 'english';
+  }
+
+  static String _itunesCountryForLanguage(String lang) {
+    switch (lang.trim().toLowerCase()) {
+      case 'hindi':
+      case 'telugu':
+      case 'tamil':
+      case 'punjabi':
+      case 'malayalam':
+      case 'kannada':
+      case 'bengali':
+      case 'marathi':
+        return 'in';
+      case 'korean':
+        return 'kr';
+      case 'japanese':
+        return 'jp';
+      case 'spanish':
+        return 'mx';
+      case 'english':
+      case 'global':
+      default:
+        return 'us';
+    }
   }
 
   static bool _matchesRequestedRegionalAlbum(
@@ -297,35 +348,81 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     final isGlobalOrEnglish =
         resolvedLang == 'english' || resolvedLang == 'global';
     final jioLang = resolvedLang == 'global' ? 'english' : resolvedLang;
-    final ytmGlobalPool = <SongModel>[];
+    final country = _itunesCountryForLanguage(resolvedLang);
+
+    final ytmChartPool = <SongModel>[];
+    final streamChartPool = <SongModel>[];
     final jioPool = <SongModel>[];
 
     try {
-      final ytmFuture =
-          (isGlobalOrEnglish &&
-              cloudflareDatasource is CloudflareEdgeDatasourceImpl)
+      final ytmQuery = isGlobalOrEnglish
+          ? 'Billboard Global 200 Top Hits'
+          : 'YouTube Music Top $resolvedLang Songs';
+      final ytmFuture = (cloudflareDatasource is CloudflareEdgeDatasourceImpl)
           ? (cloudflareDatasource as CloudflareEdgeDatasourceImpl)
-                .searchYtmTracks('Billboard Global 200 Top Hits', limit: limit)
+                .searchYtmTracks(ytmQuery, limit: limit)
                 .catchError((_) => const <SongModel>[])
           : Future.value(const <SongModel>[]);
 
-      final jioFutures = Future.wait([
-        client
-            .get(ApiEndpoints.jioTrendingUri(language: jioLang, limit: 20))
-            .timeout(const Duration(seconds: 8)),
-        client
-            .get(ApiEndpoints.jioChartsUri(language: jioLang))
-            .timeout(const Duration(seconds: 8)),
-      ]);
+      final deezerFuture = isGlobalOrEnglish
+          ? _fetchDeezerChartTracks(limit: limit)
+          : Future.value(const <SongModel>[]);
 
-      final combined = await Future.wait([jioFutures, ytmFuture]);
-      final results = combined[0] as List<http.Response>;
-      ytmGlobalPool.addAll(
-        (combined[1] as List<SongModel>).where(_isPureGlobalEnglishTrack),
+      final itunesFuture = _fetchItunesRssTopTracks(
+        countryCode: country,
+        limit: limit,
+        languageFilter: isGlobalOrEnglish ? 'english' : resolvedLang,
       );
 
-      if (results[0].statusCode == 200) {
-        final list = jsonDecode(results[0].body);
+      final jioTrendingFuture = client
+          .get(ApiEndpoints.jioTrendingUri(language: jioLang, limit: 20))
+          .timeout(const Duration(seconds: 8))
+          .catchError((_) => http.Response('[]', 503));
+      final jioChartsFuture = client
+          .get(ApiEndpoints.jioChartsUri(language: jioLang))
+          .timeout(const Duration(seconds: 8))
+          .catchError((_) => http.Response('[]', 503));
+
+      final combined = await Future.wait([
+        deezerFuture,
+        itunesFuture,
+        ytmFuture,
+        jioTrendingFuture,
+        jioChartsFuture,
+      ]);
+
+      final deezerTracks = combined[0] as List<SongModel>;
+      final itunesTracks = combined[1] as List<SongModel>;
+      final ytmTracks = combined[2] as List<SongModel>;
+      final jioTrendingRes = combined[3] as http.Response;
+      final jioChartsRes = combined[4] as http.Response;
+
+      if (isGlobalOrEnglish) {
+        streamChartPool.addAll(deezerTracks.where(_isPureGlobalEnglishTrack));
+        streamChartPool.addAll(itunesTracks.where(_isPureGlobalEnglishTrack));
+        ytmChartPool.addAll(ytmTracks.where(_isPureGlobalEnglishTrack));
+      } else {
+        // For non-India global languages (Korean/Japanese/Spanish) or Hindi, Apple RSS provides genuine stream charts
+        if (country != 'in' || resolvedLang == 'hindi') {
+          streamChartPool.addAll(
+            itunesTracks.where(
+              (s) => _matchesRegionalTrackPurity(s, resolvedLang),
+            ),
+          );
+        } else {
+          streamChartPool.addAll(
+            itunesTracks.where(
+              (s) => QueueCalibrator.inferSongLanguage(s) == resolvedLang,
+            ),
+          );
+        }
+        ytmChartPool.addAll(
+          ytmTracks.where((s) => _matchesRegionalTrackPurity(s, resolvedLang)),
+        );
+      }
+
+      if (jioTrendingRes.statusCode == 200) {
+        final list = jsonDecode(jioTrendingRes.body);
         if (list is List) {
           for (final item in list) {
             final s = _parseWorkerSong(item);
@@ -334,8 +431,8 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
         }
       }
 
-      if (results[1].statusCode == 200) {
-        final charts = jsonDecode(results[1].body);
+      if (jioChartsRes.statusCode == 200) {
+        final charts = jsonDecode(jioChartsRes.body);
         if (charts is List) {
           final playlistIds = charts
               .whereType<Map>()
@@ -360,10 +457,24 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       }
     } catch (_) {}
 
-    final filteredJio = isGlobalOrEnglish
-        ? jioPool.where(_isPureGlobalEnglishTrack).toList()
-        : jioPool;
-    final pool = <SongModel>[...ytmGlobalPool, ...filteredJio];
+    List<SongModel> filteredJio;
+    if (isGlobalOrEnglish) {
+      filteredJio = jioPool.where(_isPureGlobalEnglishTrack).toList();
+    } else if (_indianRegionalLanguages.contains(resolvedLang)) {
+      final pureRegional = jioPool
+          .where((s) => _matchesRegionalTrackPurity(s, resolvedLang))
+          .toList();
+      filteredJio = pureRegional.length >= 6 ? pureRegional : jioPool;
+    } else {
+      filteredJio = jioPool;
+    }
+
+    // Prioritize stream-verified global/Apple charts first, then YTM chart results, then filtered Jio charts
+    final pool = <SongModel>[
+      ...streamChartPool,
+      ...ytmChartPool,
+      ...filteredJio,
+    ];
 
     if (pool.isEmpty) {
       final fallbackQuery = isGlobalOrEnglish
@@ -383,6 +494,146 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     }
 
     return _dedupSongs(pool, limit: limit);
+  }
+
+  Future<List<SongModel>> _fetchDeezerChartTracks({int limit = 25}) async {
+    try {
+      final uri = Uri.parse(
+        'https://api.deezer.com/chart/0/tracks?limit=${math.min(50, limit + 10)}',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map) return const [];
+      final items = decoded['data'];
+      if (items is! List) return const [];
+
+      final out = <SongModel>[];
+      for (final item in items) {
+        if (item is! Map) continue;
+        final title = _cleanHtml((item['title'] ?? '').toString()).trim();
+        final artistMap = item['artist'] is Map
+            ? Map<String, dynamic>.from(item['artist'] as Map)
+            : const <String, dynamic>{};
+        final albumMap = item['album'] is Map
+            ? Map<String, dynamic>.from(item['album'] as Map)
+            : const <String, dynamic>{};
+        final artist = _cleanHtml((artistMap['name'] ?? '').toString()).trim();
+        final album = _cleanHtml((albumMap['title'] ?? '').toString()).trim();
+        final rawCover =
+            (albumMap['cover_xl'] ??
+                    albumMap['cover_big'] ??
+                    albumMap['cover_medium'] ??
+                    artistMap['picture_xl'] ??
+                    artistMap['picture_big'] ??
+                    '')
+                .toString();
+        final thumb = ImageUtils.toHighResUrl(rawCover);
+        final durSec = int.tryParse((item['duration'] ?? '0').toString()) ?? 0;
+        final id = (item['id'] ?? '').toString();
+        if (title.isEmpty ||
+            artist.isEmpty ||
+            spamAndJunkFilter.hasMatch(title)) {
+          continue;
+        }
+        out.add(
+          SongModel(
+            id: id.isNotEmpty ? 'deezer_$id' : 'deezer_${out.length}',
+            title: title,
+            artist: artist,
+            album: album,
+            thumbnailUrl: thumb,
+            streamUrl: '',
+            duration: Duration(seconds: durSec > 0 ? durSec : 180),
+            source: 'deezer_chart',
+          ),
+        );
+      }
+      return out.take(limit).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<SongModel>> _fetchItunesRssTopTracks({
+    required String countryCode,
+    int limit = 25,
+    String languageFilter = 'english',
+  }) async {
+    try {
+      final safeLimit = math.min(50, limit + 10);
+      final uri = Uri.parse(
+        'https://itunes.apple.com/$countryCode/rss/topsongs/limit=$safeLimit/json',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map) return const [];
+      final feed = decoded['feed'];
+      if (feed is! Map) return const [];
+      final entries = feed['entry'];
+      if (entries is! List) return const [];
+
+      final out = <SongModel>[];
+      for (final entry in entries) {
+        if (entry is! Map) continue;
+        final title = _cleanHtml(
+          (entry['im:name'] is Map ? entry['im:name']['label'] : '').toString(),
+        ).trim();
+        final artist = _cleanHtml(
+          (entry['im:artist'] is Map ? entry['im:artist']['label'] : '')
+              .toString(),
+        ).trim();
+        final collection = entry['im:collection'];
+        final album = _cleanHtml(
+          (collection is Map && collection['im:name'] is Map
+                  ? collection['im:name']['label']
+                  : '')
+              .toString(),
+        ).trim();
+        final images = entry['im:image'];
+        String rawCover = '';
+        if (images is List && images.isNotEmpty) {
+          final lastImg = images.last;
+          if (lastImg is Map) {
+            rawCover = (lastImg['label'] ?? '').toString();
+          }
+        }
+        if (rawCover.isNotEmpty) {
+          rawCover = rawCover.replaceAll(
+            RegExp(r'/\d+x\d+bb\.(jpg|png|webp)'),
+            '/600x600bb.jpg',
+          );
+        }
+        final thumb = ImageUtils.toHighResUrl(rawCover);
+        final idMap = entry['id'];
+        final rawId =
+            (idMap is Map && idMap['attributes'] is Map
+                    ? idMap['attributes']['im:id']
+                    : '')
+                .toString();
+        if (title.isEmpty ||
+            artist.isEmpty ||
+            spamAndJunkFilter.hasMatch(title)) {
+          continue;
+        }
+        out.add(
+          SongModel(
+            id: rawId.isNotEmpty ? 'itunes_$rawId' : 'itunes_${out.length}',
+            title: title,
+            artist: artist,
+            album: album,
+            thumbnailUrl: thumb,
+            streamUrl: '',
+            duration: const Duration(minutes: 3),
+            source: 'itunes_chart',
+          ),
+        );
+      }
+      return out.take(limit).toList();
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// Selects the 5 least-most played eligible tracks from telemetry (rotating via [lastNostalgicAtMs])
@@ -782,7 +1033,11 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     int limit = 12,
   }) async {
     final resolvedLang = language;
+    final isGlobalOrEnglish =
+        resolvedLang == 'english' || resolvedLang == 'global';
+    final country = _itunesCountryForLanguage(resolvedLang);
     final parsed = <AlbumModel>[];
+    final streamChartAlbums = <AlbumModel>[];
 
     try {
       final base = ApiEndpoints.defaultCloudflareWorkerUrl.endsWith('/')
@@ -794,7 +1049,32 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       final uri = Uri.parse(
         '$base/jio/featured_albums?lang=${Uri.encodeComponent(resolvedLang)}&limit=$limit',
       );
-      final res = await client.get(uri).timeout(const Duration(seconds: 8));
+      final jioFuture = client
+          .get(uri)
+          .timeout(const Duration(seconds: 8))
+          .catchError((_) => http.Response('[]', 503));
+      final deezerAlbumsFuture = isGlobalOrEnglish
+          ? _fetchDeezerChartAlbums(limit: limit)
+          : Future.value(const <AlbumModel>[]);
+      final itunesAlbumsFuture =
+          (isGlobalOrEnglish || country != 'in' || resolvedLang == 'hindi')
+          ? _fetchItunesRssTopAlbums(
+              countryCode: country,
+              limit: limit,
+              languageTag: isGlobalOrEnglish ? 'english' : resolvedLang,
+            )
+          : Future.value(const <AlbumModel>[]);
+
+      final combined = await Future.wait([
+        deezerAlbumsFuture,
+        itunesAlbumsFuture,
+        jioFuture,
+      ]);
+
+      streamChartAlbums.addAll(combined[0] as List<AlbumModel>);
+      streamChartAlbums.addAll(combined[1] as List<AlbumModel>);
+
+      final res = combined[2] as http.Response;
       if (res.statusCode == 200) {
         final decoded = jsonDecode(res.body);
         final List<dynamic> items = decoded is List
@@ -819,9 +1099,8 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       }
     } catch (_) {}
 
-    final isGlobalOrEnglish =
-        resolvedLang == 'english' || resolvedLang == 'global';
-    final langFilteredParsed = parsed.where((a) {
+    final combinedAlbums = [...streamChartAlbums, ...parsed];
+    final langFilteredParsed = combinedAlbums.where((a) {
       if (isGlobalOrEnglish) return isPureEnglishAlbum(a);
       if (_indianRegionalLanguages.contains(resolvedLang)) {
         return _matchesRequestedRegionalAlbum(a, resolvedLang);
@@ -896,6 +1175,123 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
       );
     }
     return filtered;
+  }
+
+  Future<List<AlbumModel>> _fetchDeezerChartAlbums({int limit = 15}) async {
+    try {
+      final uri = Uri.parse(
+        'https://api.deezer.com/chart/0/albums?limit=${math.min(30, limit + 8)}',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map) return const [];
+      final items = decoded['data'];
+      if (items is! List) return const [];
+
+      final out = <AlbumModel>[];
+      for (final item in items) {
+        if (item is! Map) continue;
+        final title = _cleanHtml((item['title'] ?? '').toString()).trim();
+        final artistMap = item['artist'] is Map
+            ? Map<String, dynamic>.from(item['artist'] as Map)
+            : const <String, dynamic>{};
+        final artist = _cleanHtml((artistMap['name'] ?? '').toString()).trim();
+        final rawCover =
+            (item['cover_xl'] ??
+                    item['cover_big'] ??
+                    item['cover_medium'] ??
+                    '')
+                .toString();
+        final artwork = ImageUtils.toHighResUrl(rawCover);
+        final id = (item['id'] ?? '').toString();
+        if (title.isEmpty || artist.isEmpty || artwork.isEmpty) continue;
+        out.add(
+          AlbumModel(
+            id: id.isNotEmpty ? 'deezer_alb_$id' : 'deezer_alb_${out.length}',
+            title: title,
+            subtitle: artist,
+            artist: artist,
+            year: '',
+            language: 'english',
+            thumbnailUrl: artwork,
+            songCount: 10,
+          ),
+        );
+      }
+      return out.take(limit).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<AlbumModel>> _fetchItunesRssTopAlbums({
+    required String countryCode,
+    int limit = 15,
+    String languageTag = 'english',
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://itunes.apple.com/$countryCode/rss/topalbums/limit=${math.min(30, limit + 8)}/json',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map) return const [];
+      final feed = decoded['feed'];
+      if (feed is! Map) return const [];
+      final entries = feed['entry'];
+      if (entries is! List) return const [];
+
+      final out = <AlbumModel>[];
+      for (final entry in entries) {
+        if (entry is! Map) continue;
+        final title = _cleanHtml(
+          (entry['im:name'] is Map ? entry['im:name']['label'] : '').toString(),
+        ).trim();
+        final artist = _cleanHtml(
+          (entry['im:artist'] is Map ? entry['im:artist']['label'] : '')
+              .toString(),
+        ).trim();
+        final images = entry['im:image'];
+        String rawCover = '';
+        if (images is List && images.isNotEmpty) {
+          final lastImg = images.last;
+          if (lastImg is Map) rawCover = (lastImg['label'] ?? '').toString();
+        }
+        if (rawCover.isNotEmpty) {
+          rawCover = rawCover.replaceAll(
+            RegExp(r'/\d+x\d+bb\.(jpg|png|webp)'),
+            '/600x600bb.jpg',
+          );
+        }
+        final artwork = ImageUtils.toHighResUrl(rawCover);
+        final idMap = entry['id'];
+        final rawId =
+            (idMap is Map && idMap['attributes'] is Map
+                    ? idMap['attributes']['im:id']
+                    : '')
+                .toString();
+        if (title.isEmpty || artist.isEmpty || artwork.isEmpty) continue;
+        out.add(
+          AlbumModel(
+            id: rawId.isNotEmpty
+                ? 'itunes_alb_$rawId'
+                : 'itunes_alb_${out.length}',
+            title: title,
+            subtitle: artist,
+            artist: artist,
+            year: '',
+            language: languageTag,
+            thumbnailUrl: artwork,
+            songCount: 10,
+          ),
+        );
+      }
+      return out.take(limit).toList();
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override

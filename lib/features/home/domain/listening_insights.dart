@@ -80,6 +80,22 @@ class ListeningInsightsSnapshot {
       onRepeatSongs.isNotEmpty ||
       rediscoverSongs.isNotEmpty ||
       languageSplits.isNotEmpty;
+
+  ListeningInsightsSnapshot copyWith({
+    List<SongModel>? onRepeatSongs,
+    List<SongModel>? rediscoverSongs,
+  }) {
+    return ListeningInsightsSnapshot(
+      totalPlays: totalPlays,
+      uniqueTracks: uniqueTracks,
+      completionRatePercent: completionRatePercent,
+      languageSplits: languageSplits,
+      topGenres: topGenres,
+      topArtists: topArtists,
+      onRepeatSongs: onRepeatSongs ?? this.onRepeatSongs,
+      rediscoverSongs: rediscoverSongs ?? this.rediscoverSongs,
+    );
+  }
 }
 
 /// Computes universal, zero-cold-start Listening Insights (top genres,
@@ -331,19 +347,41 @@ class ListeningInsightsCalculator {
         <({SongModel song, double score, int lastMs, int plays})>[];
 
     SongModel resolveSongFromStat(SongPlayStatsModel st) {
+      final stThumb = ImageUtils.toHighResUrl(st.thumbnailUrl);
       final byId = metadataById[st.songId];
-      if (byId != null) return byId;
       final dummy = SongModel(
         id: st.songId,
         title: st.title,
         artist: st.artist,
-        album: '',
-        thumbnailUrl: '',
+        album: st.album,
+        thumbnailUrl: stThumb,
         streamUrl: '',
         duration: const Duration(minutes: 3),
         source: 'jiosaavn',
       );
-      return metadataByKey[SongIdentity.canonicalKey(dummy)] ?? dummy;
+      final byKey = metadataByKey[SongIdentity.canonicalKey(dummy)];
+      if (byId != null) {
+        final bestThumb = byId.thumbnailUrl.isNotEmpty
+            ? byId.thumbnailUrl
+            : ((byKey != null && byKey.thumbnailUrl.isNotEmpty)
+                  ? byKey.thumbnailUrl
+                  : stThumb);
+        final bestAlbum = byId.album.isNotEmpty
+            ? byId.album
+            : ((byKey != null && byKey.album.isNotEmpty)
+                  ? byKey.album
+                  : st.album);
+        return byId.copyWith(thumbnailUrl: bestThumb, album: bestAlbum);
+      }
+      if (byKey != null) {
+        return byKey.copyWith(
+          thumbnailUrl: byKey.thumbnailUrl.isNotEmpty
+              ? byKey.thumbnailUrl
+              : stThumb,
+          album: byKey.album.isNotEmpty ? byKey.album : st.album,
+        );
+      }
+      return dummy;
     }
 
     for (final st in playedStats) {
