@@ -1,4 +1,3 @@
-// ignore_for_file: avoid_print
 import 'package:flutter_test/flutter_test.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:dilse/data/datasources/local/audio_handler.dart';
