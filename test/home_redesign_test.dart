@@ -1230,6 +1230,106 @@ void main() {
         expect(audioVm.currentSong?.id, equals(homeVm.heroPickSong?.id));
       },
     );
+
+    testWidgets(
+      'HomeScreen replaces Listening Insights stats box with On Repeat & Rediscover album-style playlist cards',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        SharedPreferences.setMockInitialValues({});
+        final now = DateTime.now();
+        final telemetry = _FakeTelemetryDatasource([
+          SongPlayStatsModel(
+            songId: 'rep_1',
+            title: 'Blinding Lights',
+            artist: 'The Weeknd',
+            album: 'After Hours',
+            playCount: 9,
+            completedCount: 8,
+            lastPlayedAtMs: now
+                .subtract(const Duration(hours: 2))
+                .millisecondsSinceEpoch,
+          ),
+          SongPlayStatsModel(
+            songId: 'red_1',
+            title: 'Starboy',
+            artist: 'The Weeknd, Daft Punk',
+            album: 'Starboy',
+            playCount: 6,
+            completedCount: 5,
+            lastPlayedAtMs: now
+                .subtract(const Duration(days: 15))
+                .millisecondsSinceEpoch,
+          ),
+        ]);
+
+        final driver = _FakeAudioDriver();
+        final audioVm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: _FakeAudioRepository(),
+        );
+        final homeVm = HomeViewModel(
+          audioRepository: _FakeAudioRepository(),
+          homeCatalogRepository: _FakeHomeCatalogRepository(),
+          storageDatasource: _FakeStorageDatasource(),
+          telemetryDatasource: telemetry,
+        );
+        final updateVm = UpdateViewModel(
+          updateRepository: _StubUpdateRepository(),
+        );
+        final authVm = AuthViewModel();
+
+        addTearDown(() {
+          audioVm.dispose();
+          homeVm.dispose();
+          updateVm.dispose();
+          authVm.dispose();
+        });
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<AuthViewModel>.value(value: authVm),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: audioVm,
+              ),
+              ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
+              ChangeNotifierProvider<UpdateViewModel>.value(value: updateVm),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const HomeScreen(),
+            ),
+          ),
+        );
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        await tester.drag(find.byType(ListView).first, const Offset(0, -1400));
+        await tester.pump(const Duration(milliseconds: 120));
+
+        expect(find.text('LISTENING INSIGHTS'), findsNothing);
+        expect(find.text('Made From Your Rotation'), findsOneWidget);
+        expect(find.text('On Repeat'), findsOneWidget);
+        expect(find.text('Rediscover'), findsOneWidget);
+
+        await tester.tap(find.text('On Repeat'));
+        for (int i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(find.byType(CollectionDetailScreen), findsOneWidget);
+      },
+    );
   });
 }
 

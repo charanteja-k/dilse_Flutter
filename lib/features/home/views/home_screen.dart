@@ -9,7 +9,9 @@ import '../../auth/views/widgets/google_brand_mark.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/services/notification_permission_service.dart';
 import '../../../core/theme/theme_viewmodel.dart';
+import '../../../core/utils/image_utils.dart';
 import '../../../core/widgets/dilse_logo.dart';
+import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/dilse_radio_state.dart';
@@ -329,9 +331,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     ],
 
                                     if (homeVm
-                                        .listeningInsights
-                                        .hasInsights) ...[
-                                      _buildListeningInsightsCard(
+                                            .listeningInsights
+                                            .onRepeatSongs
+                                            .isNotEmpty ||
+                                        homeVm
+                                            .listeningInsights
+                                            .rediscoverSongs
+                                            .isNotEmpty) ...[
+                                      _buildSectionHeader(
+                                        context,
+                                        'Made From Your Rotation',
+                                        'Album mixes shaped by your top spins & past favorites',
+                                      ),
+                                      SizedBox(height: context.spacing.sm),
+                                      _buildPersonalMixAlbumsRow(
                                         context,
                                         homeVm.listeningInsights,
                                       ),
@@ -1392,13 +1405,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 SizedBox(width: context.spacing.xs),
-                Text(
-                  'LIVE • 24H BEAT-WAVE RADIO',
-                  style: context.typography.eyebrow.copyWith(
-                    color: context.colors.textPrimary,
+                Expanded(
+                  child: Text(
+                    'LIVE • 24H BEAT-WAVE RADIO',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.typography.eyebrow.copyWith(
+                      color: context.colors.textPrimary,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                SizedBox(width: context.spacing.xs),
                 Text(
                   '${radio.totalTracks} tracks',
                   style: context.typography.captionMuted,
@@ -1590,23 +1607,95 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildListeningInsightsCard(
+  Widget _buildPersonalMixAlbumsRow(
     BuildContext context,
     ListeningInsightsSnapshot insights,
   ) {
-    const barPalette = [
-      Color(0xFFFFFFFF),
-      Color(0xFF1DB954),
-      Color(0xFF94A3B8),
-      Color(0xFFFA2D48),
-    ];
+    final cards = <Widget>[];
+    if (insights.onRepeatSongs.isNotEmpty) {
+      cards.add(
+        Expanded(
+          child: _buildAlbumStyleMixCard(
+            context,
+            id: 'on_repeat',
+            title: 'On Repeat',
+            badgeLabel: 'ON REPEAT',
+            subtitle: _mixSubtitle(
+              insights.onRepeatSongs,
+              fallbackTag: 'High rotation',
+            ),
+            songs: insights.onRepeatSongs,
+            fallbackIcon: Icons.repeat_rounded,
+          ),
+        ),
+      );
+    }
+    if (insights.onRepeatSongs.isNotEmpty &&
+        insights.rediscoverSongs.isNotEmpty) {
+      cards.add(SizedBox(width: context.spacing.md));
+    }
+    if (insights.rediscoverSongs.isNotEmpty) {
+      cards.add(
+        Expanded(
+          child: _buildAlbumStyleMixCard(
+            context,
+            id: 'rediscover_favorites',
+            title: 'Rediscover',
+            badgeLabel: 'REDISCOVER',
+            subtitle: _mixSubtitle(
+              insights.rediscoverSongs,
+              fallbackTag: 'Past favorites',
+            ),
+            songs: insights.rediscoverSongs,
+            fallbackIcon: Icons.history_rounded,
+          ),
+        ),
+      );
+    } else if (insights.onRepeatSongs.isNotEmpty) {
+      cards.add(SizedBox(width: context.spacing.md));
+      cards.add(const Expanded(child: SizedBox.shrink()));
+    }
 
-    void openShelf(
-      String id,
-      String title,
-      String subtitle,
-      List<SongModel> songs,
-    ) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: cards),
+    );
+  }
+
+  String _mixSubtitle(List<SongModel> songs, {required String fallbackTag}) {
+    final artists = <String>[];
+    for (final s in songs) {
+      final primary = s.artist.split(RegExp(r'[,&]')).first.trim();
+      if (primary.isNotEmpty && !artists.contains(primary)) {
+        artists.add(primary);
+      }
+      if (artists.length >= 2) break;
+    }
+    if (artists.isNotEmpty) {
+      return '${songs.length} tracks • ${artists.join(', ')}';
+    }
+    return '${songs.length} tracks • $fallbackTag';
+  }
+
+  Widget _buildAlbumStyleMixCard(
+    BuildContext context, {
+    required String id,
+    required String title,
+    required String badgeLabel,
+    required String subtitle,
+    required List<SongModel> songs,
+    required IconData fallbackIcon,
+  }) {
+    final artworks = <String>[];
+    for (final s in songs) {
+      final art = ImageUtils.toHighResUrl(s.artworkUrl);
+      if (art.isNotEmpty && !artworks.contains(art)) {
+        artworks.add(art);
+      }
+      if (artworks.length == 4) break;
+    }
+
+    void openCollection() {
       HapticFeedback.lightImpact();
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -1616,213 +1705,211 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               title: title,
               subtitle: subtitle,
               iconKey: id,
-              imageUrl: songs.isNotEmpty ? songs.first.thumbnailUrl : null,
+              imageUrl: artworks.isNotEmpty ? artworks.first : null,
               songs: songs,
             ),
-            fallbackIcon: id == 'on_repeat'
-                ? Icons.repeat_rounded
-                : Icons.history_rounded,
+            fallbackIcon: fallbackIcon,
           ),
         ),
       );
     }
 
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
-      child: Container(
-        padding: EdgeInsets.all(context.spacing.md),
-        decoration: BoxDecoration(
-          color: context.colors.cardDarkSurface,
-          borderRadius: context.radius.asBorderRadiusCard,
-          border: Border.all(
-            color: context.colors.solidMatteBorder,
-            width: context.sizes.borderThin,
+    void playMix() {
+      HapticFeedback.mediumImpact();
+      context.read<AudioPlayerViewModel>().playFromQueue(
+        songs,
+        initialIndex: 0,
+      );
+      DilSeNotification.show(
+        context,
+        message: 'Playing $title (${songs.length} tracks)',
+      );
+    }
+
+    Widget buildTile(String url) {
+      return Image.network(
+        url,
+        fit: BoxFit.cover,
+        cacheWidth: 260,
+        cacheHeight: 260,
+        filterQuality: FilterQuality.high,
+        errorBuilder: (_, _, _) => Container(
+          color: context.colors.surfaceContainer,
+          child: Icon(
+            fallbackIcon,
+            color: context.colors.textSecondary,
+            size: context.sizes.iconMd,
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      );
+    }
+
+    Widget buildCoverArt() {
+      if (artworks.length >= 4) {
+        return Column(
           children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.insights_rounded,
-                  color: context.colors.textPrimary,
-                  size: context.sizes.iconSm,
-                ),
-                SizedBox(width: context.spacing.xs),
-                Expanded(
-                  child: Text(
-                    'LISTENING INSIGHTS',
-                    style: context.typography.eyebrow,
-                  ),
-                ),
-                Text(
-                  '${insights.totalPlays} plays • ${insights.completionRatePercent}% finished',
-                  style: context.typography.captionMuted,
-                ),
-              ],
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(child: buildTile(artworks[0])),
+                  const SizedBox(width: 1.5),
+                  Expanded(child: buildTile(artworks[1])),
+                ],
+              ),
             ),
-            if (insights.languageSplits.isNotEmpty) ...[
-              SizedBox(height: context.spacing.sm),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: SizedBox(
-                  height: 6,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < insights.languageSplits.length; i++)
-                        Expanded(
-                          flex: (insights.languageSplits[i].share * 100)
-                              .round()
-                              .clamp(4, 100),
-                          child: Container(
-                            margin: EdgeInsets.only(
-                              right: i < insights.languageSplits.length - 1
-                                  ? 2
-                                  : 0,
-                            ),
-                            color: barPalette[i % barPalette.length],
-                          ),
-                        ),
-                    ],
+            const SizedBox(height: 1.5),
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(child: buildTile(artworks[2])),
+                  const SizedBox(width: 1.5),
+                  Expanded(child: buildTile(artworks[3])),
+                ],
+              ),
+            ),
+          ],
+        );
+      }
+      if (artworks.isNotEmpty) {
+        return buildTile(artworks.first);
+      }
+      return Center(
+        child: Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: context.colors.surfaceContainer,
+            border: Border.all(
+              color: context.colors.solidMatteBorder,
+              width: 1,
+            ),
+          ),
+          child: Icon(
+            fallbackIcon,
+            color: context.colors.textPrimary,
+            size: context.sizes.iconLg,
+          ),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      onTap: openCollection,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 1.0,
+            child: ClipRRect(
+              borderRadius: context.radius.asBorderRadiusCard,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: context.colors.cardDarkSurface,
+                  borderRadius: context.radius.asBorderRadiusCard,
+                  border: Border.all(
+                    color: context.colors.solidMatteBorder,
+                    width: context.sizes.borderThin,
                   ),
                 ),
-              ),
-              SizedBox(height: context.spacing.xs),
-              Text(
-                insights.languageSplits
-                    .map((s) => '${s.percentage}% ${s.displayName}')
-                    .join(' • '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.typography.captionMuted.copyWith(
-                  color: context.colors.textPrimary,
-                  fontWeight: FontWeight.w600,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    buildCoverArt(),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 60,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: 0.78),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 10,
+                      bottom: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Text(
+                          badgeLabel,
+                          style: context.typography.eyebrow.copyWith(
+                            fontSize: 9.0,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: GestureDetector(
+                        onTap: playMix,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.35),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            color: Colors.black,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-            if (insights.topGenres.isNotEmpty) ...[
-              SizedBox(height: context.spacing.sm),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final g in insights.topGenres.take(3))
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: context.colors.oledBackground,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: context.colors.solidMatteBorder,
-                          width: 1,
-                        ),
-                      ),
-                      child: Text(
-                        '${g.label} ${g.percentage}%',
-                        style: context.typography.captionMuted.copyWith(
-                          color: context.colors.textPrimary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-            if (insights.onRepeatSongs.isNotEmpty ||
-                insights.rediscoverSongs.isNotEmpty) ...[
-              SizedBox(height: context.spacing.md),
-              Row(
-                children: [
-                  if (insights.onRepeatSongs.isNotEmpty)
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => openShelf(
-                          'on_repeat',
-                          'On Repeat',
-                          'Your highest-rotation tracks',
-                          insights.onRepeatSongs,
-                        ),
-                        icon: Icon(
-                          Icons.repeat_rounded,
-                          size: context.sizes.iconSm,
-                          color: context.colors.textPrimary,
-                        ),
-                        label: Text(
-                          'On Repeat (${insights.onRepeatSongs.length})',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.captionMuted.copyWith(
-                            color: context.colors.textPrimary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: context.colors.oledBackground,
-                          side: BorderSide(
-                            color: context.colors.solidMatteBorder,
-                            width: context.sizes.borderThin,
-                          ),
-                          padding: EdgeInsets.symmetric(
-                            vertical: context.spacing.xs,
-                            horizontal: context.spacing.xs,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: context.radius.asBorderRadiusFull,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (insights.onRepeatSongs.isNotEmpty &&
-                      insights.rediscoverSongs.isNotEmpty)
-                    SizedBox(width: context.spacing.sm),
-                  if (insights.rediscoverSongs.isNotEmpty)
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => openShelf(
-                          'rediscover_favorites',
-                          'Rediscover Favorites',
-                          'Past favorites ready for another spin',
-                          insights.rediscoverSongs,
-                        ),
-                        icon: Icon(
-                          Icons.history_rounded,
-                          size: context.sizes.iconSm,
-                          color: context.colors.textPrimary,
-                        ),
-                        label: Text(
-                          'Rediscover (${insights.rediscoverSongs.length})',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.captionMuted.copyWith(
-                            color: context.colors.textPrimary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: context.colors.oledBackground,
-                          side: BorderSide(
-                            color: context.colors.solidMatteBorder,
-                            width: context.sizes.borderThin,
-                          ),
-                          padding: EdgeInsets.symmetric(
-                            vertical: context.spacing.xs,
-                            horizontal: context.spacing.xs,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: context.radius.asBorderRadiusFull,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ],
-        ),
+            ),
+          ),
+          SizedBox(height: context.spacing.xs),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.typography.titleMedium.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.typography.captionMuted,
+          ),
+        ],
       ),
     );
   }
