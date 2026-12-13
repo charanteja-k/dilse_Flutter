@@ -2089,6 +2089,91 @@ void main() {
         );
       },
     );
+
+    test(
+      'fetchTopChartSongs(language: english) purges leaked Hindi trending/playlists and blends pure YTM Billboard tracks',
+      () async {
+        final expandedPlaylistIds = <String>[];
+        final mockClient = MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/jio/trending')) {
+            return http.Response(
+              jsonEncode([
+                {
+                  'id': 'leaked_hi_1',
+                  'title': 'Tu Mil Jaaye (From "KING")',
+                  'author': 'Sachin-Jigar, Arijit Singh',
+                  'thumbnail': 'https://c.saavncdn.com/1/k-150x150.jpg',
+                  'durationSeconds': 210,
+                },
+                {
+                  'id': 'clean_en_jio',
+                  'title': 'Espresso',
+                  'author': 'Sabrina Carpenter',
+                  'thumbnail': 'https://c.saavncdn.com/2/e-150x150.jpg',
+                  'durationSeconds': 175,
+                },
+              ]),
+              200,
+            );
+          }
+          if (path.endsWith('/jio/charts')) {
+            return http.Response(
+              jsonEncode([
+                {'id': '1134543272', 'title': 'Hindi: India Superhits Top 50'},
+                {'id': '999888777', 'title': 'Global Pop Top 50'},
+              ]),
+              200,
+            );
+          }
+          if (request.url.queryParameters['__call'] == 'playlist.getDetails') {
+            final listId = request.url.queryParameters['listid'] ?? '';
+            expandedPlaylistIds.add(listId);
+            return http.Response(jsonEncode({'list': []}), 200);
+          }
+          if (path.endsWith('/ytm/search')) {
+            return http.Response(
+              jsonEncode([
+                {
+                  'id': 'ytm_spam_mix',
+                  'title': 'Top 100 Songs 2026 (Billboard 2026 Top 100)',
+                  'author': 'ELIE.D',
+                  'thumbnail': 'https://i.ytimg.com/vi/abc/hqdefault.jpg',
+                  'durationSeconds': 3600,
+                },
+                {
+                  'id': 'J7p4bzqLvCw',
+                  'title': 'Blinding Lights',
+                  'author': 'The Weeknd',
+                  'thumbnail':
+                      'https://i.ytimg.com/vi/J7p4bzqLvCw/mqdefault.jpg',
+                  'durationSeconds': 200,
+                },
+              ]),
+              200,
+            );
+          }
+          return http.Response('[]', 404);
+        });
+
+        final catalogRepo = HomeCatalogRepositoryImpl(
+          client: mockClient,
+          cloudflareDatasource: CloudflareEdgeDatasourceImpl(
+            client: mockClient,
+          ),
+        );
+
+        final tracks = await catalogRepo.fetchTopChartSongs(
+          language: 'english',
+        );
+        expect(expandedPlaylistIds, isNot(contains('1134543272')));
+        expect(expandedPlaylistIds, contains('999888777'));
+        expect(tracks.map((t) => t.id), contains('J7p4bzqLvCw'));
+        expect(tracks.map((t) => t.id), contains('clean_en_jio'));
+        expect(tracks.map((t) => t.id), isNot(contains('leaked_hi_1')));
+        expect(tracks.map((t) => t.id), isNot(contains('ytm_spam_mix')));
+      },
+    );
   });
 }
 

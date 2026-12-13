@@ -220,6 +220,60 @@ class CuratedArtistsCatalog {
       language: 'english',
       defaultBadge: 'VOCALS',
     ),
+    CuratedArtistEntry(
+      id: '603814',
+      name: 'Sabrina Carpenter',
+      genre: 'Synth-Pop • Global Chart',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Sabrina_Carpenter_001_20250313025519_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'ESPRESSO',
+    ),
+    CuratedArtistEntry(
+      id: '3680991',
+      name: 'Chappell Roan',
+      genre: 'Alt-Pop • Anthems',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Chappell_Roan_000_20250806082533_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'POP ICON',
+    ),
+    CuratedArtistEntry(
+      id: '610240',
+      name: 'Eminem',
+      genre: 'Hip-Hop • Lyricist',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Eminem_003_20240403152835_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'LEGEND',
+    ),
+    CuratedArtistEntry(
+      id: '2255753',
+      name: 'Olivia Rodrigo',
+      genre: 'Pop-Rock • Alt',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Olivia_Rodrigo_003_20261113143145_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'GUTS',
+    ),
+    CuratedArtistEntry(
+      id: '755042',
+      name: 'Charlie Puth',
+      genre: 'Pop • Production',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Charlie_Puth_004_20221012071125_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'HITMAKER',
+    ),
+    CuratedArtistEntry(
+      id: '727680',
+      name: 'Hozier',
+      genre: 'Indie Folk • Soul',
+      imageUrl:
+          'https://c.saavncdn.com/artists/Hozier_004_20240822130716_500x500.jpg',
+      language: 'english',
+      defaultBadge: 'FOLK SOUL',
+    ),
 
     // Telugu & South Indian Voices
     CuratedArtistEntry(

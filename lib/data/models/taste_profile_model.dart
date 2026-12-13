@@ -376,6 +376,26 @@ class TasteCatalog {
       languages: ['korean', 'english'],
       genreIds: ['pop', 'hip_hop'],
     ),
+    TasteArtistSeed(
+      name: 'Chappell Roan',
+      languages: ['english'],
+      genreIds: ['pop', 'indie'],
+    ),
+    TasteArtistSeed(
+      name: 'Eminem',
+      languages: ['english'],
+      genreIds: ['hip_hop'],
+    ),
+    TasteArtistSeed(
+      name: 'Olivia Rodrigo',
+      languages: ['english'],
+      genreIds: ['pop', 'rock', 'indie'],
+    ),
+    TasteArtistSeed(
+      name: 'Hozier',
+      languages: ['english'],
+      genreIds: ['sufi_folk', 'indie', 'melody'],
+    ),
 
     // South India (Telugu, Tamil, Kannada, Malayalam)
     TasteArtistSeed(

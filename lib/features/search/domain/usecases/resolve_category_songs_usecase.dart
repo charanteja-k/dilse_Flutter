@@ -41,6 +41,50 @@ class ResolveCategorySongsUseCase {
     'marathi',
   ];
 
+  static bool _usesGlobalYtmPriority(SearchCategory category) =>
+      category.id == 'pop_global' ||
+      category.id == 'workout' ||
+      category.id == 'romance';
+
+  static List<String> _ytmGlobalQueriesFor(
+    SearchCategory category, {
+    int rotationSeed = 0,
+  }) {
+    final englishArchetypes = category.searchArchetypes
+        .where(
+          (a) =>
+              a.language.toLowerCase() == 'english' ||
+              a.language.toLowerCase() == 'global',
+        )
+        .map((a) => a.query)
+        .toList();
+    final primaryPool = switch (category.id) {
+      'pop_global' => [
+        'Billboard Global 200 Top Hits official audio',
+        'Today Top Hits Global English Pop',
+        ...englishArchetypes,
+      ],
+      'workout' => [
+        'High Energy Workout Gym Pop Hip Hop Hits',
+        'Power Workout Anthems Eminem Imagine Dragons',
+        ...englishArchetypes,
+      ],
+      'romance' => [
+        'Global Acoustic Romantic Love Songs English',
+        'Ed Sheeran Bruno Mars Taylor Swift Love Hits',
+        ...englishArchetypes,
+      ],
+      _ => englishArchetypes,
+    };
+    if (primaryPool.isEmpty) return const [];
+    final picked = <String>[];
+    for (var i = 0; i < math.min(2, primaryPool.length); i++) {
+      final q = primaryPool[(rotationSeed + i) % primaryPool.length];
+      if (!picked.contains(q)) picked.add(q);
+    }
+    return picked;
+  }
+
   static final RegExp _literalGenreTrapRegex = RegExp(
     r'^(?:'
     r'(?:deep\s+|best\s+|study\s+|relaxing\s+|peaceful\s+|calm(?:ing)?\s+|baby\s+|cat\s+|ambient\s+|chakra\s+)?(?:sleep|relax|relaxing|meditation|mindfulness|lullaby|white\s+noise|rain|nature)(?:\s+(?:music|sounds?|beats?|mix|tracks?|session|time|principles?))?'
@@ -229,6 +273,37 @@ class ResolveCategorySongsUseCase {
           return const <_TaggedCandidate>[];
         }
       }());
+    }
+
+    // LEVEL 2C: Global YouTube Music Priority Routing (/ytm/search) for Pop, Workout & Romance
+    if (audioRepository is AudioRepositoryImpl &&
+        _usesGlobalYtmPriority(category)) {
+      final ytmQueries = _ytmGlobalQueriesFor(
+        category,
+        rotationSeed: rotationSeed,
+      );
+      for (final ytmQuery in ytmQueries) {
+        futures.add(() async {
+          try {
+            final ytmTracks = await audioRepository
+                .searchYtmArtistFallback(ytmQuery, limit: 14)
+                .timeout(const Duration(milliseconds: 3500));
+            return ytmTracks
+                .map(
+                  (s) => _TaggedCandidate(
+                    song: s,
+                    language: QueueCalibrator.inferSongLanguage(s) != 'unknown'
+                        ? QueueCalibrator.inferSongLanguage(s)
+                        : 'english',
+                    origin: 'ytm_global',
+                  ),
+                )
+                .toList();
+          } catch (_) {
+            return const <_TaggedCandidate>[];
+          }
+        }());
+      }
     }
 
     final level12Batches = await Future.wait(futures);
@@ -521,6 +596,7 @@ class ResolveCategorySongsUseCase {
   }) {
     if (origin == 'editorial_playlist' ||
         origin == 'artist_catalog' ||
+        origin == 'ytm_global' ||
         origin == 'archetype' ||
         origin == 'ytm_fallback' ||
         origin == 'album') {
@@ -560,6 +636,7 @@ class ResolveCategorySongsUseCase {
   }) {
     var base = switch (origin) {
       'editorial_playlist' => 5.5,
+      'ytm_global' => 5.3,
       'artist_catalog' => 5.2,
       'album' => 4.8,
       'archetype' => 4.4,

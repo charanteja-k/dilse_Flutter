@@ -29,9 +29,43 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
   static final RegExp spamAndJunkFilter = RegExp(
     r'(\b(trending(\s+version)?|1\s*min(\s*mix)?|reels?(\s*version)?|viral(\s*version)?|'
     r'(speed|sped)(\s*up)?|slowed(\s*\+\s*reverb)?|karaoke|vol(ume)?\.?\s*\d+|'
-    r'greatest\s+hits|best\s+of|jukebox|compilation|mashup|workout\s+songs)\b)',
+    r'greatest\s+hits|best\s+of|jukebox|compilation|mashup|workout\s+songs|top\s+\d+\s+songs|full\s+album)\b)',
     caseSensitive: false,
   );
+
+  static final RegExp _regionalChartTitleRegex = RegExp(
+    r'\b(hindi|india|bollywood|telugu|tollywood|tamil|kollywood|punjabi|malayalam|kannada|bhojpuri|marathi|bengali|gujarati|haryanvi)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _indicScriptRegex = RegExp(r'[\u0900-\u0D7F]');
+
+  static const Set<String> _indianRegionalLanguages = {
+    'hindi',
+    'telugu',
+    'tamil',
+    'punjabi',
+    'malayalam',
+    'kannada',
+    'bengali',
+    'marathi',
+    'gujarati',
+    'bhojpuri',
+  };
+
+  static bool _isPureGlobalEnglishTrack(SongModel s) {
+    final inferred = QueueCalibrator.inferSongLanguage(s);
+    if (_indianRegionalLanguages.contains(inferred)) return false;
+    final meta = '${s.title} ${s.artist} ${s.album}';
+    if (_indicScriptRegex.hasMatch(meta)) return false;
+    // Drop Hindi/Indian soundtrack film tags (`(From "...")`) leaked into JioSaavn English charts.
+    if (s.source != 'ytm' &&
+        RegExp(r'\bfrom\s+"[^"]+"\b', caseSensitive: false).hasMatch(s.title) &&
+        inferred != 'english') {
+      return false;
+    }
+    return true;
+  }
 
   static final RegExp _compilationHintPattern = RegExp(
     r'\b(hits|collection|vol\.?\s*\d+|best|special|evergreen|golden|non[\s\-]?stop|pack|superhits)\b',
@@ -179,23 +213,42 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     final resolvedLang = (language != null && language.trim().isNotEmpty)
         ? language.trim().toLowerCase()
         : 'english';
-    final pool = <SongModel>[];
+    final isGlobalOrEnglish =
+        resolvedLang == 'english' || resolvedLang == 'global';
+    final jioLang = resolvedLang == 'global' ? 'english' : resolvedLang;
+    final ytmGlobalPool = <SongModel>[];
+    final jioPool = <SongModel>[];
+
     try {
-      final results = await Future.wait([
+      final ytmFuture =
+          (isGlobalOrEnglish &&
+              cloudflareDatasource is CloudflareEdgeDatasourceImpl)
+          ? (cloudflareDatasource as CloudflareEdgeDatasourceImpl)
+                .searchYtmTracks('Billboard Global 200 Top Hits', limit: limit)
+                .catchError((_) => const <SongModel>[])
+          : Future.value(const <SongModel>[]);
+
+      final jioFutures = Future.wait([
         client
-            .get(ApiEndpoints.jioTrendingUri(language: resolvedLang, limit: 20))
+            .get(ApiEndpoints.jioTrendingUri(language: jioLang, limit: 20))
             .timeout(const Duration(seconds: 8)),
         client
-            .get(ApiEndpoints.jioChartsUri(language: resolvedLang))
+            .get(ApiEndpoints.jioChartsUri(language: jioLang))
             .timeout(const Duration(seconds: 8)),
       ]);
+
+      final combined = await Future.wait([jioFutures, ytmFuture]);
+      final results = combined[0] as List<http.Response>;
+      ytmGlobalPool.addAll(
+        (combined[1] as List<SongModel>).where(_isPureGlobalEnglishTrack),
+      );
 
       if (results[0].statusCode == 200) {
         final list = jsonDecode(results[0].body);
         if (list is List) {
           for (final item in list) {
             final s = _parseWorkerSong(item);
-            if (s != null) pool.add(s);
+            if (s != null) jioPool.add(s);
           }
         }
       }
@@ -205,6 +258,11 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
         if (charts is List) {
           final playlistIds = charts
               .whereType<Map>()
+              .where((c) {
+                if (!isGlobalOrEnglish) return true;
+                final title = (c['title'] ?? '').toString();
+                return !_regionalChartTitleRegex.hasMatch(title);
+              })
               .map((c) => (c['id'] ?? '').toString())
               .where((id) => id.isNotEmpty)
               .take(2)
@@ -214,17 +272,21 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
               playlistIds.map((id) => _fetchJioPlaylistTracks(id, limit: 15)),
             );
             for (final tracks in expanded) {
-              pool.addAll(tracks);
+              jioPool.addAll(tracks);
             }
           }
         }
       }
     } catch (_) {}
 
+    final filteredJio = isGlobalOrEnglish
+        ? jioPool.where(_isPureGlobalEnglishTrack).toList()
+        : jioPool;
+    final pool = <SongModel>[...ytmGlobalPool, ...filteredJio];
+
     if (pool.isEmpty) {
-      final fallbackQuery =
-          (resolvedLang == 'english' || resolvedLang == 'global')
-          ? 'Today Top Hits Global English'
+      final fallbackQuery = isGlobalOrEnglish
+          ? 'Sabrina Carpenter The Weeknd Dua Lipa Bruno Mars Pop Hits'
           : (resolvedLang == 'hindi'
                 ? 'India Superhits Top 50'
                 : '$resolvedLang Top Hits');
@@ -232,7 +294,11 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
         fallbackQuery,
         limit: limit,
       );
-      pool.addAll(fallback);
+      pool.addAll(
+        isGlobalOrEnglish
+            ? fallback.where(_isPureGlobalEnglishTrack)
+            : fallback,
+      );
     }
 
     return _dedupSongs(pool, limit: limit);

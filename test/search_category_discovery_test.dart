@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:dilse/core/theme/app_theme.dart';
 import 'package:dilse/core/theme/theme_viewmodel.dart';
 import 'package:dilse/data/datasources/local/queue_manager.dart';
 import 'package:dilse/data/datasources/local/soloud_audio_driver.dart';
+import 'package:dilse/data/datasources/remote/cloudflare_edge_datasource.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/dilse_radio_state.dart';
@@ -11,13 +13,17 @@ import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/models/taste_profile_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
+import 'package:dilse/data/repositories/audio_repository_impl.dart';
 import 'package:dilse/data/repositories/home_catalog_repository.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'package:dilse/features/home/views/collection_detail_screen.dart';
+import 'package:dilse/features/search/data/datasources/curated_artists_catalog.dart';
 import 'package:dilse/features/search/domain/usecases/resolve_category_songs_usecase.dart';
 import 'package:dilse/features/search/viewmodels/search_viewmodel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -733,6 +739,94 @@ void main() {
           ),
           findsOneWidget,
         );
+      },
+    );
+  });
+
+  group('Global YTM Priority Routing & Verified Global Artist Catalog', () {
+    test(
+      'ResolveCategorySongsUseCase dispatches concurrent /ytm/search for pop_global, workout, and romance even when Jio pool is dense',
+      () async {
+        final ytmQueriesByCat = <String, List<String>>{};
+        for (final catId in ['pop_global', 'workout', 'romance']) {
+          final queries = <String>[];
+          final client = http_testing.MockClient((req) async {
+            if (req.url.path.endsWith('/ytm/search')) {
+              queries.add(req.url.queryParameters['q'] ?? '');
+              return http.Response(
+                jsonEncode([
+                  {
+                    'id': 'ytm_${catId}_1',
+                    'title': 'Global Hit $catId',
+                    'author': 'Sabrina Carpenter',
+                    'thumbnail':
+                        'https://i.ytimg.com/vi/abc12345678/mqdefault.jpg',
+                    'durationSeconds': 195,
+                  },
+                ]),
+                200,
+              );
+            }
+            if (req.url.path.endsWith('/jio/search')) {
+              // Return 20+ clean tracks so YTM isn't merely triggered by empty fallback
+              return http.Response(
+                jsonEncode([
+                  for (var i = 0; i < 20; i++)
+                    {
+                      'id': 'jio_${catId}_$i',
+                      'title': 'English Song $catId $i',
+                      'author': 'Bruno Mars',
+                      'thumbnail': 'https://c.saavncdn.com/10/s$i-500x500.jpg',
+                      'durationSeconds': 200,
+                    },
+                ]),
+                200,
+              );
+            }
+            return http.Response('[]', 200);
+          });
+
+          final repo = AudioRepositoryImpl(
+            remoteDatasource: CloudflareEdgeDatasourceImpl(client: client),
+          );
+          final songs = await const ResolveCategorySongsUseCase().execute(
+            category: _byId(catId),
+            audioRepository: repo,
+            preferredLanguages: const ['english'],
+            targetCount: 25,
+          );
+          ytmQueriesByCat[catId] = queries;
+          expect(queries, isNotEmpty);
+          expect(songs.map((s) => s.id), contains('ytm_${catId}_1'));
+        }
+        expect(
+          ytmQueriesByCat.keys,
+          containsAll(['pop_global', 'workout', 'romance']),
+        );
+      },
+    );
+
+    test(
+      'CuratedArtistsCatalog exposes verified 500x500 HTTPS portraits for added Global chart icons',
+      () {
+        for (final name in [
+          'Sabrina Carpenter',
+          'Chappell Roan',
+          'Eminem',
+          'Olivia Rodrigo',
+          'Charlie Puth',
+          'Hozier',
+        ]) {
+          final entry = CuratedArtistsCatalog.findByName(name);
+          expect(entry, isNotNull, reason: 'Missing $name in catalog');
+          expect(entry!.language, equals('english'));
+          expect(entry.imageUrl, startsWith('https://c.saavncdn.com/artists/'));
+          expect(entry.imageUrl, contains('500x500'));
+          expect(
+            PlaylistArtistFilter.isLegitimateArtistImage(entry.imageUrl),
+            isTrue,
+          );
+        }
       },
     );
   });
