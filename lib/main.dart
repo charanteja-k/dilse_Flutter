@@ -250,6 +250,7 @@ class DilseApp extends StatelessWidget {
               edgeArtistLookup: (name) =>
                   audioRepo.searchArtists(name, limit: 5),
               enableDeezerFallback: true,
+              enableWikimediaFallback: true,
             )..loadPersistedCache();
           },
           update: (_, client, audioRepo, previous) =>
@@ -259,6 +260,7 @@ class DilseApp extends StatelessWidget {
                 edgeArtistLookup: (name) =>
                     audioRepo.searchArtists(name, limit: 5),
                 enableDeezerFallback: true,
+                enableWikimediaFallback: true,
               )..loadPersistedCache()),
         ),
 

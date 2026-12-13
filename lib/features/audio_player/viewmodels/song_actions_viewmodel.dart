@@ -4,6 +4,8 @@ import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/repositories/audio_repository.dart';
+import '../../artists/domain/utils/artist_name_normalizer.dart';
+import '../../search/data/datasources/curated_artists_catalog.dart';
 
 /// Pure business ViewModel resolving album/artist navigation targets for
 /// contextual track action sheets without putting API calls inside Views.
@@ -88,26 +90,49 @@ class SongActionsViewModel extends ChangeNotifier {
   }
 
   /// Searches for an artist profile matching [artistName].
+  /// Always falls back to a canonical navigable [ArtistModel] so DHH, indie,
+  /// and global artists open cleanly into multi-tier discovery (`ArtistDetailViewModel`).
   Future<ArtistModel?> resolveArtistByName(String artistName) async {
-    final clean = artistName.trim();
-    if (clean.isEmpty || _isResolvingArtist) return null;
+    final normalized =
+        PlaylistArtistFilter.normalizeArtistName(artistName) ??
+        artistName.trim();
+    if (normalized.isEmpty || _isResolvingArtist) return null;
     _isResolvingArtist = true;
     if (!_isDisposed) notifyListeners();
 
     try {
-      final results = await audioRepository.searchArtists(clean, limit: 10);
-      if (results.isEmpty) return null;
-
-      final target = clean.toLowerCase();
-      for (final a in results) {
-        if (a.name.trim().toLowerCase() == target) return a;
+      final results = await audioRepository
+          .searchArtists(normalized, limit: 10)
+          .timeout(const Duration(seconds: 4))
+          .catchError((_) => const <ArtistModel>[]);
+      if (results.isNotEmpty) {
+        final targetKey = ArtistNameNormalizer.canonicalKey(normalized);
+        final target = normalized.toLowerCase();
+        for (final a in results) {
+          if (ArtistNameNormalizer.canonicalKey(a.name) == targetKey) {
+            return a;
+          }
+        }
+        for (final a in results) {
+          if (a.name.trim().toLowerCase().contains(target)) return a;
+        }
+        return results.first;
       }
-      for (final a in results) {
-        if (a.name.trim().toLowerCase().contains(target)) return a;
-      }
-      return results.first;
+      return ArtistModel(
+        id: 'artist_${ArtistNameNormalizer.canonicalKey(normalized)}',
+        name: normalized,
+        role: 'Artist',
+        thumbnailUrl:
+            CuratedArtistsCatalog.verifiedImageUrlFor(normalized) ?? '',
+      );
     } catch (_) {
-      return null;
+      return ArtistModel(
+        id: 'artist_${ArtistNameNormalizer.canonicalKey(normalized)}',
+        name: normalized,
+        role: 'Artist',
+        thumbnailUrl:
+            CuratedArtistsCatalog.verifiedImageUrlFor(normalized) ?? '',
+      );
     } finally {
       _isResolvingArtist = false;
       if (!_isDisposed) notifyListeners();

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../../core/theme/tokens/app_colors.dart';
 import '../../data/datasources/curated_artists_catalog.dart';
 import '../../domain/usecases/get_dynamic_artists_usecase.dart';
 
@@ -34,7 +35,12 @@ class _ArtistCardState extends State<ArtistCard> {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final colors =
+        theme.extension<AppColors>() ??
+        (isDark ? AppColors.dark : AppColors.light);
+    final textTheme = theme.textTheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cachePx = (260 * dpr).round().clamp(200, 720);
     final imageUrl = widget.artist.imageUrl;
@@ -43,6 +49,10 @@ class _ArtistCardState extends State<ArtistCard> {
     );
 
     final scale = _isPressed ? 0.96 : (_isHovered ? 1.02 : 1.0);
+    final cardSurface = colors.cardDarkSurface;
+    final borderColor = _isHovered
+        ? colors.textPrimary.withValues(alpha: 0.36)
+        : colors.solidMatteBorder;
 
     return RepaintBoundary(
       child: MouseRegion(
@@ -63,17 +73,12 @@ class _ArtistCardState extends State<ArtistCard> {
             curve: Curves.easeOutCubic,
             child: Container(
               decoration: BoxDecoration(
-                color: const Color(0xFF121214),
+                color: cardSurface,
                 borderRadius: BorderRadius.circular(18.0),
-                border: Border.all(
-                  color: Colors.white.withValues(
-                    alpha: _isHovered ? 0.42 : 0.14,
-                  ),
-                  width: 1.0,
-                ),
+                border: Border.all(color: borderColor, width: 1.0),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.42),
+                    color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.08),
                     blurRadius: 12.0,
                     offset: const Offset(0, 6),
                   ),
@@ -117,9 +122,7 @@ class _ArtistCardState extends State<ArtistCard> {
                                     end: Alignment.bottomCenter,
                                     colors: [
                                       Colors.transparent,
-                                      const Color(
-                                        0xFF121214,
-                                      ).withValues(alpha: 0.85),
+                                      cardSurface.withValues(alpha: 0.85),
                                     ],
                                   ),
                                 ),
@@ -128,7 +131,7 @@ class _ArtistCardState extends State<ArtistCard> {
 
                           if (_isHovered)
                             ColoredBox(
-                              color: Colors.white.withValues(alpha: 0.04),
+                              color: colors.textPrimary.withValues(alpha: 0.04),
                             ),
 
                           // Compact top-left status badge tucked cleanly away from center face
@@ -180,7 +183,7 @@ class _ArtistCardState extends State<ArtistCard> {
 
                     // Dedicated Lower Nameplate — zero overlap with face or initials medallion
                     Container(
-                      color: const Color(0xFF121214),
+                      color: cardSurface,
                       padding: const EdgeInsets.fromLTRB(12.0, 9.0, 12.0, 11.0),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -191,7 +194,7 @@ class _ArtistCardState extends State<ArtistCard> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: textTheme.titleMedium?.copyWith(
-                              color: Colors.white,
+                              color: colors.textPrimary,
                               fontSize: 14.0,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.25,
@@ -203,7 +206,7 @@ class _ArtistCardState extends State<ArtistCard> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: textTheme.bodySmall?.copyWith(
-                              color: const Color(0xFF8E8E93),
+                              color: colors.textSecondary,
                               fontSize: 11.0,
                               fontWeight: FontWeight.w500,
                             ),
@@ -222,9 +225,14 @@ class _ArtistCardState extends State<ArtistCard> {
   }
 
   Widget _buildInitialsPlaceholder(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final colors =
+        theme.extension<AppColors>() ??
+        (isDark ? AppColors.dark : AppColors.light);
+    final textTheme = theme.textTheme;
     return Container(
-      color: const Color(0xFF16161A),
+      color: colors.surfaceContainer,
       alignment: Alignment.center,
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -237,18 +245,15 @@ class _ArtistCardState extends State<ArtistCard> {
             height: circleSize,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: const Color(0xFF202026),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.14),
-                width: 1.2,
-              ),
+              color: colors.cardDarkSurface,
+              border: Border.all(color: colors.solidMatteBorder, width: 1.2),
             ),
             alignment: Alignment.center,
             child: Text(
               _initials(widget.artist.name),
               style: textTheme.titleLarge?.copyWith(
                 fontSize: (circleSize * 0.36).clamp(16.0, 26.0),
-                color: Colors.white.withValues(alpha: 0.90),
+                color: colors.textPrimary.withValues(alpha: 0.90),
                 fontWeight: FontWeight.w800,
                 letterSpacing: 0.5,
               ),

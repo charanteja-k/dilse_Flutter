@@ -465,5 +465,74 @@ void main() {
         );
       },
     );
+
+    test(
+      'Web mode runs CORS-safe edgeArtistLookup and Wikimedia musician portrait fallback without calling JioSaavn directly',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        var jioDirectCalled = false;
+        final mockClient = MockClient((request) async {
+          if (request.url.host.contains('jiosaavn.com')) {
+            jioDirectCalled = true;
+            return http.Response('{}', 200);
+          }
+          if (request.url.host.contains('wikipedia.org')) {
+            return http.Response(
+              jsonEncode({
+                'query': {
+                  'pages': {
+                    '1': {
+                      'title': 'Seedhe Maut',
+                      'extract':
+                          'Seedhe Maut are an Indian hip hop duo from New Delhi.',
+                      'thumbnail': {
+                        'source':
+                            'https://upload.wikimedia.org/wikipedia/commons/thumb/seedhe_maut.jpg',
+                      },
+                    },
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        });
+
+        final webResolver = ArtistImageResolver(
+          client: mockClient,
+          isWebOverride: true,
+          enableWikimediaFallback: true,
+          edgeArtistLookup: (name) async {
+            if (name == 'Sai Abhyankkar') {
+              return const [
+                ArtistModel(
+                  id: 'sai_1',
+                  name: 'Sai Abhyankkar',
+                  role: 'Singer',
+                  thumbnailUrl:
+                      'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/sai/600x600bb.jpg',
+                ),
+              ];
+            }
+            return const [];
+          },
+        );
+        addTearDown(webResolver.dispose);
+
+        final saiUrl = await webResolver.resolveArtistImage(
+          'Sai Abhyankkar',
+          useInitialsFallback: false,
+        );
+        final smUrl = await webResolver.resolveArtistImage(
+          'Seedhe Maut',
+          useInitialsFallback: false,
+        );
+
+        expect(jioDirectCalled, isFalse);
+        expect(saiUrl, contains('mzstatic.com'));
+        expect(smUrl, contains('upload.wikimedia.org'));
+      },
+    );
   });
 }

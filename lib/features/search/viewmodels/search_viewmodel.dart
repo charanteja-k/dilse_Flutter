@@ -15,6 +15,7 @@ import '../../../data/repositories/audio_repository_impl.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
 import '../../artists/data/services/artist_image_resolver.dart';
 import '../../artists/data/services/artist_personalization_service.dart';
+import '../../artists/domain/utils/artist_name_normalizer.dart';
 import '../data/datasources/curated_artists_catalog.dart';
 import '../domain/entities/search_category.dart';
 import '../domain/usecases/get_dynamic_artists_usecase.dart';
@@ -913,8 +914,48 @@ class SearchViewModel extends ChangeNotifier {
         );
       }
       _artistResults = cleanArtists;
+      final hasMatchingArtist = cleanArtists.any((a) {
+        final aKey = ArtistNameNormalizer.canonicalKey(a.name);
+        final qKey = ArtistNameNormalizer.canonicalKey(cleanQuery);
+        return qKey.isNotEmpty &&
+            (aKey == qKey || aKey.contains(qKey) || qKey.contains(aKey));
+      });
+      if (!hasMatchingArtist && cleanQuery.trim().length >= 2) {
+        final qKey = ArtistNameNormalizer.canonicalKey(cleanQuery);
+        String? inferredName;
+        String inferredArt = '';
+        for (final s in dedupSongs) {
+          for (final credit in ArtistNameNormalizer.extractCleanArtists(
+            s.artist,
+          )) {
+            final cKey = ArtistNameNormalizer.canonicalKey(credit);
+            if (cKey == qKey ||
+                (qKey.length >= 4 &&
+                    (cKey.contains(qKey) || qKey.contains(cKey)))) {
+              inferredName = credit;
+              break;
+            }
+          }
+          if (inferredName != null) break;
+        }
+        if (inferredName != null) {
+          inferredArt =
+              artistImageResolver?.getCachedPortraitOrEmpty(inferredName) ??
+              CuratedArtistsCatalog.verifiedImageUrlFor(inferredName) ??
+              '';
+          _artistResults = [
+            ArtistModel(
+              id: 'artist_${ArtistNameNormalizer.canonicalKey(inferredName)}',
+              name: inferredName,
+              role: 'Artist',
+              thumbnailUrl: inferredArt,
+            ),
+            ...cleanArtists,
+          ];
+        }
+      }
       unawaited(
-        _hydrateSearchArtistResultsPortraits(cleanArtists, epoch: epoch),
+        _hydrateSearchArtistResultsPortraits(_artistResults, epoch: epoch),
       );
 
       final historyEntry = plan.canonicalCorrection ?? cleanQuery;
@@ -945,7 +986,7 @@ class SearchViewModel extends ChangeNotifier {
     List<ArtistModel> initial, {
     required int epoch,
   }) async {
-    if (kIsWeb || artistImageResolver == null || initial.isEmpty) return;
+    if (artistImageResolver == null || initial.isEmpty) return;
     final missing = initial
         .where(
           (a) => !PlaylistArtistFilter.isLegitimateArtistImage(a.thumbnailUrl),

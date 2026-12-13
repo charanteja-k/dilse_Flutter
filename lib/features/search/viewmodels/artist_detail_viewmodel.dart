@@ -263,6 +263,23 @@ class ArtistDetailViewModel extends ChangeNotifier {
         }
       }
 
+      if (!PlaylistArtistFilter.isLegitimateArtistImage(_artist.thumbnailUrl) &&
+          artistImageResolver != null) {
+        final resolvedUrl = await artistImageResolver!
+            .resolveArtistImage(cleanName, useInitialsFallback: false)
+            .timeout(tierTimeout)
+            .catchError((_) => '');
+        if (_isDisposed || epoch != _loadEpoch) return;
+        if (resolvedUrl.isNotEmpty) {
+          _artist = ArtistModel(
+            id: _artist.id,
+            name: _artist.name,
+            role: _artist.role,
+            thumbnailUrl: resolvedUrl,
+          );
+        }
+      }
+
       // Tier 1b: Official artist top songs & top albums endpoint
       var details = (
         topSongs: const <SongModel>[],
@@ -455,6 +472,20 @@ class ArtistDetailViewModel extends ChangeNotifier {
       ).take(maxCatalogTracks).toList();
 
       final curatedAlbums = _dedupAndFilterAlbums(candidateAlbums);
+
+      if (_artist.thumbnailUrl.trim().isEmpty) {
+        final fallbackCover = rankedSongs
+            .map((s) => s.thumbnailUrl.trim())
+            .firstWhere((u) => u.isNotEmpty, orElse: () => '');
+        if (fallbackCover.isNotEmpty) {
+          _artist = ArtistModel(
+            id: _artist.id,
+            name: _artist.name,
+            role: _artist.role,
+            thumbnailUrl: fallbackCover,
+          );
+        }
+      }
 
       _topSongs = rankedSongs;
       _topAlbums = curatedAlbums;

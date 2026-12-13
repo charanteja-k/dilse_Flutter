@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:dilse/core/constants/api_endpoints.dart';
 import 'package:dilse/core/utils/image_utils.dart';
 import 'package:dilse/data/models/album_model.dart';
 import 'package:dilse/data/models/artist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
+import 'package:dilse/features/artists/domain/utils/artist_name_normalizer.dart';
+import 'package:dilse/features/search/data/datasources/curated_artists_catalog.dart';
 
 /// Contract for fetching songs, albums, and artists from remote edge services.
 abstract class CloudflareEdgeDatasource {
@@ -197,14 +201,92 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     int limit = 15,
     int page = 1,
   }) async {
+    final clean = query.trim();
+    if (clean.isEmpty) return const [];
+
+    final jioFuture = kIsWeb
+        ? Future.value(const <ArtistModel>[])
+        : _fetchJioSaavnArtists(clean, limit: limit, page: page);
+    final deezerFuture = (page == 1 && !kIsWeb)
+        ? _fetchDeezerArtists(clean, limit: math.min(limit, 8))
+        : Future.value(const <ArtistModel>[]);
+    final itunesFuture = (page == 1)
+        ? _fetchItunesArtistHits(clean, limit: math.min(limit, 5))
+        : Future.value(const <ArtistModel>[]);
+    final edgeTrackFuture = (page == 1)
+        ? _extractArtistsFromWorkerSongs(clean)
+        : Future.value(const <ArtistModel>[]);
+
+    final combined = await Future.wait([
+      jioFuture,
+      deezerFuture,
+      itunesFuture,
+      edgeTrackFuture,
+    ]);
+
+    final merged = <ArtistModel>[
+      ...combined[0],
+      ...combined[1],
+      ...combined[2],
+      ...combined[3],
+    ];
+    if (merged.isEmpty) return const [];
+
+    final byKey = <String, ArtistModel>{};
+    for (final artist in merged) {
+      final key = ArtistNameNormalizer.canonicalKey(artist.name);
+      if (key.isEmpty) continue;
+      final upgradedThumb = PlaylistArtistFilter.upgradeArtistImageUrl(
+        artist.thumbnailUrl,
+      );
+      final normalizedArtist = ArtistModel(
+        id: artist.id,
+        name: artist.name.trim(),
+        role: artist.role,
+        thumbnailUrl: upgradedThumb,
+      );
+      final existing = byKey[key];
+      if (existing == null) {
+        byKey[key] = normalizedArtist;
+      } else {
+        final existingLegit = PlaylistArtistFilter.isLegitimateArtistImage(
+          existing.thumbnailUrl,
+        );
+        final candidateLegit = PlaylistArtistFilter.isLegitimateArtistImage(
+          normalizedArtist.thumbnailUrl,
+        );
+        final existingSynthetic = existing.id.startsWith('artist_');
+        final candidateSynthetic = normalizedArtist.id.startsWith('artist_');
+        if ((!existingLegit && candidateLegit) ||
+            (existingSynthetic && !candidateSynthetic && candidateLegit)) {
+          byKey[key] = ArtistModel(
+            id: !candidateSynthetic ? normalizedArtist.id : existing.id,
+            name: normalizedArtist.name,
+            role: normalizedArtist.role.isNotEmpty
+                ? normalizedArtist.role
+                : existing.role,
+            thumbnailUrl: candidateLegit
+                ? normalizedArtist.thumbnailUrl
+                : existing.thumbnailUrl,
+          );
+        }
+      }
+    }
+    return byKey.values.take(limit).toList();
+  }
+
+  Future<List<ArtistModel>> _fetchJioSaavnArtists(
+    String query, {
+    required int limit,
+    required int page,
+  }) async {
     final uri = Uri.parse(
       'https://www.jiosaavn.com/api.php?__call=search.getArtistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=$limit&p=$page&q=${Uri.encodeComponent(query)}',
     );
-
     try {
       final response = await client
           .get(uri)
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 4));
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         if (decoded is Map && decoded['results'] is List) {
@@ -218,7 +300,133 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
         }
       }
     } catch (_) {}
-    return [];
+    return const [];
+  }
+
+  Future<List<ArtistModel>> _fetchDeezerArtists(
+    String query, {
+    int limit = 8,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://api.deezer.com/search/artist?q=${Uri.encodeComponent(query)}&limit=$limit',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map || decoded['data'] is! List) return const [];
+      final out = <ArtistModel>[];
+      for (final raw in (decoded['data'] as List)) {
+        if (raw is! Map) continue;
+        final item = Map<String, dynamic>.from(raw);
+        final rawImg =
+            (item['picture_xl'] ??
+                    item['picture_big'] ??
+                    item['picture_medium'] ??
+                    item['picture'] ??
+                    '')
+                .toString()
+                .trim();
+        final upgraded = rawImg.replaceFirst(
+          RegExp(r'/(?:56x56|250x250|1000x1000)-'),
+          '/500x500-',
+        );
+        final name = _unescapeHtml((item['name'] ?? '').toString()).trim();
+        if (name.isEmpty) continue;
+        out.add(
+          ArtistModel(
+            id: 'artist_${ArtistNameNormalizer.canonicalKey(name)}',
+            name: name,
+            role: 'Artist',
+            thumbnailUrl: upgraded,
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<ArtistModel>> _fetchItunesArtistHits(
+    String query, {
+    int limit = 5,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://itunes.apple.com/search?term=${Uri.encodeComponent(query)}&entity=song&limit=$limit',
+      );
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map || decoded['results'] is! List) return const [];
+      final queryKey = ArtistNameNormalizer.canonicalKey(query);
+      final seen = <String>{};
+      final out = <ArtistModel>[];
+      for (final raw in (decoded['results'] as List)) {
+        if (raw is! Map) continue;
+        final artistName = (raw['artistName'] ?? '').toString().trim();
+        final art100 = (raw['artworkUrl100'] ?? '').toString().trim();
+        if (artistName.isEmpty) continue;
+        final key = ArtistNameNormalizer.canonicalKey(artistName);
+        if (key.isEmpty || !seen.add(key)) continue;
+        if (!key.contains(queryKey) && !queryKey.contains(key)) continue;
+        final art600 = art100.replaceAll(
+          RegExp(r'/\d+x\d+bb\.(jpg|png|webp)'),
+          '/600x600bb.jpg',
+        );
+        out.add(
+          ArtistModel(
+            id: 'artist_$key',
+            name: artistName,
+            role: (raw['primaryGenreName'] ?? 'Artist').toString(),
+            thumbnailUrl: ImageUtils.toHighResUrl(art600),
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<ArtistModel>> _extractArtistsFromWorkerSongs(String query) async {
+    try {
+      final songs = await searchSongs(
+        query,
+        limit: 6,
+        page: 1,
+      ).timeout(const Duration(seconds: 4));
+      if (songs.isEmpty) return const [];
+      final queryNorm = ArtistNameNormalizer.normalize(query);
+      final queryKey = ArtistNameNormalizer.canonicalKey(query);
+      final seen = <String>{};
+      final out = <ArtistModel>[];
+      for (final song in songs) {
+        final parts = ArtistNameNormalizer.extractCleanArtists(song.artist);
+        for (final name in parts) {
+          final partNorm = ArtistNameNormalizer.normalize(name);
+          final partKey = ArtistNameNormalizer.canonicalKey(name);
+          if (partKey.isEmpty || !seen.add(partKey)) continue;
+          if (partKey == queryKey ||
+              partNorm.contains(queryNorm) ||
+              queryNorm.contains(partNorm)) {
+            out.add(
+              ArtistModel(
+                id: 'artist_$partKey',
+                name: name,
+                role: 'Artist',
+                thumbnailUrl:
+                    CuratedArtistsCatalog.verifiedImageUrlFor(name) ?? '',
+              ),
+            );
+          }
+        }
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override

@@ -18,6 +18,7 @@ import 'package:dilse/data/models/playlist_model.dart';
 import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
+import 'package:dilse/features/audio_player/viewmodels/song_actions_viewmodel.dart';
 import 'package:dilse/features/library/viewmodels/library_viewmodel.dart';
 import 'package:dilse/features/search/viewmodels/artist_detail_viewmodel.dart';
 import 'package:dilse/features/search/views/artist_detail_screen.dart';
@@ -721,6 +722,48 @@ void main() {
         expect(vm.currentSlideTracks.length, equals(30));
         vm.setSlide(2);
         expect(vm.currentSlideTracks.length, greaterThan(0));
+      },
+    );
+
+    test(
+      'SongActionsViewModel.resolveArtistByName never returns null when searchArtists is empty (e.g. Seedhe Maut) and hydrates ArtistDetailViewModel tracks & cover',
+      () async {
+        final repo = _ConfigurableArtistRepo()
+          ..artistsToReturn = const []
+          ..onSearchSongs = (query, limit, page) async => [
+            _track(
+              'sm_1',
+              'Namastute',
+              artist: 'Seedhe Maut',
+              album: 'Namastute',
+              thumb: 'https://c.saavncdn.com/11/sm-500x500.jpg',
+            ),
+            _track(
+              'sm_2',
+              'Nanchaku',
+              artist: 'Seedhe Maut, MC STAN',
+              album: 'Nayaab',
+              thumb: 'https://c.saavncdn.com/12/sm2-500x500.jpg',
+            ),
+          ];
+
+        final actionsVm = SongActionsViewModel(audioRepository: repo);
+        addTearDown(actionsVm.dispose);
+
+        final resolved = await actionsVm.resolveArtistByName('Seedhe Maut');
+        expect(resolved, isNotNull);
+        expect(resolved!.name, equals('Seedhe Maut'));
+
+        final detailVm = ArtistDetailViewModel(
+          audioRepository: repo,
+          artist: resolved,
+          ytmFallbackSearch: (_, {int limit = 20}) async => const [],
+        );
+        addTearDown(detailVm.dispose);
+        await detailVm.fetchArtistDetails();
+
+        expect(detailVm.topSongs.map((s) => s.title), contains('Namastute'));
+        expect(detailVm.artist.thumbnailUrl, isNotEmpty);
       },
     );
   });

@@ -7,12 +7,12 @@ import '../../../../data/models/artist_model.dart';
 import '../../../search/data/datasources/curated_artists_catalog.dart';
 import '../../domain/utils/artist_name_normalizer.dart';
 
-/// 4-tier shared artist portrait resolver & reactive cache:
+/// 5-tier shared artist portrait resolver & reactive cache:
 /// - Tier 1: O(1) curated catalog lookup + in-memory cache + SharedPreferences persistence.
 /// - Tier 2: Immediate dark-matte initials avatar fallback (zero latency, CORS-safe).
-/// - Tier 3A/B/C: Async JioSaavn artist lookup + optional Cloudflare Edge `searchArtists` +
-///   optional Deezer public artist portrait lookup (4s timeout, strict name verification,
-///   `50x50`/`150x150` -> `500x500` upgrade).
+/// - Tier 3A/B/C/D/E: Native JioSaavn artist lookup + Cloudflare Edge `edgeArtistLookup` +
+///   Deezer public artist portrait lookup + CORS-safe Wikimedia musician photo +
+///   iTunes release cover safety-net (4s timeout, strict name verification, `500x500` upgrade).
 class ArtistImageResolver extends ChangeNotifier {
   static const String persistedCachePrefKey = 'dilse_artist_portraits_cache_v1';
   static const Duration lookupTimeout = Duration(seconds: 4);
@@ -22,6 +22,7 @@ class ArtistImageResolver extends ChangeNotifier {
   customArtistLookup;
   final Future<List<ArtistModel>> Function(String artistName)? edgeArtistLookup;
   final bool enableDeezerFallback;
+  final bool enableWikimediaFallback;
   final bool? isWebOverride;
 
   final Map<String, String> _imageCache = {};
@@ -35,6 +36,7 @@ class ArtistImageResolver extends ChangeNotifier {
     this.customArtistLookup,
     this.edgeArtistLookup,
     this.enableDeezerFallback = false,
+    this.enableWikimediaFallback = false,
     this.isWebOverride,
   });
 
@@ -205,9 +207,7 @@ class ArtistImageResolver extends ChangeNotifier {
     try {
       final resolved = await future;
       if (resolved.isNotEmpty) return resolved;
-      final tier2 = initialsAvatarUrl(canonical);
-      _imageCache.putIfAbsent(key, () => tier2);
-      return useInitialsFallback ? tier2 : '';
+      return useInitialsFallback ? initialsAvatarUrl(canonical) : '';
     } finally {
       _inflightFetches.remove(key);
     }
@@ -219,21 +219,17 @@ class ArtistImageResolver extends ChangeNotifier {
   ) async {
     _attemptedFetches.add(key);
 
-    // Web CORS Guard: store Tier 2 placeholder immediately
-    if (_runningOnWeb) {
-      _imageCache[key] = initialsAvatarUrl(canonicalName);
-      return '';
-    }
-
     try {
       final queryNorm = ArtistNameNormalizer.normalize(canonicalName);
 
-      // Tier 3A: Primary artist endpoint (custom test lookup or direct JioSaavn)
-      final jioCandidates = await _queryArtistResults(canonicalName);
-      final jioHit = _pickLegitMatchingPortrait(jioCandidates, queryNorm);
-      if (jioHit != null) return _cacheAndNotify(key, jioHit);
+      // Tier 3A: Direct JioSaavn artist endpoint (skipped direct HTTP on Web to respect CORS)
+      if (!_runningOnWeb || customArtistLookup != null) {
+        final jioCandidates = await _queryArtistResults(canonicalName);
+        final jioHit = _pickLegitMatchingPortrait(jioCandidates, queryNorm);
+        if (jioHit != null) return _cacheAndNotify(key, jioHit);
+      }
 
-      // Tier 3B: Cloudflare Edge searchArtists fallback (handles direct ISP blocks)
+      // Tier 3B: Cloudflare Edge searchArtists fallback (CORS-safe on Web + Mobile)
       if (edgeArtistLookup != null) {
         final edgeCandidates = await edgeArtistLookup!(
           canonicalName,
@@ -242,8 +238,8 @@ class ArtistImageResolver extends ChangeNotifier {
         if (edgeHit != null) return _cacheAndNotify(key, edgeHit);
       }
 
-      // Tier 3C: Deezer Public Artist Portrait Search (global + regional press photos)
-      if (enableDeezerFallback) {
+      // Tier 3C: Deezer Public Artist Portrait Search (native/CORS-capable environments)
+      if (enableDeezerFallback && !_runningOnWeb) {
         final deezerCandidates = await _queryDeezerArtistResults(
           canonicalName,
         ).catchError((_) => const <ArtistModel>[]);
@@ -253,9 +249,118 @@ class ArtistImageResolver extends ChangeNotifier {
         );
         if (deezerHit != null) return _cacheAndNotify(key, deezerHit);
       }
+
+      // Tier 3D: CORS-safe Wikimedia musician photo + Apple iTunes release art fallback
+      if (enableWikimediaFallback) {
+        final wikiHit = await _queryWikimediaMusicianPhoto(
+          canonicalName,
+          queryNorm,
+        ).catchError((_) => null);
+        if (wikiHit != null) return _cacheAndNotify(key, wikiHit);
+
+        final itunesHit = await _queryItunesArtistReleaseCover(
+          canonicalName,
+          queryNorm,
+        ).catchError((_) => null);
+        if (itunesHit != null) return _cacheAndNotify(key, itunesHit);
+      }
     } catch (_) {}
 
     return '';
+  }
+
+  Future<String?> _queryWikimediaMusicianPhoto(
+    String artistName,
+    String queryNorm,
+  ) async {
+    final httpClient = client;
+    if (httpClient == null || queryNorm.isEmpty) return null;
+
+    final uri = Uri.parse(
+      'https://en.wikipedia.org/w/api.php?action=query&generator=search'
+      '&gsrsearch=${Uri.encodeComponent(artistName)}'
+      '&gsrlimit=4&prop=pageimages|extracts&exintro=1&explaintext=1'
+      '&pithumbsize=500&format=json&origin=*',
+    );
+    final res = await httpClient.get(uri).timeout(lookupTimeout);
+    if (res.statusCode != 200) return null;
+
+    final decoded = jsonDecode(res.body);
+    if (decoded is! Map) return null;
+    final query = decoded['query'];
+    if (query is! Map || query['pages'] is! Map) return null;
+
+    final musicContext = RegExp(
+      r'\b(musician|singer|rapper|hip[\s\-]?hop|duo|band|dj|producer|composer|playback|vocalist|songwriter|album)\b',
+      caseSensitive: false,
+    );
+
+    for (final page in (query['pages'] as Map).values) {
+      if (page is! Map) continue;
+      final titleNorm = ArtistNameNormalizer.normalize(
+        (page['title'] ?? '').toString(),
+      );
+      final extract = (page['extract'] ?? '').toString();
+      if (titleNorm.isEmpty || !musicContext.hasMatch(extract)) continue;
+
+      final isMatch =
+          titleNorm == queryNorm ||
+          titleNorm.contains(queryNorm) ||
+          queryNorm.contains(titleNorm);
+      if (!isMatch) continue;
+
+      final thumb = page['thumbnail'];
+      final url = thumb is Map ? (thumb['source'] ?? '').toString().trim() : '';
+      final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(url);
+      if (upgraded.isNotEmpty &&
+          !upgraded.toLowerCase().endsWith('.svg') &&
+          PlaylistArtistFilter.isLegitimateArtistImage(upgraded)) {
+        return upgraded;
+      }
+    }
+    return null;
+  }
+
+  Future<String?> _queryItunesArtistReleaseCover(
+    String artistName,
+    String queryNorm,
+  ) async {
+    final httpClient = client;
+    if (httpClient == null || queryNorm.isEmpty) return null;
+
+    final uri = Uri.parse(
+      'https://itunes.apple.com/search?term=${Uri.encodeComponent(artistName)}&entity=song&limit=5',
+    );
+    final res = await httpClient.get(uri).timeout(lookupTimeout);
+    if (res.statusCode != 200) return null;
+
+    final decoded = jsonDecode(res.body);
+    if (decoded is! Map || decoded['results'] is! List) return null;
+
+    for (final item in (decoded['results'] as List)) {
+      if (item is! Map) continue;
+      final artistNorm = ArtistNameNormalizer.normalize(
+        (item['artistName'] ?? '').toString(),
+      );
+      if (artistNorm.isEmpty) continue;
+      final isMatch =
+          artistNorm == queryNorm ||
+          artistNorm.contains(queryNorm) ||
+          queryNorm.contains(artistNorm);
+      if (!isMatch) continue;
+
+      final rawArt = (item['artworkUrl100'] ?? '').toString().trim();
+      if (rawArt.isEmpty) continue;
+      final art600 = rawArt.replaceAll(
+        RegExp(r'/\d+x\d+bb\.(jpg|png|webp)'),
+        '/600x600bb.jpg',
+      );
+      final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(art600);
+      if (PlaylistArtistFilter.isLegitimateArtistImage(upgraded)) {
+        return upgraded;
+      }
+    }
+    return null;
   }
 
   String _cacheAndNotify(String key, String upgradedUrl) {

@@ -200,10 +200,10 @@ class _SearchScreenState extends State<SearchScreen> {
         height: 48.0,
         padding: EdgeInsets.symmetric(horizontal: context.spacing.sm),
         decoration: BoxDecoration(
-          color: const Color(0xFF181818),
+          color: context.colors.surfaceContainer,
           borderRadius: BorderRadius.circular(14.0),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.08),
+            color: context.colors.solidMatteBorder,
             width: 1.0,
           ),
         ),
@@ -316,13 +316,13 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
                 decoration: BoxDecoration(
                   color: chip.isCorrection
-                      ? const Color(0xFF1E1E22)
-                      : const Color(0xFF161618),
+                      ? context.colors.textPrimary
+                      : context.colors.surfaceContainer,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
                     color: chip.isCorrection
-                        ? Colors.white.withValues(alpha: 0.45)
-                        : const Color(0xFF2E2E32),
+                        ? context.colors.textPrimary
+                        : context.colors.solidMatteBorder,
                     width: 1,
                   ),
                 ),
@@ -335,8 +335,8 @@ class _SearchScreenState extends State<SearchScreen> {
                           : Icons.search_rounded,
                       size: 13,
                       color: chip.isCorrection
-                          ? Colors.white
-                          : const Color(0xFF94A3B8),
+                          ? context.colors.oledBackground
+                          : context.colors.textSecondary,
                     ),
                     const SizedBox(width: 5),
                     Text(
@@ -345,7 +345,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: context.typography.captionMuted.copyWith(
                         color: chip.isCorrection
-                            ? Colors.white
+                            ? context.colors.oledBackground
                             : context.colors.textPrimary,
                         fontWeight: chip.isCorrection
                             ? FontWeight.w700
@@ -482,10 +482,10 @@ class _SearchScreenState extends State<SearchScreen> {
                               vertical: 6,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF181818),
+                              color: context.colors.surfaceContainer,
                               borderRadius: BorderRadius.circular(999),
                               border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.08),
+                                color: context.colors.solidMatteBorder,
                                 width: 1.0,
                               ),
                             ),
@@ -564,14 +564,14 @@ class _SearchScreenState extends State<SearchScreen> {
           width: 36,
           height: 36,
           decoration: BoxDecoration(
-            color: const Color(0xFF181818),
+            color: context.colors.surfaceContainer,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.08),
+              color: context.colors.solidMatteBorder,
               width: 1,
             ),
           ),
-          child: Icon(icon, color: Colors.white, size: 18),
+          child: Icon(icon, color: context.colors.textPrimary, size: 18),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -583,7 +583,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 style: textTheme.titleLarge?.copyWith(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: Colors.white,
+                  color: context.colors.textPrimary,
                   letterSpacing: -0.3,
                 ),
               ),
@@ -594,7 +594,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 style: textTheme.bodySmall?.copyWith(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
-                  color: Colors.white54,
+                  color: context.colors.textSecondary,
                 ),
               ),
             ],
@@ -851,10 +851,10 @@ class _SearchScreenState extends State<SearchScreen> {
                       width: 104,
                       height: 104,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF161618),
+                        color: context.colors.surfaceContainer,
                         borderRadius: context.radius.asBorderRadiusMd,
                         border: Border.all(
-                          color: const Color(0xFF2E2E32),
+                          color: context.colors.solidMatteBorder,
                           width: 1,
                         ),
                       ),
@@ -865,18 +865,18 @@ class _SearchScreenState extends State<SearchScreen> {
                               cacheWidth: 320,
                               cacheHeight: 320,
                               errorBuilder: (context, error, stackTrace) =>
-                                  const Center(
+                                  Center(
                                     child: Icon(
                                       Icons.album_rounded,
-                                      color: Color(0xFF5A5A62),
+                                      color: context.colors.textSecondary,
                                       size: 30,
                                     ),
                                   ),
                             )
-                          : const Center(
+                          : Center(
                               child: Icon(
                                 Icons.album_rounded,
-                                color: Color(0xFF5A5A62),
+                                color: context.colors.textSecondary,
                                 size: 30,
                               ),
                             ),
@@ -982,12 +982,12 @@ class _SearchScreenState extends State<SearchScreen> {
               ? parts.first[0].toUpperCase()
               : '${parts.first[0]}${parts.last[0]}'.toUpperCase());
     return Container(
-      color: const Color(0xFF1A1A20),
+      color: context.colors.surfaceContainer,
       alignment: Alignment.center,
       child: Text(
         initials,
         style: context.typography.titleMedium.copyWith(
-          color: Colors.white.withValues(alpha: 0.86),
+          color: context.colors.textPrimary.withValues(alpha: 0.86),
           fontWeight: FontWeight.w800,
           letterSpacing: 0.4,
         ),

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../../core/theme/tokens/app_colors.dart';
 
 /// 2-Box sliding segmented switcher (`Categories`, `Artists`) synced
 /// bidirectionally with the Search browse `PageView`.
-/// Strictly adheres to Rule #9 Matte Obsidian + Solid Ruby (#FA2D48) accents.
+/// Strictly adheres to DilSe Pure Monochrome Light/Dark tokens (`AppColors`).
 class SearchBrowseTabs extends StatelessWidget {
   final int activeIndex;
   final ValueChanged<int> onTabSelected;
@@ -14,9 +15,6 @@ class SearchBrowseTabs extends StatelessWidget {
     required this.onTabSelected,
   });
 
-  static const Color _kSurfaceCard = Color(0xFF181818);
-  static const Color _kBrandRuby = Color(0xFFFA2D48);
-
   static const List<({IconData icon, String label})> _tabs = [
     (icon: Icons.grid_view_rounded, label: 'Categories'),
     (icon: Icons.mic_external_on_rounded, label: 'Artists'),
@@ -24,17 +22,26 @@ class SearchBrowseTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final colors =
+        theme.extension<AppColors>() ??
+        (isDark ? AppColors.dark : AppColors.light);
+    final textTheme = theme.textTheme;
+    final activePillSurface = isDark
+        ? colors.cardDarkSurface
+        : colors.oledBackground;
+    final activePillBorder = isDark
+        ? colors.textPrimary.withValues(alpha: 0.34)
+        : colors.solidMatteBorder;
+
     return Container(
       height: 48.0,
       padding: const EdgeInsets.all(4.0),
       decoration: BoxDecoration(
-        color: _kSurfaceCard,
+        color: colors.surfaceContainer,
         borderRadius: BorderRadius.circular(14.0),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.08),
-          width: 1.0,
-        ),
+        border: Border.all(color: colors.solidMatteBorder, width: 1.0),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -50,12 +57,18 @@ class SearchBrowseTabs extends StatelessWidget {
                 width: boxWidth,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: _kBrandRuby.withValues(alpha: 0.18),
+                    color: activePillSurface,
                     borderRadius: BorderRadius.circular(10.0),
-                    border: Border.all(
-                      color: _kBrandRuby.withValues(alpha: 0.65),
-                      width: 1.0,
-                    ),
+                    border: Border.all(color: activePillBorder, width: 1.0),
+                    boxShadow: isDark
+                        ? null
+                        : [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.06),
+                              blurRadius: 6.0,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
                   ),
                 ),
               ),
@@ -81,8 +94,8 @@ class SearchBrowseTabs extends StatelessWidget {
                                 tab.icon,
                                 size: 15.0,
                                 color: isSelected
-                                    ? Colors.white
-                                    : Colors.white.withValues(alpha: 0.56),
+                                    ? colors.textPrimary
+                                    : colors.textSecondary,
                               ),
                               const SizedBox(width: 6.0),
                               Text(
@@ -95,8 +108,8 @@ class SearchBrowseTabs extends StatelessWidget {
                                       ? FontWeight.w700
                                       : FontWeight.w500,
                                   color: isSelected
-                                      ? Colors.white
-                                      : Colors.white.withValues(alpha: 0.62),
+                                      ? colors.textPrimary
+                                      : colors.textSecondary,
                                 ),
                               ),
                             ],

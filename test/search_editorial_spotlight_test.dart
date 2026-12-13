@@ -503,5 +503,57 @@ void main() {
         expect(portraitImg.alignment, equals(const Alignment(0.0, -0.35)));
       },
     );
+
+    testWidgets(
+      'SearchBrowseTabs and ArtistCard sync with AppTheme.lightTheme colors (no hardcoded dark #181818 / #121214 surfaces)',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  SearchBrowseTabs(activeIndex: 1, onTabSelected: (_) {}),
+                  SizedBox(
+                    width: 180,
+                    height: 220,
+                    child: ArtistCard(
+                      artist: const DynamicArtistItem(
+                        id: 'light_fa',
+                        name: 'Fred again..',
+                        genre: 'Electronic',
+                        imageUrl: '',
+                        language: 'english',
+                        badge: 'TOP ARTIST',
+                      ),
+                      onTap: () {},
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final artistNameText = tester.widget<Text>(find.text('Fred again..'));
+        expect(artistNameText.style?.color, equals(const Color(0xFF000000)));
+        final artistsTabLabel = tester.widget<Text>(find.text('Artists'));
+        expect(artistsTabLabel.style?.color, equals(const Color(0xFF000000)));
+
+        final containers = tester
+            .widgetList<Container>(find.byType(Container))
+            .where((c) => c.decoration is BoxDecoration)
+            .map((c) => (c.decoration as BoxDecoration).color)
+            .whereType<Color>()
+            .toList();
+        expect(
+          containers,
+          contains(AppTheme.lightTheme.scaffoldBackgroundColor),
+        );
+        expect(containers, isNot(contains(const Color(0xFF181818))));
+        expect(containers, isNot(contains(const Color(0xFF121214))));
+      },
+    );
   });
 }
