@@ -237,10 +237,28 @@ class DilseApp extends StatelessWidget {
               AlbumArtworkResolver(client: client, audioRepository: repo),
         ),
 
-        ChangeNotifierProvider<ArtistImageResolver>(
-          create: (context) =>
-              ArtistImageResolver(client: context.read<http.Client>())
-                ..loadPersistedCache(),
+        ChangeNotifierProxyProvider2<
+          http.Client,
+          AudioRepository,
+          ArtistImageResolver
+        >(
+          create: (context) {
+            final audioRepo = context.read<AudioRepository>();
+            return ArtistImageResolver(
+              client: context.read<http.Client>(),
+              edgeArtistLookup: (name) =>
+                  audioRepo.searchArtists(name, limit: 5),
+              enableDeezerFallback: true,
+            )..loadPersistedCache();
+          },
+          update: (_, client, audioRepo, previous) =>
+              previous ??
+              (ArtistImageResolver(
+                client: client,
+                edgeArtistLookup: (name) =>
+                    audioRepo.searchArtists(name, limit: 5),
+                enableDeezerFallback: true,
+              )..loadPersistedCache()),
         ),
 
         ChangeNotifierProxyProvider3<

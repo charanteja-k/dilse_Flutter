@@ -3,10 +3,10 @@ import 'package:flutter/services.dart';
 import '../../data/datasources/curated_artists_catalog.dart';
 import '../../domain/usecases/get_dynamic_artists_usecase.dart';
 
-/// Matte Obsidian featured artist card showing a verified full-bleed artist
-/// portrait (or dark monogram fallback while resolving), 3-stop vertical scrim,
-/// frosted badge pill (`TOP ARTIST` gold star / `FOR YOU` / editorial tag), and
-/// tactile press/hover spring animation.
+/// Matte Obsidian featured artist card featuring an unobstructed portrait-framed
+/// artist photo (top-aligned `Alignment(0, -0.35)` so faces never clip), a clean
+/// circular monogram fallback medallion, a corner badge pill, and a dedicated
+/// dark nameplate below so text never covers an artist's face.
 class ArtistCard extends StatefulWidget {
   final DynamicArtistItem artist;
   final VoidCallback onTap;
@@ -36,13 +36,13 @@ class _ArtistCardState extends State<ArtistCard> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cachePx = (240 * dpr).round().clamp(180, 720);
+    final cachePx = (260 * dpr).round().clamp(200, 720);
     final imageUrl = widget.artist.imageUrl;
     final hasLegitPhoto = PlaylistArtistFilter.isLegitimateArtistImage(
       imageUrl,
     );
 
-    final scale = _isPressed ? 0.96 : (_isHovered ? 1.025 : 1.0);
+    final scale = _isPressed ? 0.96 : (_isHovered ? 1.02 : 1.0);
 
     return RepaintBoundary(
       child: MouseRegion(
@@ -63,11 +63,11 @@ class _ArtistCardState extends State<ArtistCard> {
             curve: Curves.easeOutCubic,
             child: Container(
               decoration: BoxDecoration(
-                color: const Color(0xFF18181B),
-                borderRadius: BorderRadius.circular(20.0),
+                color: const Color(0xFF121214),
+                borderRadius: BorderRadius.circular(18.0),
                 border: Border.all(
                   color: Colors.white.withValues(
-                    alpha: _isHovered ? 0.45 : 0.16,
+                    alpha: _isHovered ? 0.42 : 0.14,
                   ),
                   width: 1.0,
                 ),
@@ -80,126 +80,133 @@ class _ArtistCardState extends State<ArtistCard> {
                 ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(20.0),
-                child: Stack(
-                  fit: StackFit.expand,
+                borderRadius: BorderRadius.circular(18.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Background Portrait
-                    Positioned.fill(
-                      child: hasLegitPhoto
-                          ? Image.network(
+                    // Upper Portrait Frame — completely unobstructed by artist name/subtitle
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (hasLegitPhoto)
+                            Image.network(
                               imageUrl,
                               fit: BoxFit.cover,
-                              alignment: Alignment.topCenter,
+                              alignment: const Alignment(0.0, -0.35),
                               cacheWidth: cachePx,
                               cacheHeight: cachePx,
                               filterQuality: FilterQuality.high,
                               errorBuilder: (_, _, _) =>
                                   _buildInitialsPlaceholder(context),
                             )
-                          : _buildInitialsPlaceholder(context),
-                    ),
+                          else
+                            _buildInitialsPlaceholder(context),
 
-                    // 3-Stop Vertical Scrim for crisp white typography
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.black.withValues(alpha: 0.22),
-                              Colors.black.withValues(alpha: 0.46),
-                              Colors.black.withValues(alpha: 0.92),
-                            ],
-                            stops: const [0.0, 0.45, 1.0],
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    if (_isHovered)
-                      Positioned.fill(
-                        child: ColoredBox(
-                          color: Colors.white.withValues(alpha: 0.05),
-                        ),
-                      ),
-
-                    // Foreground Badge + Artist Typography
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14.0,
-                        vertical: 12.0,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8.0,
-                              vertical: 4.0,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.45),
-                              borderRadius: BorderRadius.circular(10.0),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.20),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  widget.artist.isFromUserHistory
-                                      ? Icons.star_rounded
-                                      : Icons.local_fire_department_rounded,
-                                  size: 11.0,
-                                  color: widget.artist.isFromUserHistory
-                                      ? const Color(0xFFFFD700)
-                                      : Colors.white,
-                                ),
-                                const SizedBox(width: 4.0),
-                                Text(
-                                  widget.artist.badge,
-                                  style: textTheme.labelSmall?.copyWith(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.6,
-                                    color: Colors.white,
+                          // Subtle bottom-edge blend only (keeps face 100% bright & clear)
+                          if (hasLegitPhoto)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: 36,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.transparent,
+                                      const Color(
+                                        0xFF121214,
+                                      ).withValues(alpha: 0.85),
+                                    ],
                                   ),
                                 ),
-                              ],
+                              ),
+                            ),
+
+                          if (_isHovered)
+                            ColoredBox(
+                              color: Colors.white.withValues(alpha: 0.04),
+                            ),
+
+                          // Compact top-left status badge tucked cleanly away from center face
+                          Positioned(
+                            top: 8.0,
+                            left: 8.0,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7.0,
+                                vertical: 3.0,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.62),
+                                borderRadius: BorderRadius.circular(8.0),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.18),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    widget.artist.isFromUserHistory
+                                        ? Icons.star_rounded
+                                        : Icons.local_fire_department_rounded,
+                                    size: 10.5,
+                                    color: widget.artist.isFromUserHistory
+                                        ? const Color(0xFFFFD700)
+                                        : Colors.white,
+                                  ),
+                                  const SizedBox(width: 4.0),
+                                  Text(
+                                    widget.artist.badge,
+                                    style: textTheme.labelSmall?.copyWith(
+                                      fontSize: 9.0,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.5,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                widget.artist.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.titleMedium?.copyWith(
-                                  color: Colors.white,
-                                  fontSize: 15.0,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.3,
-                                ),
-                              ),
-                              const SizedBox(height: 2.0),
-                              Text(
-                                widget.artist.genre,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: Colors.white.withValues(alpha: 0.85),
-                                  fontSize: 11.0,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
+                        ],
+                      ),
+                    ),
+
+                    // Dedicated Lower Nameplate — zero overlap with face or initials medallion
+                    Container(
+                      color: const Color(0xFF121214),
+                      padding: const EdgeInsets.fromLTRB(12.0, 9.0, 12.0, 11.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.artist.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.titleMedium?.copyWith(
+                              color: Colors.white,
+                              fontSize: 14.0,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.25,
+                            ),
+                          ),
+                          const SizedBox(height: 2.0),
+                          Text(
+                            widget.artist.genre,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: const Color(0xFF8E8E93),
+                              fontSize: 11.0,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ],
                       ),
@@ -217,15 +224,37 @@ class _ArtistCardState extends State<ArtistCard> {
   Widget _buildInitialsPlaceholder(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     return Container(
-      color: const Color(0xFF1E1E2C),
+      color: const Color(0xFF16161A),
       alignment: Alignment.center,
-      child: Text(
-        _initials(widget.artist.name),
-        style: textTheme.headlineMedium?.copyWith(
-          color: Colors.white.withValues(alpha: 0.86),
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.5,
-        ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final circleSize = (constraints.biggest.shortestSide * 0.52).clamp(
+            44.0,
+            82.0,
+          );
+          return Container(
+            width: circleSize,
+            height: circleSize,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFF202026),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.14),
+                width: 1.2,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              _initials(widget.artist.name),
+              style: textTheme.titleLarge?.copyWith(
+                fontSize: (circleSize * 0.36).clamp(16.0, 26.0),
+                color: Colors.white.withValues(alpha: 0.90),
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
+              ),
+            ),
+          );
+        },
       ),
     );
   }

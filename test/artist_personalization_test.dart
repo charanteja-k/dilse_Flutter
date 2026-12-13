@@ -390,5 +390,80 @@ void main() {
         );
       },
     );
+
+    test(
+      'Tier 3B edgeArtistLookup & Tier 3C Deezer fallback resolve portraits for global & regional acts missing direct JioSaavn images',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final mockClient = MockClient((req) async {
+          if (req.url.host == 'api.deezer.com') {
+            final q = req.url.queryParameters['q'] ?? '';
+            if (q == 'Fred again..') {
+              return http.Response(
+                jsonEncode({
+                  'data': [
+                    {
+                      'id': 'dz_blank',
+                      'name': 'Fred again.. Tribute',
+                      'picture_xl':
+                          'https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg',
+                    },
+                    {
+                      'id': 'dz_real',
+                      'name': 'Fred again..',
+                      'picture_xl':
+                          'https://cdn-images.dzcdn.net/images/artist/abc123def456/1000x1000-000000-80-0-0.jpg',
+                    },
+                  ],
+                }),
+                200,
+              );
+            }
+            return http.Response(jsonEncode({'data': []}), 200);
+          }
+          return http.Response(jsonEncode({'results': []}), 200);
+        });
+
+        final resolver = ArtistImageResolver(
+          client: mockClient,
+          edgeArtistLookup: (name) async {
+            if (name == 'Tippu') {
+              return const [
+                ArtistModel(
+                  id: 'tippu_1',
+                  name: 'Tippu',
+                  role: 'Singer',
+                  thumbnailUrl:
+                      'https://c.saavncdn.com/artists/Tippu_002_150x150.jpg',
+                ),
+              ];
+            }
+            return const [];
+          },
+          enableDeezerFallback: true,
+        );
+        addTearDown(resolver.dispose);
+
+        final tippuUrl = await resolver.resolveArtistImage(
+          'Tippu',
+          useInitialsFallback: false,
+        );
+        expect(
+          tippuUrl,
+          equals('https://c.saavncdn.com/artists/Tippu_002_500x500.jpg'),
+        );
+
+        final fredUrl = await resolver.resolveArtistImage(
+          'Fred again..',
+          useInitialsFallback: false,
+        );
+        expect(
+          fredUrl,
+          equals(
+            'https://cdn-images.dzcdn.net/images/artist/abc123def456/500x500-000000-80-0-0.jpg',
+          ),
+        );
+      },
+    );
   });
 }

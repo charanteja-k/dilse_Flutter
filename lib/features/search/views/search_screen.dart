@@ -668,8 +668,10 @@ class _SearchScreenState extends State<SearchScreen> {
         LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
-            final crossAxisCount = width > 900 ? 4 : (width > 600 ? 3 : 2);
-            final aspectRatio = width > 600 ? 1.75 : 1.55;
+            final crossAxisCount = width > 1100
+                ? 5
+                : (width > 820 ? 4 : (width > 560 ? 3 : 2));
+            final aspectRatio = width > 600 ? 0.80 : 0.78;
 
             return GridView.builder(
               shrinkWrap: true,
@@ -934,18 +936,11 @@ class _SearchScreenState extends State<SearchScreen> {
                           ? Image.network(
                               artist.thumbnailUrl,
                               fit: BoxFit.cover,
+                              alignment: const Alignment(0.0, -0.35),
                               errorBuilder: (context, error, stackTrace) =>
-                                  Icon(
-                                    Icons.person_rounded,
-                                    color: context.colors.textSecondary,
-                                    size: context.sizes.iconLg,
-                                  ),
+                                  _buildArtistMonogram(context, artist.name),
                             )
-                          : Icon(
-                              Icons.person_rounded,
-                              color: context.colors.textSecondary,
-                              size: context.sizes.iconLg,
-                            ),
+                          : _buildArtistMonogram(context, artist.name),
                     ),
                   ),
                   SizedBox(height: context.spacing.xs),
@@ -971,6 +966,31 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildArtistMonogram(BuildContext context, String artistName) {
+    final parts = artistName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    final initials = parts.isEmpty
+        ? '?'
+        : (parts.length == 1
+              ? parts.first[0].toUpperCase()
+              : '${parts.first[0]}${parts.last[0]}'.toUpperCase());
+    return Container(
+      color: const Color(0xFF1A1A20),
+      alignment: Alignment.center,
+      child: Text(
+        initials,
+        style: context.typography.titleMedium.copyWith(
+          color: Colors.white.withValues(alpha: 0.86),
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
+        ),
       ),
     );
   }
@@ -1117,17 +1137,11 @@ class _SearchScreenState extends State<SearchScreen> {
                         ? Image.network(
                             artist.thumbnailUrl,
                             fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => Icon(
-                              Icons.person_rounded,
-                              color: context.colors.textSecondary,
-                              size: context.sizes.iconMd,
-                            ),
+                            alignment: const Alignment(0.0, -0.35),
+                            errorBuilder: (context, error, stackTrace) =>
+                                _buildArtistMonogram(context, artist.name),
                           )
-                        : Icon(
-                            Icons.person_rounded,
-                            color: context.colors.textSecondary,
-                            size: context.sizes.iconMd,
-                          ),
+                        : _buildArtistMonogram(context, artist.name),
                   ),
                 ),
                 SizedBox(width: context.spacing.md),

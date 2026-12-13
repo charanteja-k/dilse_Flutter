@@ -7,11 +7,12 @@ import '../../../../data/models/artist_model.dart';
 import '../../../search/data/datasources/curated_artists_catalog.dart';
 import '../../domain/utils/artist_name_normalizer.dart';
 
-/// 3-tier shared artist portrait resolver & reactive cache:
+/// 4-tier shared artist portrait resolver & reactive cache:
 /// - Tier 1: O(1) curated catalog lookup + in-memory cache + SharedPreferences persistence.
 /// - Tier 2: Immediate dark-matte initials avatar fallback (zero latency, CORS-safe).
-/// - Tier 3: Async JioSaavn artist lookup on native platforms (4s timeout, strict name &
-///   `c.saavncdn.com/artists/` verification, `50x50`/`150x150` -> `500x500` upgrade).
+/// - Tier 3A/B/C: Async JioSaavn artist lookup + optional Cloudflare Edge `searchArtists` +
+///   optional Deezer public artist portrait lookup (4s timeout, strict name verification,
+///   `50x50`/`150x150` -> `500x500` upgrade).
 class ArtistImageResolver extends ChangeNotifier {
   static const String persistedCachePrefKey = 'dilse_artist_portraits_cache_v1';
   static const Duration lookupTimeout = Duration(seconds: 4);
@@ -19,6 +20,8 @@ class ArtistImageResolver extends ChangeNotifier {
   final http.Client? client;
   final Future<List<ArtistModel>> Function(String artistName)?
   customArtistLookup;
+  final Future<List<ArtistModel>> Function(String artistName)? edgeArtistLookup;
+  final bool enableDeezerFallback;
   final bool? isWebOverride;
 
   final Map<String, String> _imageCache = {};
@@ -30,6 +33,8 @@ class ArtistImageResolver extends ChangeNotifier {
   ArtistImageResolver({
     this.client,
     this.customArtistLookup,
+    this.edgeArtistLookup,
+    this.enableDeezerFallback = false,
     this.isWebOverride,
   });
 
@@ -221,36 +226,116 @@ class ArtistImageResolver extends ChangeNotifier {
     }
 
     try {
-      final candidates = await _queryArtistResults(canonicalName);
       final queryNorm = ArtistNameNormalizer.normalize(canonicalName);
 
-      for (final candidate in candidates) {
-        final returnedNorm = ArtistNameNormalizer.normalize(candidate.name);
-        if (returnedNorm.isEmpty) continue;
+      // Tier 3A: Primary artist endpoint (custom test lookup or direct JioSaavn)
+      final jioCandidates = await _queryArtistResults(canonicalName);
+      final jioHit = _pickLegitMatchingPortrait(jioCandidates, queryNorm);
+      if (jioHit != null) return _cacheAndNotify(key, jioHit);
 
-        // Strict Name Verification
-        final isNameMatch =
-            returnedNorm.contains(queryNorm) ||
-            queryNorm.contains(returnedNorm);
-        if (!isNameMatch) continue;
+      // Tier 3B: Cloudflare Edge searchArtists fallback (handles direct ISP blocks)
+      if (edgeArtistLookup != null) {
+        final edgeCandidates = await edgeArtistLookup!(
+          canonicalName,
+        ).timeout(lookupTimeout).catchError((_) => const <ArtistModel>[]);
+        final edgeHit = _pickLegitMatchingPortrait(edgeCandidates, queryNorm);
+        if (edgeHit != null) return _cacheAndNotify(key, edgeHit);
+      }
 
-        // Image Quality Filter & Resolution Upgrade
-        final rawImg = candidate.thumbnailUrl.trim();
-        if (!rawImg.contains('c.saavncdn.com/artists/') ||
-            rawImg.contains('artist-default')) {
-          continue;
-        }
-        final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(rawImg);
-        if (PlaylistArtistFilter.isLegitimateArtistImage(upgraded)) {
-          _imageCache[key] = upgraded;
-          unawaited(_persistCache());
-          if (!_isDisposed) notifyListeners();
-          return upgraded;
-        }
+      // Tier 3C: Deezer Public Artist Portrait Search (global + regional press photos)
+      if (enableDeezerFallback) {
+        final deezerCandidates = await _queryDeezerArtistResults(
+          canonicalName,
+        ).catchError((_) => const <ArtistModel>[]);
+        final deezerHit = _pickLegitMatchingPortrait(
+          deezerCandidates,
+          queryNorm,
+        );
+        if (deezerHit != null) return _cacheAndNotify(key, deezerHit);
       }
     } catch (_) {}
 
     return '';
+  }
+
+  String _cacheAndNotify(String key, String upgradedUrl) {
+    _imageCache[key] = upgradedUrl;
+    unawaited(_persistCache());
+    if (!_isDisposed) notifyListeners();
+    return upgradedUrl;
+  }
+
+  String? _pickLegitMatchingPortrait(
+    List<ArtistModel> candidates,
+    String queryNorm,
+  ) {
+    for (final candidate in candidates) {
+      final returnedNorm = ArtistNameNormalizer.normalize(candidate.name);
+      if (returnedNorm.isEmpty) continue;
+
+      final isNameMatch =
+          returnedNorm.contains(queryNorm) || queryNorm.contains(returnedNorm);
+      if (!isNameMatch) continue;
+
+      final rawImg = candidate.thumbnailUrl.trim();
+      final lowerRaw = rawImg.toLowerCase();
+      if (lowerRaw.contains('saavncdn.com') &&
+          !lowerRaw.contains('/artists/')) {
+        continue;
+      }
+      if (lowerRaw.contains('dzcdn.net') &&
+          (lowerRaw.contains('/images/artist//') ||
+              lowerRaw.contains('d41d8cd98f00b204e9800998ecf8427e'))) {
+        continue;
+      }
+
+      final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(rawImg);
+      if (PlaylistArtistFilter.isLegitimateArtistImage(upgraded)) {
+        return upgraded;
+      }
+    }
+    return null;
+  }
+
+  Future<List<ArtistModel>> _queryDeezerArtistResults(String artistName) async {
+    final httpClient = client;
+    if (httpClient == null) return const [];
+
+    final uri = Uri.parse(
+      'https://api.deezer.com/search/artist?q=${Uri.encodeComponent(artistName)}&limit=5',
+    );
+    final res = await httpClient.get(uri).timeout(lookupTimeout);
+    if (res.statusCode != 200) return const [];
+
+    final decoded = jsonDecode(res.body);
+    if (decoded is! Map || decoded['data'] is! List) return const [];
+
+    final parsed = <ArtistModel>[];
+    for (final raw in (decoded['data'] as List)) {
+      if (raw is! Map) continue;
+      final item = Map<String, dynamic>.from(raw);
+      final rawImg =
+          (item['picture_xl'] ??
+                  item['picture_big'] ??
+                  item['picture_medium'] ??
+                  item['picture'] ??
+                  '')
+              .toString()
+              .trim();
+      final upgradedImg = rawImg.replaceFirst(
+        RegExp(r'/(?:56x56|250x250|1000x1000)-'),
+        '/500x500-',
+      );
+      parsed.add(
+        ArtistModel(
+          id: (item['id'] ?? '').toString(),
+          name: (item['name'] ?? '').toString(),
+          role: 'Artist',
+          thumbnailUrl: upgradedImg,
+        ),
+      );
+    }
+    return parsed;
   }
 
   Future<List<ArtistModel>> _queryArtistResults(String artistName) async {

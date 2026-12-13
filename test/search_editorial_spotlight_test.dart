@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dilse/core/theme/app_theme.dart';
 import 'package:dilse/core/theme/theme_viewmodel.dart';
 import 'package:dilse/data/datasources/local/play_telemetry_datasource.dart';
@@ -173,6 +174,7 @@ void main() {
   late SearchViewModel viewModel;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     mockRepo = MockAudioRepository();
     storage = _FakeStorageDatasource();
     telemetry = _FakeTelemetryDatasource();
@@ -442,6 +444,63 @@ void main() {
         }
         expect(find.byType(CollectionDetailScreen), findsOneWidget);
         expect(find.text('Hit Track 1'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ArtistCard uses unobstructed top portrait frame + dedicated nameplate with circular monogram fallback',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 380,
+                height: 240,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ArtistCard(
+                        artist: const DynamicArtistItem(
+                          id: 'art_photo',
+                          name: 'Tippu',
+                          genre: 'Playback Singer',
+                          imageUrl:
+                              'https://c.saavncdn.com/artists/Tippu_002_500x500.jpg',
+                          language: 'tamil',
+                          badge: 'TOP ARTIST',
+                          isFromUserHistory: true,
+                        ),
+                        onTap: () {},
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ArtistCard(
+                        artist: const DynamicArtistItem(
+                          id: 'art_fallback',
+                          name: 'Fred again..',
+                          genre: 'Electronic',
+                          imageUrl: '',
+                          language: 'english',
+                          badge: 'FOR YOU',
+                        ),
+                        onTap: () {},
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Tippu'), findsOneWidget);
+        expect(find.text('Fred again..'), findsOneWidget);
+        expect(find.text('FA'), findsOneWidget);
+
+        final portraitImg = tester.widget<Image>(find.byType(Image).first);
+        expect(portraitImg.alignment, equals(const Alignment(0.0, -0.35)));
       },
     );
   });

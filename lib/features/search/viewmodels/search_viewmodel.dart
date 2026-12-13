@@ -66,7 +66,6 @@ class SearchViewModel extends ChangeNotifier {
     if (artistPersonalizationService == null) {
       artistImageResolver?.addListener(_onPersonalizationUpdated);
     }
-    unawaited(_loadPersistedRecentSearches());
   }
 
   String _query = '';
@@ -224,11 +223,12 @@ class SearchViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
-  /// Refreshes personalized Artists and category cover art.
+  /// Refreshes personalized Artists, persisted recent searches, and category cover art.
   Future<void> loadBrowseDiscoveries({
     List<String> preferredLanguages = const [],
   }) async {
     await Future.wait([
+      _loadPersistedRecentSearches(),
       refreshDynamicArtists(preferredLanguages: preferredLanguages),
       if (!_hasLoadedCategoryArtworks) resolveCategoryArtworks(),
     ]);
@@ -383,13 +383,17 @@ class SearchViewModel extends ChangeNotifier {
     }
 
     if (updatedAny && !_isDisposed) {
+      final mergedPortraits = <String, String>{
+        ...?artistImageResolver?.verifiedPortraitSnapshot,
+        ..._resolvedUserArtistPortraits,
+      };
       _dynamicArtists = dynamicArtistsUseCase.execute(
         onboardingFavoriteArtists: onboardingFavorites,
         telemetryStats: stats,
         likedSongs: liked,
         listeningHistory: history,
         preferredLanguages: preferredLanguages,
-        resolvedPortraits: _resolvedUserArtistPortraits,
+        resolvedPortraits: mergedPortraits,
       );
       _safeNotify();
     }
@@ -889,7 +893,9 @@ class SearchViewModel extends ChangeNotifier {
         );
         final validUrl = PlaylistArtistFilter.isLegitimateArtistImage(upgraded)
             ? upgraded
-            : (CuratedArtistsCatalog.verifiedImageUrlFor(cleanName) ?? '');
+            : (artistImageResolver?.getCachedPortraitOrEmpty(cleanName) ??
+                  CuratedArtistsCatalog.verifiedImageUrlFor(cleanName) ??
+                  '');
         cleanArtists.add(
           ArtistModel(
             id: a.id,
@@ -900,6 +906,9 @@ class SearchViewModel extends ChangeNotifier {
         );
       }
       _artistResults = cleanArtists;
+      unawaited(
+        _hydrateSearchArtistResultsPortraits(cleanArtists, epoch: epoch),
+      );
 
       final historyEntry = plan.canonicalCorrection ?? cleanQuery;
       _recentSearchesTouched = true;
@@ -923,6 +932,52 @@ class SearchViewModel extends ChangeNotifier {
         _safeNotify();
       }
     }
+  }
+
+  Future<void> _hydrateSearchArtistResultsPortraits(
+    List<ArtistModel> initial, {
+    required int epoch,
+  }) async {
+    if (kIsWeb || artistImageResolver == null || initial.isEmpty) return;
+    final missing = initial
+        .where(
+          (a) => !PlaylistArtistFilter.isLegitimateArtistImage(a.thumbnailUrl),
+        )
+        .take(6)
+        .toList();
+    if (missing.isEmpty) return;
+
+    final resolved = await Future.wait(
+      missing.map(
+        (a) => artistImageResolver!
+            .resolveArtistImage(a.name, useInitialsFallback: false)
+            .catchError((_) => ''),
+      ),
+    );
+    if (_isDisposed || epoch != _searchEpoch) return;
+
+    final byName = <String, String>{};
+    for (var i = 0; i < missing.length; i++) {
+      final url = resolved[i];
+      if (PlaylistArtistFilter.isLegitimateArtistImage(url)) {
+        byName[missing[i].name] = url;
+      }
+    }
+    if (byName.isEmpty) return;
+
+    _artistResults = _artistResults
+        .map(
+          (a) => byName.containsKey(a.name)
+              ? ArtistModel(
+                  id: a.id,
+                  name: a.name,
+                  role: a.role,
+                  thumbnailUrl: byName[a.name]!,
+                )
+              : a,
+        )
+        .toList();
+    _safeNotify();
   }
 
   static int _searchRelevanceScore(
@@ -958,7 +1013,11 @@ class SearchViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  bool _recentSearchesLoaded = false;
+
   Future<void> _loadPersistedRecentSearches() async {
+    if (_recentSearchesLoaded || _isDisposed || _recentSearchesTouched) return;
+    _recentSearchesLoaded = true;
     try {
       final prefs = await SharedPreferences.getInstance().timeout(
         const Duration(milliseconds: 250),
