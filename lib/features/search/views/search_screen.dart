@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/widgets/dilse_notification.dart';
+import '../../../core/widgets/swipe_to_play_next_tile.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/quick_access_item.dart';
@@ -1363,100 +1364,104 @@ class _SearchScreenState extends State<SearchScreen> {
   }) {
     final durationStr = _formatDuration(song.duration);
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: context.radius.asBorderRadiusMd,
-        onTap: () => _onSongSelected(context, song),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
-          child: Row(
-            children: [
-              // Artwork Thumbnail
-              ClipRRect(
-                borderRadius: context.radius.asBorderRadiusSm,
-                child: Container(
-                  width: context.sizes.thumbnailMd,
-                  height: context.sizes.thumbnailMd,
-                  color: context.colors.cardDarkSurface,
-                  child: song.thumbnailUrl.isNotEmpty
-                      ? Image.network(
-                          song.thumbnailUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) => Icon(
+    return SwipeToPlayNextTile(
+      tileKey: ValueKey('search_${song.id}'),
+      song: song,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: context.radius.asBorderRadiusMd,
+          onTap: () => _onSongSelected(context, song),
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
+            child: Row(
+              children: [
+                // Artwork Thumbnail
+                ClipRRect(
+                  borderRadius: context.radius.asBorderRadiusSm,
+                  child: Container(
+                    width: context.sizes.thumbnailMd,
+                    height: context.sizes.thumbnailMd,
+                    color: context.colors.cardDarkSurface,
+                    child: song.thumbnailUrl.isNotEmpty
+                        ? Image.network(
+                            song.thumbnailUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) => Icon(
+                              Icons.music_note_rounded,
+                              color: context.colors.textSecondary,
+                              size: context.sizes.iconMd,
+                            ),
+                          )
+                        : Icon(
                             Icons.music_note_rounded,
                             color: context.colors.textSecondary,
                             size: context.sizes.iconMd,
                           ),
-                        )
-                      : Icon(
-                          Icons.music_note_rounded,
-                          color: context.colors.textSecondary,
-                          size: context.sizes.iconMd,
-                        ),
+                  ),
                 ),
-              ),
-              SizedBox(width: context.spacing.sm),
+                SizedBox(width: context.spacing.sm),
 
-              // Song Title & Subtitle with Equalizer
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (isPlayingThis && isAudioPlaying) ...[
-                          _MiniEqualizerWave(color: context.colors.brandRuby),
-                          SizedBox(width: context.spacing.xxs),
-                        ],
-                        Expanded(
-                          child: Text(
-                            song.title,
-                            style: context.typography.titleMedium.copyWith(
-                              color: isPlayingThis
-                                  ? context.colors.brandRuby
-                                  : context.colors.textPrimary,
-                              fontWeight: isPlayingThis
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
+                // Song Title & Subtitle with Equalizer
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (isPlayingThis && isAudioPlaying) ...[
+                            _MiniEqualizerWave(color: context.colors.brandRuby),
+                            SizedBox(width: context.spacing.xxs),
+                          ],
+                          Expanded(
+                            child: Text(
+                              song.title,
+                              style: context.typography.titleMedium.copyWith(
+                                color: isPlayingThis
+                                    ? context.colors.brandRuby
+                                    : context.colors.textPrimary,
+                                fontWeight: isPlayingThis
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: context.spacing.xxs),
-                    Text(
-                      song.artist.isNotEmpty ? song.artist : 'DilSe Track',
-                      style: context.typography.bodyMedium.copyWith(
-                        color: context.colors.textSecondary,
+                        ],
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
+                      SizedBox(height: context.spacing.xxs),
+                      Text(
+                        song.artist.isNotEmpty ? song.artist : 'DilSe Track',
+                        style: context.typography.bodyMedium.copyWith(
+                          color: context.colors.textSecondary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
 
-              // Duration text
-              if (durationStr.isNotEmpty) ...[
-                Text(durationStr, style: context.typography.captionMuted),
-                SizedBox(width: context.spacing.xs),
+                // Duration text
+                if (durationStr.isNotEmpty) ...[
+                  Text(durationStr, style: context.typography.captionMuted),
+                  SizedBox(width: context.spacing.xs),
+                ],
+
+                // More Options
+                IconButton(
+                  icon: Icon(
+                    Icons.more_vert_rounded,
+                    color: context.colors.textSecondary,
+                    size: context.sizes.iconSm,
+                  ),
+                  onPressed: () {
+                    SongOptionsBottomSheet.show(context, song);
+                  },
+                ),
               ],
-
-              // More Options
-              IconButton(
-                icon: Icon(
-                  Icons.more_vert_rounded,
-                  color: context.colors.textSecondary,
-                  size: context.sizes.iconSm,
-                ),
-                onPressed: () {
-                  SongOptionsBottomSheet.show(context, song);
-                },
-              ),
-            ],
+            ),
           ),
         ),
       ),

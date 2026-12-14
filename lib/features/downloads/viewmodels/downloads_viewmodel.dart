@@ -284,6 +284,94 @@ class DownloadsViewModel extends ChangeNotifier {
     }
   }
 
+  /// Returns `true` when every non-empty track in [songs] is saved offline.
+  bool areAllSongsDownloaded(List<SongModel> songs) {
+    if (songs.isEmpty) return false;
+    return songs.every(isSongDownloaded);
+  }
+
+  /// Returns `true` while any song in [songs] has an active download in flight.
+  bool isAnySongDownloading(List<SongModel> songs) {
+    if (songs.isEmpty) return false;
+    return songs.any((s) => _downloadingIds.contains(s.id));
+  }
+
+  /// Downloads all songs in [songs] in bounded chunks of 2 to avoid socket
+  /// saturation while skipping tracks already present offline.
+  Future<({int downloaded, int skipped, int failed, String message})>
+  downloadSongsBatch(
+    List<SongModel> songs, {
+    String? overrideDirectoryPath,
+  }) async {
+    if (songs.isEmpty) {
+      return (
+        downloaded: 0,
+        skipped: 0,
+        failed: 0,
+        message: 'No tracks available to download.',
+      );
+    }
+    if (kIsWeb) {
+      return (
+        downloaded: 0,
+        skipped: 0,
+        failed: songs.length,
+        message: 'Offline downloads are supported on Android devices only.',
+      );
+    }
+
+    final uniqueSongs = SongIdentity.deduplicate(songs);
+    var downloaded = 0;
+    var skipped = 0;
+    var failed = 0;
+
+    const concurrency = 2;
+    for (var i = 0; i < uniqueSongs.length; i += concurrency) {
+      final end = (i + concurrency).clamp(0, uniqueSongs.length);
+      final chunk = uniqueSongs.sublist(i, end);
+      final results = await Future.wait(
+        chunk.map((song) async {
+          if (isSongDownloaded(song)) {
+            return (skipped: true, success: true);
+          }
+          final res = await downloadSong(
+            song,
+            overrideDirectoryPath: overrideDirectoryPath,
+          );
+          return (skipped: false, success: res.success);
+        }),
+      );
+      for (final res in results) {
+        if (res.skipped) {
+          skipped++;
+        } else if (res.success) {
+          downloaded++;
+        } else {
+          failed++;
+        }
+      }
+    }
+
+    final String message;
+    if (downloaded == 0 && skipped == uniqueSongs.length) {
+      message = 'All ${uniqueSongs.length} tracks are already saved offline.';
+    } else if (downloaded > 0 && failed == 0) {
+      message =
+          'Downloaded $downloaded ${downloaded == 1 ? 'track' : 'tracks'} offline.';
+    } else if (downloaded > 0) {
+      message = 'Saved $downloaded offline ($failed failed).';
+    } else {
+      message = 'Could not download selected tracks.';
+    }
+
+    return (
+      downloaded: downloaded,
+      skipped: skipped,
+      failed: failed,
+      message: message,
+    );
+  }
+
   Future<void> removeDownload(String songId) async {
     final idx = _downloadedSongs.indexWhere((s) => s.id == songId);
     if (idx != -1) {

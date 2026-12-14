@@ -1,5 +1,8 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/widgets/dilse_notification.dart';
@@ -7,8 +10,10 @@ import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/playlist_model.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/repositories/audio_repository.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
+import '../../downloads/viewmodels/downloads_viewmodel.dart';
 import '../../search/views/album_detail_screen.dart';
 import '../../search/views/artist_detail_screen.dart';
 import '../viewmodels/library_viewmodel.dart';
@@ -148,6 +153,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Row(
             children: [
               IconButton(
+                tooltip: 'Import Playlist',
+                icon: Icon(
+                  Icons.file_download_outlined,
+                  color: context.colors.textPrimary,
+                  size: context.sizes.iconMd,
+                ),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  _showImportPlaylistDialog(context, vm);
+                },
+              ),
+              IconButton(
+                tooltip: 'Filter Vault',
                 icon: Icon(
                   Icons.search_rounded,
                   color: context.colors.textPrimary,
@@ -161,6 +179,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 },
               ),
               IconButton(
+                tooltip: 'New Playlist',
                 icon: Icon(
                   Icons.add_rounded,
                   color: context.colors.textPrimary,
@@ -643,15 +662,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
                 ),
-                IconButton(
+                PopupMenuButton<String>(
+                  tooltip: 'Playlist Options',
+                  padding: EdgeInsets.zero,
                   icon: Icon(
-                    Icons.delete_outline_rounded,
+                    Icons.more_vert_rounded,
                     color: context.colors.textSecondary,
                     size: context.sizes.iconSm,
                   ),
-                  onPressed: () => vm.deletePlaylist(pl.id),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
+                  color: context.colors.cardDarkSurface,
+                  onSelected: (action) async {
+                    if (action == 'rename') {
+                      _showRenamePlaylistDialog(context, pl, vm);
+                    } else if (action == 'export_m3u') {
+                      await _exportPlaylist(context, pl, asJson: false);
+                    } else if (action == 'export_json') {
+                      await _exportPlaylist(context, pl, asJson: true);
+                    } else if (action == 'delete') {
+                      await vm.deletePlaylist(pl.id);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (!pl.id.startsWith('inbuilt_'))
+                      const PopupMenuItem(
+                        value: 'rename',
+                        child: Text('Rename Playlist'),
+                      ),
+                    const PopupMenuItem(
+                      value: 'export_m3u',
+                      child: Text('Export (.m3u)'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'export_json',
+                      child: Text('Export (JSON)'),
+                    ),
+                    if (!pl.id.startsWith('inbuilt_'))
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete Playlist'),
+                      ),
+                  ],
                 ),
               ],
             ),
@@ -1311,208 +1361,320 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
       isScrollControlled: true,
-      builder: (ctx) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.7,
-          minChildSize: 0.4,
-          maxChildSize: 0.95,
-          expand: false,
-          builder: (_, scrollController) {
-            return Padding(
-              padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      margin: EdgeInsets.symmetric(
-                        vertical: context.spacing.sm,
-                      ),
-                      decoration: BoxDecoration(
-                        color: context.colors.solidMatteBorder,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          pl.title,
-                          style: context.typography.headlineMedium.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (pl.songs.isNotEmpty)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: 'Start Auto Queue from Seed',
-                              icon: Icon(
-                                Icons.sensors_rounded,
-                                color: context.colors.textSecondary,
-                                size: context.sizes.iconMd,
-                              ),
-                              onPressed: () {
-                                HapticFeedback.lightImpact();
-                                Navigator.pop(ctx);
-                                context.read<AudioPlayerViewModel>().playSong(
-                                  pl.songs.first,
-                                );
-                              },
-                            ),
-                            IconButton(
-                              tooltip: 'Play Playlist',
-                              icon: Icon(
-                                Icons.play_circle_fill_rounded,
-                                color: context.colors.textPrimary,
-                                size: context.sizes.iconLg,
-                              ),
-                              onPressed: () {
-                                HapticFeedback.lightImpact();
-                                Navigator.pop(ctx);
-                                context
-                                    .read<AudioPlayerViewModel>()
-                                    .playFromQueue(pl.songs);
-                              },
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                  Text(
-                    '${pl.songCount} tracks',
-                    style: context.typography.captionMuted.copyWith(
-                      color: context.colors.textSecondary,
-                    ),
-                  ),
-                  SizedBox(height: context.spacing.md),
-                  Expanded(
-                    child: pl.songs.isEmpty
-                        ? Center(
-                            child: Text(
-                              'This playlist is empty.',
-                              style: context.typography.bodyMedium.copyWith(
-                                color: context.colors.textSecondary,
-                              ),
-                            ),
-                          )
-                        : ListView.builder(
-                            controller: scrollController,
-                            itemCount: pl.songs.length,
-                            itemBuilder: (context, idx) {
-                              final song = pl.songs[idx];
-                              return ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: ClipRRect(
-                                  borderRadius: context.radius.asBorderRadiusSm,
-                                  child: Container(
-                                    width: context.sizes.thumbnailMd,
-                                    height: context.sizes.thumbnailMd,
-                                    color: context.colors.oledBackground,
-                                    child: song.thumbnailUrl.isNotEmpty
-                                        ? Image.network(
-                                            song.thumbnailUrl,
-                                            fit: BoxFit.cover,
-                                          )
-                                        : Icon(
-                                            Icons.music_note_rounded,
-                                            color: context.colors.textSecondary,
-                                          ),
-                                  ),
-                                ),
-                                title: Text(
-                                  song.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: context.typography.titleMedium,
-                                ),
-                                subtitle: Text(
-                                  song.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: context.typography.captionMuted,
-                                ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      tooltip:
-                                          'Start Auto Queue from this Seed',
-                                      icon: Icon(
-                                        Icons.sensors_rounded,
-                                        color: context.colors.textSecondary,
-                                        size: context.sizes.iconSm,
-                                      ),
-                                      onPressed: () {
-                                        HapticFeedback.lightImpact();
-                                        Navigator.pop(ctx);
-                                        context
-                                            .read<AudioPlayerViewModel>()
-                                            .playSong(song);
-                                      },
-                                    ),
-                                    if (!pl.id.startsWith('inbuilt_'))
-                                      IconButton(
-                                        icon: Icon(
-                                          Icons.remove_circle_outline_rounded,
-                                          color: context.colors.textSecondary,
-                                          size: context.sizes.iconSm,
-                                        ),
-                                        onPressed: () {
-                                          vm.removeSongFromPlaylist(
-                                            pl.id,
-                                            song.id,
-                                          );
-                                          Navigator.pop(ctx);
-                                        },
-                                      ),
-                                    IconButton(
-                                      tooltip: 'Song Options',
-                                      icon: Icon(
-                                        Icons.more_vert_rounded,
-                                        color: context.colors.textSecondary,
-                                        size: context.sizes.iconSm,
-                                      ),
-                                      onPressed: () {
-                                        HapticFeedback.lightImpact();
-                                        SongOptionsBottomSheet.show(
-                                          context,
-                                          song,
-                                          sheetContext:
-                                              SongOptionsContext.browse,
-                                        );
-                                      },
-                                    ),
-                                  ],
-                                ),
-                                onTap: () {
-                                  HapticFeedback.lightImpact();
-                                  Navigator.pop(ctx);
-                                  context
-                                      .read<AudioPlayerViewModel>()
-                                      .playFromQueue(
-                                        pl.songs,
-                                        initialIndex: idx,
-                                      );
-                                },
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            );
-          },
+      builder: (_) => _PlaylistDetailSheet(
+        playlistId: pl.id,
+        initialPlaylist: pl,
+        onRename: (current) => _showRenamePlaylistDialog(context, current, vm),
+        onExport: (current, {required bool asJson}) =>
+            _exportPlaylist(context, current, asJson: asJson),
+      ),
+    );
+  }
+
+  Future<void> _exportPlaylist(
+    BuildContext context,
+    PlaylistModel pl, {
+    required bool asJson,
+  }) async {
+    final content = asJson
+        ? LibraryViewModel.exportPlaylistAsJson(pl)
+        : LibraryViewModel.exportPlaylistAsM3u(pl);
+    await Clipboard.setData(ClipboardData(text: content));
+    String? savedPath;
+    if (!kIsWeb) {
+      try {
+        final dir = await getApplicationDocumentsDirectory();
+        final exportDir = Directory('${dir.path}/dilse_exports');
+        if (!await exportDir.exists()) {
+          await exportDir.create(recursive: true);
+        }
+        final safeName = pl.title
+            .replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')
+            .replaceAll(RegExp(r'^_+|_+$'), '');
+        final ext = asJson ? 'json' : 'm3u';
+        final file = File(
+          '${exportDir.path}/${safeName.isEmpty ? pl.id : safeName}.$ext',
         );
-      },
+        await file.writeAsString(content, flush: true);
+        savedPath = file.path;
+      } catch (_) {}
+    }
+    if (!context.mounted) return;
+    DilSeNotification.success(
+      context,
+      asJson ? 'Playlist JSON Copied' : 'Playlist M3U Copied',
+      subtitle: savedPath != null
+          ? 'Also saved to $savedPath'
+          : '${pl.songCount} tracks copied to clipboard',
+    );
+  }
+
+  void _showRenamePlaylistDialog(
+    BuildContext context,
+    PlaylistModel pl,
+    LibraryViewModel vm,
+  ) {
+    if (pl.id.startsWith('inbuilt_')) return;
+    final controller = TextEditingController(text: pl.title);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: context.colors.cardDarkSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: context.radius.asBorderRadiusLg,
+          side: BorderSide(
+            color: context.colors.solidMatteBorder,
+            width: context.sizes.borderThin,
+          ),
+        ),
+        title: Text('Rename Playlist', style: context.typography.titleLarge),
+        content: TextField(
+          controller: controller,
+          style: context.typography.titleMedium,
+          autofocus: true,
+          maxLength: 120,
+          buildCounter:
+              (_, {required currentLength, required isFocused, maxLength}) =>
+                  null,
+          decoration: InputDecoration(
+            hintText: 'Playlist name',
+            hintStyle: context.typography.captionMuted,
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: context.colors.solidMatteBorder),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: context.colors.textPrimary),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(
+              'Cancel',
+              style: context.typography.titleMedium.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: context.colors.textPrimary,
+              foregroundColor: context.colors.oledBackground,
+              shape: RoundedRectangleBorder(
+                borderRadius: context.radius.asBorderRadiusFull,
+              ),
+            ),
+            onPressed: () async {
+              final nextTitle = controller.text.trim();
+              if (nextTitle.isEmpty) return;
+              final ok = await vm.renamePlaylist(pl.id, nextTitle);
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx);
+              if (ok && context.mounted) {
+                DilSeNotification.success(
+                  context,
+                  'Playlist Renamed',
+                  subtitle: nextTitle,
+                );
+              }
+            },
+            child: Text(
+              'Save',
+              style: context.typography.titleMedium.copyWith(
+                color: context.colors.oledBackground,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showImportPlaylistDialog(BuildContext context, LibraryViewModel vm) {
+    final nameController = TextEditingController();
+    final tracklistController = TextEditingController();
+    final audioRepo = context.read<AudioRepository?>();
+    var isImporting = false;
+    var resolvedCount = 0;
+    var totalCount = 0;
+
+    showDialog(
+      context: context,
+      barrierDismissible: !isImporting,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) {
+          return AlertDialog(
+            backgroundColor: context.colors.cardDarkSurface,
+            shape: RoundedRectangleBorder(
+              borderRadius: context.radius.asBorderRadiusLg,
+              side: BorderSide(
+                color: context.colors.solidMatteBorder,
+                width: context.sizes.borderThin,
+              ),
+            ),
+            title: Text(
+              'Import Tracklist',
+              style: context.typography.titleLarge,
+            ),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: nameController,
+                      enabled: !isImporting,
+                      style: context.typography.titleMedium,
+                      maxLength: 120,
+                      buildCounter:
+                          (
+                            _, {
+                            required currentLength,
+                            required isFocused,
+                            maxLength,
+                          }) => null,
+                      decoration: InputDecoration(
+                        hintText: 'Playlist title (optional for JSON)',
+                        hintStyle: context.typography.captionMuted,
+                        enabledBorder: UnderlineInputBorder(
+                          borderSide: BorderSide(
+                            color: context.colors.solidMatteBorder,
+                          ),
+                        ),
+                        focusedBorder: UnderlineInputBorder(
+                          borderSide: BorderSide(
+                            color: context.colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(height: context.spacing.md),
+                    TextField(
+                      controller: tracklistController,
+                      enabled: !isImporting,
+                      style: context.typography.bodyMedium,
+                      minLines: 4,
+                      maxLines: 8,
+                      decoration: InputDecoration(
+                        hintText:
+                            'Paste lines like "Title - Artist", .m3u content, or DilSe JSON export...',
+                        hintStyle: context.typography.captionMuted,
+                        filled: true,
+                        fillColor: context.colors.oledBackground,
+                        border: OutlineInputBorder(
+                          borderRadius: context.radius.asBorderRadiusMd,
+                          borderSide: BorderSide(
+                            color: context.colors.solidMatteBorder,
+                            width: context.sizes.borderThin,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (isImporting) ...[
+                      SizedBox(height: context.spacing.md),
+                      LinearProgressIndicator(
+                        value: totalCount > 0
+                            ? resolvedCount / totalCount
+                            : null,
+                        color: context.colors.successEmerald,
+                        backgroundColor: context.colors.oledBackground,
+                      ),
+                      SizedBox(height: context.spacing.xs),
+                      Text(
+                        totalCount > 0
+                            ? 'Matching $resolvedCount / $totalCount tracks...'
+                            : 'Importing playlist...',
+                        style: context.typography.captionMuted,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isImporting ? null : () => Navigator.pop(dialogCtx),
+                child: Text(
+                  'Cancel',
+                  style: context.typography.titleMedium.copyWith(
+                    color: context.colors.textSecondary,
+                  ),
+                ),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: context.colors.textPrimary,
+                  foregroundColor: context.colors.oledBackground,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: context.radius.asBorderRadiusFull,
+                  ),
+                ),
+                onPressed: isImporting
+                    ? null
+                    : () async {
+                        final raw = tracklistController.text.trim();
+                        if (raw.isEmpty) return;
+                        if (audioRepo == null &&
+                            LibraryViewModel.tryParseJsonExport(raw) == null) {
+                          DilSeNotification.info(
+                            context,
+                            'Catalog Unavailable',
+                            subtitle:
+                                'Paste an exported JSON playlist offline.',
+                          );
+                          return;
+                        }
+                        setDialogState(() {
+                          isImporting = true;
+                          resolvedCount = 0;
+                          totalCount = LibraryViewModel.parseTracklistLines(
+                            raw,
+                          ).length;
+                        });
+                        final imported = await vm.importPlaylistFromText(
+                          title: nameController.text,
+                          rawText: raw,
+                          audioRepository: audioRepo!,
+                          onProgress: (done, total) {
+                            if (!dialogCtx.mounted) return;
+                            setDialogState(() {
+                              resolvedCount = done;
+                              totalCount = total;
+                            });
+                          },
+                        );
+                        if (!dialogCtx.mounted) return;
+                        Navigator.pop(dialogCtx);
+                        if (!context.mounted) return;
+                        if (imported != null) {
+                          DilSeNotification.success(
+                            context,
+                            'Imported "${imported.title}"',
+                            subtitle: '${imported.songCount} tracks added',
+                          );
+                        } else {
+                          DilSeNotification.info(
+                            context,
+                            'No Matching Tracks Found',
+                            subtitle:
+                                'Try formatting each line as Title - Artist.',
+                          );
+                        }
+                      },
+                child: Text(
+                  isImporting ? 'Importing...' : 'Import',
+                  style: context.typography.titleMedium.copyWith(
+                    color: context.colors.oledBackground,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -1586,6 +1748,455 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PlaylistDetailSheet extends StatefulWidget {
+  final String playlistId;
+  final PlaylistModel initialPlaylist;
+  final void Function(PlaylistModel playlist) onRename;
+  final Future<void> Function(PlaylistModel playlist, {required bool asJson})
+  onExport;
+
+  const _PlaylistDetailSheet({
+    required this.playlistId,
+    required this.initialPlaylist,
+    required this.onRename,
+    required this.onExport,
+  });
+
+  @override
+  State<_PlaylistDetailSheet> createState() => _PlaylistDetailSheetState();
+}
+
+class _PlaylistDetailSheetState extends State<_PlaylistDetailSheet> {
+  final TextEditingController _filterController = TextEditingController();
+  String _filterQuery = '';
+
+  @override
+  void dispose() {
+    _filterController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<LibraryViewModel>();
+    final downloadsVm = context.watch<DownloadsViewModel?>();
+    final pl = vm.playlistById(widget.playlistId) ?? widget.initialPlaylist;
+    final isEditable = !pl.id.startsWith('inbuilt_');
+    final q = _filterQuery.trim().toLowerCase();
+    final visibleSongs = q.isEmpty
+        ? pl.songs
+        : pl.songs
+              .where(
+                (s) =>
+                    s.title.toLowerCase().contains(q) ||
+                    s.artist.toLowerCase().contains(q) ||
+                    s.album.toLowerCase().contains(q),
+              )
+              .toList();
+    final allDownloaded =
+        downloadsVm != null && downloadsVm.areAllSongsDownloaded(pl.songs);
+    final isBatchDownloading =
+        downloadsVm != null && downloadsVm.isAnySongDownloading(pl.songs);
+    final canReorder = isEditable && q.isEmpty && visibleSongs.length > 1;
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.78,
+      minChildSize: 0.45,
+      maxChildSize: 0.95,
+      expand: false,
+      builder: (_, scrollController) {
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: EdgeInsets.symmetric(vertical: context.spacing.sm),
+                  decoration: BoxDecoration(
+                    color: context.colors.solidMatteBorder,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      pl.title,
+                      style: context.typography.headlineMedium.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (isEditable)
+                    IconButton(
+                      tooltip: 'Rename Playlist',
+                      icon: Icon(
+                        Icons.edit_outlined,
+                        color: context.colors.textSecondary,
+                        size: context.sizes.iconSm,
+                      ),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        widget.onRename(pl);
+                      },
+                    ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Export Playlist',
+                    icon: Icon(
+                      Icons.ios_share_rounded,
+                      color: context.colors.textSecondary,
+                      size: context.sizes.iconSm,
+                    ),
+                    color: context.colors.cardDarkSurface,
+                    onSelected: (val) =>
+                        widget.onExport(pl, asJson: val == 'json'),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'm3u',
+                        child: Text('Export as .m3u'),
+                      ),
+                      PopupMenuItem(
+                        value: 'json',
+                        child: Text('Export as JSON'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Text(
+                '${pl.songCount} ${pl.songCount == 1 ? 'track' : 'tracks'}',
+                style: context.typography.captionMuted.copyWith(
+                  color: context.colors.textSecondary,
+                ),
+              ),
+              if (pl.songs.isNotEmpty) ...[
+                SizedBox(height: context.spacing.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          Navigator.pop(context);
+                          context.read<AudioPlayerViewModel>().playFromQueue(
+                            visibleSongs.isNotEmpty ? visibleSongs : pl.songs,
+                          );
+                        },
+                        icon: Icon(
+                          Icons.play_arrow_rounded,
+                          color: context.colors.oledBackground,
+                          size: context.sizes.iconMd,
+                        ),
+                        label: Text(
+                          'Play All',
+                          style: context.typography.titleMedium.copyWith(
+                            color: context.colors.oledBackground,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: context.colors.textPrimary,
+                          foregroundColor: context.colors.oledBackground,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: context.radius.asBorderRadiusFull,
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: context.spacing.xs),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          final shuffled = List<SongModel>.from(
+                            visibleSongs.isNotEmpty ? visibleSongs : pl.songs,
+                          )..shuffle();
+                          Navigator.pop(context);
+                          context.read<AudioPlayerViewModel>().playFromQueue(
+                            shuffled,
+                          );
+                        },
+                        icon: Icon(
+                          Icons.shuffle_rounded,
+                          color: context.colors.textPrimary,
+                          size: context.sizes.iconSm,
+                        ),
+                        label: Text(
+                          'Shuffle',
+                          style: context.typography.titleMedium.copyWith(
+                            color: context.colors.textPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(
+                            color: context.colors.solidMatteBorder,
+                            width: context.sizes.borderThin,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: context.radius.asBorderRadiusFull,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (downloadsVm != null) ...[
+                      SizedBox(width: context.spacing.xs),
+                      IconButton(
+                        tooltip: allDownloaded
+                            ? 'Playlist Saved Offline'
+                            : 'Download Entire Playlist',
+                        onPressed: isBatchDownloading
+                            ? null
+                            : () async {
+                                HapticFeedback.lightImpact();
+                                final res = await downloadsVm
+                                    .downloadSongsBatch(pl.songs);
+                                if (!context.mounted) return;
+                                DilSeNotification.info(
+                                  context,
+                                  'Playlist Download',
+                                  subtitle: res.message,
+                                );
+                              },
+                        icon: isBatchDownloading
+                            ? SizedBox(
+                                width: context.sizes.iconSm,
+                                height: context.sizes.iconSm,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: context.colors.textPrimary,
+                                ),
+                              )
+                            : Icon(
+                                allDownloaded
+                                    ? Icons.download_done_rounded
+                                    : Icons.download_for_offline_outlined,
+                                color: allDownloaded
+                                    ? context.colors.successEmerald
+                                    : context.colors.textPrimary,
+                              ),
+                      ),
+                    ],
+                  ],
+                ),
+                SizedBox(height: context.spacing.sm),
+                TextField(
+                  controller: _filterController,
+                  onChanged: (val) => setState(() => _filterQuery = val),
+                  style: context.typography.bodyMedium,
+                  decoration: InputDecoration(
+                    hintText: 'Filter tracks in ${pl.title}...',
+                    hintStyle: context.typography.captionMuted,
+                    prefixIcon: Icon(
+                      Icons.search_rounded,
+                      color: context.colors.textSecondary,
+                      size: context.sizes.iconSm,
+                    ),
+                    suffixIcon: _filterQuery.isNotEmpty
+                        ? IconButton(
+                            icon: Icon(
+                              Icons.close_rounded,
+                              color: context.colors.textSecondary,
+                              size: context.sizes.iconSm,
+                            ),
+                            onPressed: () {
+                              _filterController.clear();
+                              setState(() => _filterQuery = '');
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: context.colors.oledBackground,
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: context.spacing.sm,
+                      vertical: context.spacing.xs,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: context.radius.asBorderRadiusMd,
+                      borderSide: BorderSide(
+                        color: context.colors.solidMatteBorder,
+                        width: context.sizes.borderThin,
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: context.radius.asBorderRadiusMd,
+                      borderSide: BorderSide(
+                        color: context.colors.solidMatteBorder,
+                        width: context.sizes.borderThin,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              SizedBox(height: context.spacing.sm),
+              Expanded(
+                child: visibleSongs.isEmpty
+                    ? Center(
+                        child: Text(
+                          pl.songs.isEmpty
+                              ? 'This playlist is empty.'
+                              : 'No matching tracks in "${pl.title}".',
+                          style: context.typography.bodyMedium.copyWith(
+                            color: context.colors.textSecondary,
+                          ),
+                        ),
+                      )
+                    : canReorder
+                    ? ReorderableListView.builder(
+                        scrollController: scrollController,
+                        buildDefaultDragHandles: false,
+                        itemCount: visibleSongs.length,
+                        onReorderItem: (oldIndex, newIndex) {
+                          HapticFeedback.selectionClick();
+                          vm.reorderPlaylistSong(
+                            pl.id,
+                            oldIndex,
+                            oldIndex < newIndex ? newIndex + 1 : newIndex,
+                          );
+                        },
+                        itemBuilder: (ctx, idx) => _buildSheetSongTile(
+                          ctx,
+                          pl: pl,
+                          songs: visibleSongs,
+                          idx: idx,
+                          vm: vm,
+                          isEditable: isEditable,
+                          showDragHandle: true,
+                        ),
+                      )
+                    : ListView.builder(
+                        controller: scrollController,
+                        itemCount: visibleSongs.length,
+                        itemBuilder: (ctx, idx) => _buildSheetSongTile(
+                          ctx,
+                          pl: pl,
+                          songs: visibleSongs,
+                          idx: idx,
+                          vm: vm,
+                          isEditable: isEditable,
+                          showDragHandle: false,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSheetSongTile(
+    BuildContext context, {
+    required PlaylistModel pl,
+    required List<SongModel> songs,
+    required int idx,
+    required LibraryViewModel vm,
+    required bool isEditable,
+    required bool showDragHandle,
+  }) {
+    final song = songs[idx];
+    return ListTile(
+      key: ValueKey('pl_${pl.id}_${song.id}_$idx'),
+      contentPadding: EdgeInsets.zero,
+      leading: ClipRRect(
+        borderRadius: context.radius.asBorderRadiusSm,
+        child: Container(
+          width: context.sizes.thumbnailMd,
+          height: context.sizes.thumbnailMd,
+          color: context.colors.oledBackground,
+          child: song.thumbnailUrl.isNotEmpty
+              ? Image.network(
+                  song.thumbnailUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Icon(
+                    Icons.music_note_rounded,
+                    color: context.colors.textSecondary,
+                  ),
+                )
+              : Icon(
+                  Icons.music_note_rounded,
+                  color: context.colors.textSecondary,
+                ),
+        ),
+      ),
+      title: Text(
+        song.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: context.typography.titleMedium,
+      ),
+      subtitle: Text(
+        song.artist,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: context.typography.captionMuted,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showDragHandle)
+            ReorderableDragStartListener(
+              index: idx,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
+                child: Icon(
+                  Icons.drag_handle_rounded,
+                  color: context.colors.textSecondary,
+                  size: context.sizes.iconSm,
+                ),
+              ),
+            ),
+          if (isEditable)
+            IconButton(
+              tooltip: 'Remove from Playlist',
+              icon: Icon(
+                Icons.remove_circle_outline_rounded,
+                color: context.colors.textSecondary,
+                size: context.sizes.iconSm,
+              ),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                vm.removeSongFromPlaylist(pl.id, song.id);
+              },
+            ),
+          IconButton(
+            tooltip: 'Song Options',
+            icon: Icon(
+              Icons.more_vert_rounded,
+              color: context.colors.textSecondary,
+              size: context.sizes.iconSm,
+            ),
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              SongOptionsBottomSheet.show(
+                context,
+                song,
+                sheetContext: SongOptionsContext.browse,
+              );
+            },
+          ),
+        ],
+      ),
+      onTap: () {
+        HapticFeedback.lightImpact();
+        Navigator.pop(context);
+        context.read<AudioPlayerViewModel>().playFromQueue(
+          songs,
+          initialIndex: idx,
+        );
+      },
     );
   }
 }

@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/extensions/context_extensions.dart';
+import '../../../core/utils/song_identity.dart';
 import '../../../core/widgets/dilse_notification.dart';
+import '../../../core/widgets/share_card_sheet.dart';
 import '../../../data/models/song_model.dart';
 import '../../downloads/viewmodels/downloads_viewmodel.dart';
 import '../../library/viewmodels/library_viewmodel.dart';
@@ -26,10 +28,10 @@ enum SongOptionsContext {
   queue,
 }
 
-enum _SheetStep { actions, addToPlaylist, pickArtist }
+enum _SheetStep { actions, addToPlaylist }
 
 /// Apple-minimalist monochrome track action sheet with smooth animated transitions
-/// between primary track actions, inline playlist creation/selection, and multi-artist picker.
+/// between primary track actions and inline playlist creation/selection.
 /// Strictly adheres to AGENTS.md Invariants 1-4.
 class SongOptionsBottomSheet extends StatefulWidget {
   final SongModel song;
@@ -311,8 +313,6 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
         return _buildActionsList(context);
       case _SheetStep.addToPlaylist:
         return _buildPlaylistPicker(context);
-      case _SheetStep.pickArtist:
-        return _buildArtistPicker(context);
     }
   }
 
@@ -544,6 +544,24 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
             ),
           ),
         _ActionRow(
+          icon: Icons.ios_share_rounded,
+          label: 'Share Song',
+          onTap: () {
+            HapticFeedback.lightImpact();
+            final nav = Navigator.of(context);
+            final parentCtx = nav.context;
+            nav.pop();
+            ShareCardModal.show(
+              parentCtx,
+              title: song.title,
+              artist: song.artist,
+              album: song.album,
+              artworkUrl: song.thumbnailUrl,
+              trackId: song.id,
+            );
+          },
+        ),
+        _ActionRow(
           icon: isDownloaded
               ? Icons.download_done_rounded
               : Icons.download_rounded,
@@ -749,14 +767,18 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
             ),
           )
         else
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: sizes.heroCardHeight * 1.45),
+          SizedBox(
+            height: (playlists.length * 72.0).clamp(
+              72.0,
+              sizes.heroCardHeight * 1.45,
+            ),
             child: ListView.builder(
-              shrinkWrap: true,
               itemCount: playlists.length,
               itemBuilder: (context, idx) {
                 final pl = playlists[idx];
-                final alreadyIn = pl.songs.any((s) => s.id == widget.song.id);
+                final alreadyIn = pl.songs.any(
+                  (s) => SongIdentity.isSameSong(s, widget.song),
+                );
                 return ListTile(
                   leading: Icon(
                     alreadyIn
@@ -776,12 +798,15 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
                       ? null
                       : () async {
                           HapticFeedback.lightImpact();
-                          await libraryVm.addSongToPlaylist(pl.id, widget.song);
+                          final added = await libraryVm.addSongToPlaylist(
+                            pl.id,
+                            widget.song,
+                          );
                           if (!context.mounted) return;
                           Navigator.of(context).pop();
                           DilSeNotification.success(
                             context,
-                            alreadyIn
+                            !added || alreadyIn
                                 ? 'Already in ${pl.title}'
                                 : 'Added to ${pl.title}',
                             subtitle: widget.song.title,
@@ -791,59 +816,6 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
               },
             ),
           ),
-      ],
-    );
-  }
-
-  Widget _buildArtistPicker(BuildContext context) {
-    final actionsVm = context.watch<SongActionsViewModel?>();
-    final artists = actionsVm?.extractArtistNames(widget.song) ?? const [];
-    final isResolving = actionsVm?.isResolvingArtist ?? false;
-
-    return Column(
-      key: const ValueKey('sheet_artists'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: context.spacing.sm,
-            vertical: context.spacing.xs,
-          ),
-          child: Row(
-            children: [
-              IconButton(
-                icon: Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                  color: context.colors.textPrimary,
-                  size: context.sizes.iconSm,
-                ),
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  setState(() => _step = _SheetStep.actions);
-                },
-              ),
-              Expanded(
-                child: Text(
-                  'Choose Artist',
-                  style: context.typography.titleLarge,
-                ),
-              ),
-            ],
-          ),
-        ),
-        ...artists.map(
-          (name) => _ActionRow(
-            icon: Icons.person_rounded,
-            label: name,
-            isBusy: isResolving,
-            onTap: isResolving
-                ? null
-                : () {
-                    HapticFeedback.lightImpact();
-                    _handleVisitArtistName(context, name);
-                  },
-          ),
-        ),
       ],
     );
   }

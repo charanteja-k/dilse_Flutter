@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/services/lyrics_transliteration_service.dart';
+import '../../../core/widgets/share_card_sheet.dart';
 
 /// 3-Way Lyrics Display Architecture.
 enum LyricsDisplayMode {
@@ -32,6 +33,9 @@ class AnimatedLyrics extends StatefulWidget {
   final String? pronunciationLyrics;
   final String? songTitle;
   final String? songArtist;
+  final String? songAlbum;
+  final String? songArtworkUrl;
+  final String? songId;
   final Stream<Duration> positionStream;
   final Duration initialPosition;
   final Color vibrantColor;
@@ -43,6 +47,9 @@ class AnimatedLyrics extends StatefulWidget {
     this.pronunciationLyrics,
     this.songTitle,
     this.songArtist,
+    this.songAlbum,
+    this.songArtworkUrl,
+    this.songId,
     required this.positionStream,
     required this.initialPosition,
     required this.vibrantColor,
@@ -67,6 +74,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
   LyricsDisplayMode _displayMode = LyricsDisplayMode.original;
   bool _isUserScrolling = false;
   Timer? _userScrollResumeTimer;
+  final Set<int> _selectedQuoteIndices = {};
 
   @override
   void initState() {
@@ -178,6 +186,7 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
 
   void _parseLyrics() {
     _lineKeys.clear();
+    _selectedQuoteIndices.clear();
     _currentIndex = -1;
     _hasTransliteration = false;
 
@@ -536,21 +545,60 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
                 return GestureDetector(
                   key: key,
                   behavior: HitTestBehavior.opaque,
+                  onLongPress: () {
+                    HapticFeedback.mediumImpact();
+                    setState(() {
+                      if (_selectedQuoteIndices.contains(index)) {
+                        _selectedQuoteIndices.remove(index);
+                      } else if (_selectedQuoteIndices.length < 4) {
+                        _selectedQuoteIndices.add(index);
+                      }
+                    });
+                  },
                   onTap: () {
+                    if (_selectedQuoteIndices.isNotEmpty) {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        if (_selectedQuoteIndices.contains(index)) {
+                          _selectedQuoteIndices.remove(index);
+                        } else if (_selectedQuoteIndices.length < 4) {
+                          _selectedQuoteIndices.add(index);
+                        }
+                      });
+                      return;
+                    }
                     if (_isSynced) {
                       HapticFeedback.lightImpact();
                       widget.onSeek(item.time);
                     }
                   },
-                  child: Padding(
-                    padding: context.spacing.insetsVertical(
-                      _displayMode == LyricsDisplayMode.dual
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: _selectedQuoteIndices.contains(index)
+                          ? context.spacing.sm
+                          : 0,
+                      vertical: _displayMode == LyricsDisplayMode.dual
                           ? context.spacing.md
                           : context.spacing.sm,
                     ),
+                    decoration: _selectedQuoteIndices.contains(index)
+                        ? BoxDecoration(
+                            color: context.colors.successEmerald.withValues(
+                              alpha: 0.14,
+                            ),
+                            borderRadius: context.radius.asBorderRadiusMd,
+                            border: Border.all(
+                              color: context.colors.successEmerald,
+                              width: context.sizes.borderThin,
+                            ),
+                          )
+                        : null,
                     child: AnimatedOpacity(
                       duration: const Duration(milliseconds: 250),
-                      opacity: isCurrent ? 1.0 : (_isSynced ? 0.38 : 0.85),
+                      opacity: _selectedQuoteIndices.contains(index)
+                          ? 1.0
+                          : (isCurrent ? 1.0 : (_isSynced ? 0.38 : 0.85)),
                       child: _buildLineContent(item, isCurrent),
                     ),
                   ),
@@ -559,7 +607,119 @@ class _AnimatedLyricsState extends State<AnimatedLyrics> {
             ),
           ),
         ),
+        if (_selectedQuoteIndices.isNotEmpty) _buildQuoteActionBar(context),
       ],
+    );
+  }
+
+  Widget _buildQuoteActionBar(BuildContext context) {
+    final ordered = _selectedQuoteIndices.toList()..sort();
+    final selectedTextLines = ordered
+        .where((i) => i >= 0 && i < _lyrics.length)
+        .map((i) {
+          final line = _lyrics[i];
+          if (_displayMode == LyricsDisplayMode.pronunciation &&
+              line.romanizedText.isNotEmpty) {
+            return line.romanizedText;
+          }
+          return line.text;
+        })
+        .where((t) => t.trim().isNotEmpty)
+        .toList();
+
+    return Container(
+      margin: EdgeInsets.only(top: context.spacing.xs),
+      padding: EdgeInsets.symmetric(
+        horizontal: context.spacing.md,
+        vertical: context.spacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: context.colors.cardDarkSurface,
+        borderRadius: context.radius.asBorderRadiusFull,
+        border: Border.all(
+          color: context.colors.solidMatteBorder,
+          width: context.sizes.borderThin,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${ordered.length}/4 lines',
+            style: context.typography.captionMuted.copyWith(
+              color: context.colors.textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          SizedBox(width: context.spacing.sm),
+          TextButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              setState(() => _selectedQuoteIndices.clear());
+            },
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              'Clear',
+              style: context.typography.captionMuted.copyWith(
+                color: context.colors.textSecondary,
+              ),
+            ),
+          ),
+          SizedBox(width: context.spacing.xs),
+          ElevatedButton.icon(
+            onPressed: selectedTextLines.isEmpty
+                ? null
+                : () {
+                    final title = (widget.songTitle ?? '').trim().isNotEmpty
+                        ? widget.songTitle!.trim()
+                        : 'DilSe Track';
+                    final artist = (widget.songArtist ?? '').trim().isNotEmpty
+                        ? widget.songArtist!.trim()
+                        : 'DilSe Artist';
+                    setState(() => _selectedQuoteIndices.clear());
+                    ShareCardModal.show(
+                      context,
+                      title: title,
+                      artist: artist,
+                      album: widget.songAlbum ?? '',
+                      artworkUrl: widget.songArtworkUrl ?? '',
+                      trackId: widget.songId ?? '',
+                      quoteLines: selectedTextLines,
+                    );
+                  },
+            icon: Icon(
+              Icons.ios_share_rounded,
+              color: context.colors.oledBackground,
+              size: context.sizes.iconSm,
+            ),
+            label: Text(
+              'Share Quote',
+              style: context.typography.captionMuted.copyWith(
+                color: context.colors.oledBackground,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: context.colors.textPrimary,
+              foregroundColor: context.colors.oledBackground,
+              elevation: 0,
+              padding: EdgeInsets.symmetric(
+                horizontal: context.spacing.sm,
+                vertical: context.spacing.xxs,
+              ),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                borderRadius: context.radius.asBorderRadiusFull,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

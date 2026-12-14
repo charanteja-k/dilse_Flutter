@@ -183,6 +183,76 @@ void main() {
     });
 
     test(
+      'Playlist rename, reorder, duplicate guard, M3U/JSON export & parsing work accurately',
+      () async {
+        final storage = FakeStorageDatasource();
+        final vm = LibraryViewModel(storageDatasource: storage);
+        await vm.loadLibrary();
+
+        final created = await vm.createPlaylistWithSongs('Night Mix', [
+          sampleSong1,
+          sampleSong2,
+        ]);
+        expect(created, isNotNull);
+        final plId = created!.id;
+
+        // Duplicate song guard returns false for canonical duplicate (different id, same title/artist)
+        final addedDup = await vm.addSongToPlaylist(
+          plId,
+          sampleSong1.copyWith(id: 'song_1_dup'),
+        );
+        expect(addedDup, isFalse);
+        expect(vm.playlistById(plId)?.songs.length, 2);
+
+        // Rename user playlist succeeds; built-in playlist refuses rename
+        final renamed = await vm.renamePlaylist(plId, 'Midnight Drive');
+        expect(renamed, isTrue);
+        expect(vm.playlistById(plId)?.title, 'Midnight Drive');
+        expect(
+          await vm.renamePlaylist('inbuilt_telugu_hits', 'Hacked'),
+          isFalse,
+        );
+
+        // Reorder track 0 -> end (index 2 in ReorderableListView convention)
+        await vm.reorderPlaylistSong(plId, 0, 2);
+        expect(
+          vm.playlistById(plId)?.songs.map((s) => s.id).toList(),
+          equals([sampleSong2.id, sampleSong1.id]),
+        );
+
+        // M3U and JSON export round-trip cleanly
+        final current = vm.playlistById(plId)!;
+        final m3u = LibraryViewModel.exportPlaylistAsM3u(current);
+        expect(m3u, contains('#EXTM3U'));
+        expect(m3u, contains('#PLAYLIST:Midnight Drive'));
+        expect(m3u, contains('Arijit Singh - Kesariya'));
+
+        final jsonExport = LibraryViewModel.exportPlaylistAsJson(current);
+        final parsedJson = LibraryViewModel.tryParseJsonExport(jsonExport);
+        expect(parsedJson, isNotNull);
+        expect(parsedJson!.title, 'Midnight Drive');
+        expect(parsedJson.songs.length, 2);
+
+        final parsedLines = LibraryViewModel.parseTracklistLines('''
+1. Kesariya - Arijit Singh
+Nattu Nattu by Rahul Sipligunj
+#EXTINF:210,Sid Sriram - Samajavaragamana
+https://example.com/skip.m4a
+''');
+        expect(parsedLines.length, 3);
+        expect(parsedLines[0], (title: 'Kesariya', artist: 'Arijit Singh'));
+        expect(parsedLines[1], (
+          title: 'Nattu Nattu',
+          artist: 'Rahul Sipligunj',
+        ));
+        expect(parsedLines[2], (
+          title: 'Sid Sriram',
+          artist: 'Samajavaragamana',
+        ));
+      },
+    );
+
+    test(
       'Derived albums and artists aggregate from multi-track library albums',
       () async {
         final storage = FakeStorageDatasource();
@@ -261,6 +331,22 @@ void main() {
       await vm.removeDownload(sampleSong1.id);
       expect(vm.downloadedSongs, isEmpty);
       expect(vm.formattedTotalStorage, '0 MB');
+      expect(vm.areAllSongsDownloaded([sampleSong1]), isFalse);
+    });
+
+    test('downloadSongsBatch skips offline duplicates cleanly', () async {
+      final storage = FakeStorageDatasource();
+      final vm = DownloadsViewModel(storageDatasource: storage);
+      await vm.loadDownloadedSongs();
+
+      await vm.addDownload(sampleSong1, fileSizeBytes: 1024);
+      await vm.addDownload(sampleSong2, fileSizeBytes: 2048);
+
+      expect(vm.areAllSongsDownloaded([sampleSong1, sampleSong2]), isTrue);
+      final batchRes = await vm.downloadSongsBatch([sampleSong1, sampleSong2]);
+      expect(batchRes.downloaded, 0);
+      expect(batchRes.skipped, 2);
+      expect(batchRes.failed, 0);
     });
   });
 }

@@ -6,6 +6,7 @@ import '../../../core/extensions/context_extensions.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/utils/track_square_art_upgrader.dart';
 import '../../../core/widgets/dilse_notification.dart';
+import '../../../core/widgets/swipe_to_play_next_tile.dart';
 import '../../../data/models/quick_access_item.dart';
 import '../../../data/models/song_model.dart';
 import '../../../data/repositories/audio_repository.dart';
@@ -488,107 +489,115 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                     itemBuilder: (context, index) {
                       final song = songs[index];
                       final isActive = song.id == activeId;
-                      return InkWell(
-                        onTap: () {
-                          HapticFeedback.lightImpact();
-                          context.read<AudioPlayerViewModel>().playFromQueue(
-                            songs,
-                            initialIndex: index,
-                          );
-                        },
-                        borderRadius: context.radius.asBorderRadiusMd,
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: context.spacing.xs,
-                            vertical: context.spacing.sm,
-                          ),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: context.sizes.avatarSm,
-                                child: isActive
-                                    ? Icon(
-                                        Icons.volume_up_rounded,
-                                        color: context.colors.textPrimary,
-                                        size: context.sizes.iconSm,
-                                      )
-                                    : Text(
-                                        '${index + 1}'.padLeft(2, '0'),
-                                        textAlign: TextAlign.center,
-                                        style: context.typography.captionMuted
-                                            .copyWith(
+                      return SwipeToPlayNextTile(
+                        tileKey: ValueKey('col_${song.id}_$index'),
+                        song: song,
+                        child: InkWell(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            context.read<AudioPlayerViewModel>().playFromQueue(
+                              songs,
+                              initialIndex: index,
+                            );
+                          },
+                          borderRadius: context.radius.asBorderRadiusMd,
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: context.spacing.xs,
+                              vertical: context.spacing.sm,
+                            ),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: context.sizes.avatarSm,
+                                  child: isActive
+                                      ? Icon(
+                                          Icons.volume_up_rounded,
+                                          color: context.colors.textPrimary,
+                                          size: context.sizes.iconSm,
+                                        )
+                                      : Text(
+                                          '${index + 1}'.padLeft(2, '0'),
+                                          textAlign: TextAlign.center,
+                                          style: context.typography.captionMuted
+                                              .copyWith(
+                                                color: context
+                                                    .colors
+                                                    .textSecondary,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                        ),
+                                ),
+                                SizedBox(width: context.spacing.xs),
+                                ClipRRect(
+                                  borderRadius: context.radius.asBorderRadiusSm,
+                                  child: Container(
+                                    width: context.sizes.thumbnailMd,
+                                    height: context.sizes.thumbnailMd,
+                                    color: context.colors.cardDarkSurface,
+                                    child: song.thumbnailUrl.isNotEmpty
+                                        ? Image.network(
+                                            song.thumbnailUrl,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, _, _) => Icon(
+                                              widget.fallbackIcon,
                                               color:
                                                   context.colors.textSecondary,
-                                              fontWeight: FontWeight.w500,
+                                              size: context.sizes.iconSm,
                                             ),
-                                      ),
-                              ),
-                              SizedBox(width: context.spacing.xs),
-                              ClipRRect(
-                                borderRadius: context.radius.asBorderRadiusSm,
-                                child: Container(
-                                  width: context.sizes.thumbnailMd,
-                                  height: context.sizes.thumbnailMd,
-                                  color: context.colors.cardDarkSurface,
-                                  child: song.thumbnailUrl.isNotEmpty
-                                      ? Image.network(
-                                          song.thumbnailUrl,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, _, _) => Icon(
+                                          )
+                                        : Icon(
                                             widget.fallbackIcon,
                                             color: context.colors.textSecondary,
                                             size: context.sizes.iconSm,
                                           ),
-                                        )
-                                      : Icon(
-                                          widget.fallbackIcon,
-                                          color: context.colors.textSecondary,
-                                          size: context.sizes.iconSm,
-                                        ),
+                                  ),
                                 ),
-                              ),
-                              SizedBox(width: context.spacing.sm),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      song.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: context.typography.titleMedium
-                                          .copyWith(
-                                            color: context.colors.textPrimary,
-                                            fontWeight: isActive
-                                                ? FontWeight.w800
-                                                : FontWeight.w600,
-                                          ),
-                                    ),
-                                    SizedBox(height: context.spacing.xxs),
-                                    Text(
-                                      song.artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: context.typography.captionMuted
-                                          .copyWith(
-                                            color: context.colors.textSecondary,
-                                          ),
-                                    ),
-                                  ],
+                                SizedBox(width: context.spacing.sm),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        song.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: context.typography.titleMedium
+                                            .copyWith(
+                                              color: context.colors.textPrimary,
+                                              fontWeight: isActive
+                                                  ? FontWeight.w800
+                                                  : FontWeight.w600,
+                                            ),
+                                      ),
+                                      SizedBox(height: context.spacing.xxs),
+                                      Text(
+                                        song.artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: context.typography.captionMuted
+                                            .copyWith(
+                                              color:
+                                                  context.colors.textSecondary,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  Icons.more_vert_rounded,
-                                  color: context.colors.textSecondary,
-                                  size: context.sizes.iconSm,
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.more_vert_rounded,
+                                    color: context.colors.textSecondary,
+                                    size: context.sizes.iconSm,
+                                  ),
+                                  onPressed: () {
+                                    HapticFeedback.lightImpact();
+                                    SongOptionsBottomSheet.show(context, song);
+                                  },
                                 ),
-                                onPressed: () {
-                                  HapticFeedback.lightImpact();
-                                  SongOptionsBottomSheet.show(context, song);
-                                },
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       );

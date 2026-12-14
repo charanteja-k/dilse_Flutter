@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../../../core/utils/song_identity.dart';
 import '../../../data/datasources/local/storage_datasource.dart';
@@ -6,6 +7,7 @@ import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
 import '../../../data/models/playlist_model.dart';
 import '../../../data/models/song_model.dart';
+import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
 
 enum LibrarySection { all, playlists, liked, albums, artists, history }
@@ -373,25 +375,264 @@ class LibraryViewModel extends ChangeNotifier {
     onPlaylistsMutated?.call();
   }
 
-  Future<void> addSongToPlaylist(String playlistId, SongModel song) async {
-    final idx = _playlists.indexWhere((p) => p.id == playlistId);
-    if (idx != -1) {
-      final target = _playlists[idx];
-      if (!target.songs.any((s) => SongIdentity.isSameSong(s, song)) &&
-          target.songs.length < 500) {
-        final safeThumb = target.thumbnailUrl.isEmpty
-            ? _sanitizeThumbnailUrl(song.thumbnailUrl)
-            : _sanitizeThumbnailUrl(target.thumbnailUrl);
-        final updated = target.copyWith(
-          songs: [...target.songs, song],
-          thumbnailUrl: safeThumb,
-        );
-        _playlists[idx] = updated;
-        notifyListeners();
-        await storageDatasource.savePlaylists(_playlists);
-        onPlaylistsMutated?.call();
-      }
+  PlaylistModel? playlistById(String playlistId) {
+    for (final p in _playlists) {
+      if (p.id == playlistId) return p;
     }
+    return null;
+  }
+
+  bool containsSongInPlaylist(String playlistId, SongModel song) {
+    final target = playlistById(playlistId);
+    if (target == null) return false;
+    return target.songs.any((s) => SongIdentity.isSameSong(s, song));
+  }
+
+  /// Adds [song] to the target playlist while enforcing canonical duplicate protection.
+  /// Returns `true` if added, `false` if duplicate, missing, or at capacity.
+  Future<bool> addSongToPlaylist(String playlistId, SongModel song) async {
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return false;
+    final target = _playlists[idx];
+    if (target.songs.any((s) => SongIdentity.isSameSong(s, song)) ||
+        target.songs.length >= 500) {
+      return false;
+    }
+    final safeThumb = target.thumbnailUrl.isEmpty
+        ? _sanitizeThumbnailUrl(song.thumbnailUrl)
+        : _sanitizeThumbnailUrl(target.thumbnailUrl);
+    final updated = target.copyWith(
+      songs: [...target.songs, song],
+      thumbnailUrl: safeThumb,
+    );
+    _playlists[idx] = updated;
+    notifyListeners();
+    await storageDatasource.savePlaylists(_playlists);
+    onPlaylistsMutated?.call();
+    return true;
+  }
+
+  Future<bool> renamePlaylist(String playlistId, String newTitle) async {
+    if (playlistId.startsWith('inbuilt_')) return false;
+    final cleanTitle = _sanitizePlaylistTitle(newTitle);
+    if (cleanTitle.isEmpty) return false;
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return false;
+    final target = _playlists[idx];
+    if (target.title == cleanTitle) return true;
+    _playlists[idx] = target.copyWith(title: cleanTitle);
+    notifyListeners();
+    await storageDatasource.savePlaylists(_playlists);
+    onPlaylistsMutated?.call();
+    return true;
+  }
+
+  Future<void> reorderPlaylistSong(
+    String playlistId,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    if (playlistId.startsWith('inbuilt_')) return;
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final target = _playlists[idx];
+    if (oldIndex < 0 || oldIndex >= target.songs.length) return;
+    var adjustedNew = newIndex;
+    if (adjustedNew > oldIndex) adjustedNew -= 1;
+    if (adjustedNew < 0 ||
+        adjustedNew >= target.songs.length ||
+        adjustedNew == oldIndex) {
+      return;
+    }
+
+    final reordered = List<SongModel>.from(target.songs);
+    final moved = reordered.removeAt(oldIndex);
+    reordered.insert(adjustedNew, moved);
+
+    final firstThumb = _sanitizeThumbnailUrl(
+      reordered.first.thumbnailUrl.isNotEmpty
+          ? reordered.first.thumbnailUrl
+          : target.thumbnailUrl,
+    );
+    _playlists[idx] = target.copyWith(
+      songs: reordered,
+      thumbnailUrl: firstThumb,
+    );
+    notifyListeners();
+    await storageDatasource.savePlaylists(_playlists);
+    onPlaylistsMutated?.call();
+  }
+
+  /// Exports [playlist] as a portable M3U8 text string.
+  static String exportPlaylistAsM3u(PlaylistModel playlist) {
+    final buffer = StringBuffer()
+      ..writeln('#EXTM3U')
+      ..writeln('#PLAYLIST:${playlist.title}');
+    for (final song in playlist.songs) {
+      final seconds = song.duration.inSeconds;
+      final artist = song.artist.trim().isNotEmpty
+          ? song.artist.trim()
+          : 'Unknown Artist';
+      buffer.writeln('#EXTINF:$seconds,$artist - ${song.title.trim()}');
+      final uri = song.streamUrl.trim().isNotEmpty
+          ? song.streamUrl.trim()
+          : 'dilse://track/${song.id}';
+      buffer.writeln(uri);
+    }
+    return buffer.toString().trimRight();
+  }
+
+  /// Exports [playlist] as formatted JSON compatible with [importPlaylistFromText].
+  static String exportPlaylistAsJson(PlaylistModel playlist) {
+    return const JsonEncoder.withIndent('  ').convert(playlist.toJson());
+  }
+
+  /// Attempts to parse a DilSe playlist JSON export or song list JSON directly.
+  static ({String? title, List<SongModel> songs})? tryParseJsonExport(
+    String rawText,
+  ) {
+    final trimmed = rawText.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map<String, dynamic> && decoded['songs'] is List) {
+        final pl = PlaylistModel.fromJson(decoded);
+        final valid = pl.songs.where((s) => s.title.trim().isNotEmpty).toList();
+        if (valid.isNotEmpty) {
+          return (
+            title: pl.title.trim().isNotEmpty ? pl.title.trim() : null,
+            songs: valid,
+          );
+        }
+      } else if (decoded is List) {
+        final songs = decoded
+            .whereType<Map<String, dynamic>>()
+            .map(SongModel.fromJson)
+            .where((s) => s.title.trim().isNotEmpty)
+            .toList();
+        if (songs.isNotEmpty) {
+          return (title: null, songs: songs);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Parses `.m3u` `#EXTINF` entries or plain-text `Title - Artist` lines.
+  static List<({String title, String artist})> parseTracklistLines(
+    String rawText,
+  ) {
+    final parsed = <({String title, String artist})>[];
+    final lines = rawText.split(RegExp(r'\r?\n'));
+    for (final rawLine in lines) {
+      var line = rawLine.trim();
+      if (line.isEmpty) continue;
+
+      if (line.startsWith('#EXTINF:')) {
+        final commaIdx = line.indexOf(',');
+        if (commaIdx != -1 && commaIdx + 1 < line.length) {
+          line = line.substring(commaIdx + 1).trim();
+        } else {
+          continue;
+        }
+      } else if (line.startsWith('#') ||
+          line.startsWith('http://') ||
+          line.startsWith('https://') ||
+          line.startsWith('dilse://')) {
+        continue;
+      }
+
+      // Strip leading numbering like "1. " or "02) "
+      line = line.replaceFirst(RegExp(r'^\d{1,3}[\.\)\-\s]+'), '').trim();
+      if (line.isEmpty) continue;
+
+      String title = line;
+      String artist = '';
+
+      final dashMatch = RegExp(r'\s+[-–—]\s+').firstMatch(line);
+      if (dashMatch != null) {
+        final left = line.substring(0, dashMatch.start).trim();
+        final right = line.substring(dashMatch.end).trim();
+        title = left;
+        artist = right;
+      } else {
+        final byMatch = RegExp(
+          r'\s+\bby\b\s+',
+          caseSensitive: false,
+        ).firstMatch(line);
+        if (byMatch != null) {
+          title = line.substring(0, byMatch.start).trim();
+          artist = line.substring(byMatch.end).trim();
+        }
+      }
+
+      if (title.isNotEmpty) {
+        parsed.add((title: title, artist: artist));
+      }
+      if (parsed.length >= 100) break;
+    }
+    return parsed;
+  }
+
+  /// Imports a playlist from either an exported DilSe JSON payload, M3U text, or
+  /// plain-text `Title - Artist` lines (resolving catalog tracks concurrently in
+  /// bounded batches of 3).
+  Future<PlaylistModel?> importPlaylistFromText({
+    required String title,
+    required String rawText,
+    required AudioRepository audioRepository,
+    void Function(int resolved, int total)? onProgress,
+  }) async {
+    final jsonParsed = tryParseJsonExport(rawText);
+    if (jsonParsed != null && jsonParsed.songs.isNotEmpty) {
+      final effectiveTitle = _sanitizePlaylistTitle(
+        title.trim().isNotEmpty ? title : (jsonParsed.title ?? 'Imported Mix'),
+      );
+      if (effectiveTitle.isEmpty) return null;
+      return createPlaylistWithSongs(effectiveTitle, jsonParsed.songs);
+    }
+
+    final queries = parseTracklistLines(rawText);
+    if (queries.isEmpty) return null;
+
+    final resolvedSongs = <SongModel>[];
+    var done = 0;
+    const chunkSize = 3;
+    for (var i = 0; i < queries.length; i += chunkSize) {
+      final end = (i + chunkSize).clamp(0, queries.length);
+      final batch = queries.sublist(i, end);
+      final batchResults = await Future.wait(
+        batch.map((entry) async {
+          try {
+            if (entry.artist.isNotEmpty) {
+              final exact = await audioRepository.resolveSingleTrack(
+                entry.title,
+                artist: entry.artist,
+              );
+              if (exact != null) return exact;
+            }
+            final query = entry.artist.isNotEmpty
+                ? '${entry.title} ${entry.artist}'
+                : entry.title;
+            final hits = await audioRepository.searchSongs(query, limit: 1);
+            return hits.isNotEmpty ? hits.first : null;
+          } catch (_) {
+            return null;
+          }
+        }),
+      );
+      for (final hit in batchResults) {
+        if (hit != null) resolvedSongs.add(hit);
+      }
+      done = end;
+      onProgress?.call(done, queries.length);
+    }
+
+    if (resolvedSongs.isEmpty) return null;
+    final cleanTitle = _sanitizePlaylistTitle(
+      title.trim().isNotEmpty ? title : 'Imported Playlist',
+    );
+    return createPlaylistWithSongs(cleanTitle, resolvedSongs);
   }
 
   Future<void> removeSongFromPlaylist(String playlistId, String songId) async {

@@ -9,6 +9,7 @@ import '../../../data/repositories/audio_repository.dart';
 import '../../audio_player/viewmodels/audio_player_viewmodel.dart';
 import '../../audio_player/views/mini_player.dart';
 import '../../audio_player/views/song_options_bottom_sheet.dart';
+import '../../downloads/viewmodels/downloads_viewmodel.dart';
 import '../../library/viewmodels/library_viewmodel.dart';
 import '../viewmodels/album_detail_viewmodel.dart';
 
@@ -46,8 +47,13 @@ class _AlbumDetailView extends StatelessWidget {
   Widget build(BuildContext context) {
     final vm = context.watch<AlbumDetailViewModel>();
     final libraryVm = context.watch<LibraryViewModel?>();
+    final downloadsVm = context.watch<DownloadsViewModel?>();
     final album = vm.album;
     final isFavorited = libraryVm?.isAlbumFavorited(album) ?? false;
+    final allDownloaded =
+        downloadsVm != null && downloadsVm.areAllSongsDownloaded(vm.tracks);
+    final isBatchDownloading =
+        downloadsVm != null && downloadsVm.isAnySongDownloading(vm.tracks);
 
     return Scaffold(
       backgroundColor: context.colors.oledBackground,
@@ -75,6 +81,52 @@ class _AlbumDetailView extends StatelessWidget {
         ),
         centerTitle: true,
         actions: [
+          if (downloadsVm != null && vm.tracks.isNotEmpty)
+            IconButton(
+              tooltip: allDownloaded
+                  ? 'Album Saved Offline'
+                  : 'Download Entire Album',
+              icon: isBatchDownloading
+                  ? SizedBox(
+                      width: context.sizes.iconSm,
+                      height: context.sizes.iconSm,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: context.colors.textPrimary,
+                      ),
+                    )
+                  : Icon(
+                      allDownloaded
+                          ? Icons.download_done_rounded
+                          : Icons.download_for_offline_outlined,
+                      color: allDownloaded
+                          ? context.colors.successEmerald
+                          : context.colors.textPrimary,
+                      size: context.sizes.iconMd,
+                    ),
+              onPressed: isBatchDownloading
+                  ? null
+                  : () async {
+                      HapticFeedback.lightImpact();
+                      final res = await downloadsVm.downloadSongsBatch(
+                        vm.tracks,
+                      );
+                      if (!context.mounted) return;
+                      if (res.failed == 0) {
+                        DilSeNotification.success(
+                          context,
+                          allDownloaded ? 'Album Offline' : 'Album Downloaded',
+                          subtitle: res.message,
+                        );
+                      } else {
+                        DilSeNotification.info(
+                          context,
+                          'Album Download',
+                          subtitle: res.message,
+                        );
+                      }
+                    },
+            ),
           if (libraryVm != null)
             IconButton(
               tooltip: isFavorited ? 'Remove from Albums' : 'Save Album',
@@ -171,6 +223,11 @@ class _AlbumDetailView extends StatelessWidget {
   Widget _buildContent(BuildContext context, AlbumDetailViewModel vm) {
     final album = vm.album;
     final tracks = vm.tracks;
+    final downloadsVm = context.watch<DownloadsViewModel?>();
+    final allDownloaded =
+        downloadsVm != null && downloadsVm.areAllSongsDownloaded(tracks);
+    final isBatchDownloading =
+        downloadsVm != null && downloadsVm.isAnySongDownloading(tracks);
 
     return CustomScrollView(
       physics: const BouncingScrollPhysics(),
@@ -327,6 +384,58 @@ class _AlbumDetailView extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (downloadsVm != null) ...[
+                        SizedBox(width: context.spacing.xs),
+                        IconButton(
+                          tooltip: allDownloaded
+                              ? 'Album Saved Offline'
+                              : 'Download Album',
+                          onPressed: isBatchDownloading
+                              ? null
+                              : () async {
+                                  HapticFeedback.lightImpact();
+                                  final res = await downloadsVm
+                                      .downloadSongsBatch(tracks);
+                                  if (!context.mounted) return;
+                                  DilSeNotification.info(
+                                    context,
+                                    'Album Download',
+                                    subtitle: res.message,
+                                  );
+                                },
+                          style: IconButton.styleFrom(
+                            backgroundColor: context.colors.cardDarkSurface,
+                            side: BorderSide(
+                              color: allDownloaded
+                                  ? context.colors.successEmerald
+                                  : context.colors.solidMatteBorder,
+                              width: context.sizes.borderThin,
+                            ),
+                            fixedSize: Size(
+                              context.sizes.avatarSm + context.spacing.xs,
+                              context.sizes.avatarSm + context.spacing.xs,
+                            ),
+                          ),
+                          icon: isBatchDownloading
+                              ? SizedBox(
+                                  width: context.sizes.iconSm,
+                                  height: context.sizes.iconSm,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: context.colors.textPrimary,
+                                  ),
+                                )
+                              : Icon(
+                                  allDownloaded
+                                      ? Icons.download_done_rounded
+                                      : Icons.download_rounded,
+                                  color: allDownloaded
+                                      ? context.colors.successEmerald
+                                      : context.colors.textPrimary,
+                                  size: context.sizes.iconMd,
+                                ),
+                        ),
+                      ],
                     ],
                   ),
                 SizedBox(height: context.spacing.lg),

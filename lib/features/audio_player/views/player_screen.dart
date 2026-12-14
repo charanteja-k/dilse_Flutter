@@ -751,6 +751,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                   '',
                                               songTitle: shownSong.title,
                                               songArtist: shownSong.artist,
+                                              songAlbum: shownSong.album,
+                                              songArtworkUrl:
+                                                  shownSong.thumbnailUrl,
+                                              songId: shownSong.id,
                                               positionStream:
                                                   player.positionStream,
                                               initialPosition: player.position,

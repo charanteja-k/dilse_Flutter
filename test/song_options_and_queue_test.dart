@@ -22,8 +22,11 @@ import 'package:dilse/data/models/song_model.dart';
 import 'package:dilse/data/models/song_play_stats_model.dart';
 import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/data/repositories/home_catalog_repository.dart';
+import 'package:dilse/core/widgets/share_card_sheet.dart';
+import 'package:dilse/core/widgets/swipe_to_play_next_tile.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
 import 'package:dilse/features/audio_player/viewmodels/song_actions_viewmodel.dart';
+import 'package:dilse/features/audio_player/views/animated_lyrics.dart';
 import 'package:dilse/features/audio_player/views/queue_bottom_sheet.dart';
 import 'package:dilse/features/audio_player/views/song_options_bottom_sheet.dart';
 import 'package:dilse/features/downloads/viewmodels/downloads_viewmodel.dart';
@@ -677,6 +680,98 @@ void main() {
         expect(find.text('Seedhe Maut'), findsOneWidget);
         expect(find.text('Sez on the Beat'), findsOneWidget);
         expect(find.text(r'KR$NA'), findsOneWidget);
+        expect(find.text('Share Song'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'SwipeToPlayNextTile queues track next without removing the row & ShareCardModal opens',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final repo = _StubAudioRepo();
+        final playerVm = AudioPlayerViewModel(
+          audioDriver: _TestDriver(),
+          queueManager: QueueManager(),
+          audioRepository: repo,
+        );
+        addTearDown(playerVm.dispose);
+
+        const seed = SongModel(
+          id: 'seed_1',
+          title: 'Current Track',
+          artist: 'Artist One',
+          album: 'Album A',
+          thumbnailUrl: '',
+          streamUrl: 'https://example.com/1.m4a',
+          duration: Duration(minutes: 3),
+        );
+        const queued = SongModel(
+          id: 'swipe_2',
+          title: 'Swiped Next',
+          artist: 'Artist Two',
+          album: 'Album B',
+          thumbnailUrl: '',
+          streamUrl: 'https://example.com/2.m4a',
+          duration: Duration(minutes: 3),
+        );
+        await playerVm.playFromQueue([seed]);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: playerVm,
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: Scaffold(
+                body: Column(
+                  children: [
+                    SwipeToPlayNextTile(
+                      tileKey: const ValueKey('test_swipe_2'),
+                      song: queued,
+                      child: const ListTile(title: Text('Swiped Next')),
+                    ),
+                    Expanded(
+                      child: AnimatedLyrics(
+                        rawLyrics:
+                            '[00:05.00]First lyric line\n[00:10.00]Second lyric line',
+                        songTitle: 'Current Track',
+                        songArtist: 'Artist One',
+                        positionStream: const Stream<Duration>.empty(),
+                        initialPosition: Duration.zero,
+                        vibrantColor: Colors.white,
+                        onSeek: (_) {},
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Swipe right triggers Play Next and keeps row mounted
+        await tester.drag(find.text('Swiped Next'), const Offset(300, 0));
+        await tester.pumpAndSettle();
+        expect(find.text('Swiped Next'), findsOneWidget);
+        expect(playerVm.queue.map((s) => s.id), contains('swipe_2'));
+
+        // Long press lyric line enters Quote Card selection mode
+        await tester.longPress(find.text('First lyric line'));
+        await tester.pumpAndSettle();
+        expect(find.text('1/4 lines'), findsOneWidget);
+        expect(find.text('Share Quote'), findsOneWidget);
+
+        await tester.tap(find.text('Share Quote'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ShareCardModal), findsOneWidget);
+        expect(find.text('Share Lyric Card'), findsOneWidget);
       },
     );
   });

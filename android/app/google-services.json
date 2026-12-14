@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "74289919477-9a72p3hi5q5b6f05rm2b52q08pac7b86.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.charant.dilse",
+            "certificate_hash": "33cac6657ce2d6ce431cab7194b7f33d4ddce8a8"
+          }
+        },
+        {
           "client_id": "74289919477-dd2nor7mcbipe7as49lg4cn8piegc4j7.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
