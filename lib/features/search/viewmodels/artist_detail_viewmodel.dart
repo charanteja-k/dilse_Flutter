@@ -69,12 +69,19 @@ class ArtistDetailViewModel extends ChangeNotifier {
     fetchArtistDetails();
   }
 
+  static String _soloArtistName(String raw) {
+    final trimmed = raw.replaceAll('&amp;', '&').trim();
+    if (trimmed.isEmpty) return '';
+    final extracted = ArtistNameNormalizer.extractCleanArtists(trimmed);
+    final candidate = extracted.isNotEmpty ? extracted.first : trimmed;
+    return PlaylistArtistFilter.normalizeArtistName(candidate) ?? candidate;
+  }
+
   static ArtistModel _withInitialPortrait(
     ArtistModel raw,
     ArtistImageResolver? resolver,
   ) {
-    final normalized =
-        PlaylistArtistFilter.normalizeArtistName(raw.name) ?? raw.name.trim();
+    final normalized = _soloArtistName(raw.name);
     final rawUpgraded = PlaylistArtistFilter.upgradeArtistImageUrl(
       raw.thumbnailUrl,
     );
@@ -205,9 +212,7 @@ class ArtistDetailViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final cleanName =
-          PlaylistArtistFilter.normalizeArtistName(_artist.name) ??
-          _artist.name.trim();
+      final cleanName = _soloArtistName(_artist.name);
       var resolvedId = _artist.id.trim();
 
       // Tier 1a: Resolve canonical artist entity ID + 500x500 portrait if missing/synthetic
@@ -471,20 +476,72 @@ class ArtistDetailViewModel extends ChangeNotifier {
         tier1Ids: tier1SongIds,
       ).take(maxCatalogTracks).toList();
 
-      final curatedAlbums = _dedupAndFilterAlbums(candidateAlbums);
-
-      if (_artist.thumbnailUrl.trim().isEmpty) {
-        final fallbackCover = rankedSongs
-            .map((s) => s.thumbnailUrl.trim())
-            .firstWhere((u) => u.isNotEmpty, orElse: () => '');
-        if (fallbackCover.isNotEmpty) {
-          _artist = ArtistModel(
-            id: _artist.id,
-            name: _artist.name,
-            role: _artist.role,
-            thumbnailUrl: fallbackCover,
+      var curatedAlbums = _dedupAndFilterAlbums(candidateAlbums);
+      if (curatedAlbums.isEmpty && rankedSongs.isNotEmpty) {
+        final synthQueries = <String>[];
+        final synthFallbacks = <String, ({AlbumModel album, int count})>{};
+        for (final song in rankedSongs) {
+          final albTitle = song.album.trim();
+          if (albTitle.isEmpty) continue;
+          final lower = albTitle.toLowerCase();
+          if (lower == 'dilse' ||
+              lower == 'unknown album' ||
+              lower == 'single') {
+            continue;
+          }
+          final candidateModel = AlbumModel(
+            id: 'artist_alb_${compactMatchKey(albTitle)}',
+            title: albTitle,
+            subtitle: '$cleanName • Release',
+            artist: cleanName,
+            year: '',
+            language: '',
+            thumbnailUrl: song.thumbnailUrl,
+            songCount: 1,
           );
+          if (!isValidStudioAlbum(candidateModel)) continue;
+          final key = HomeViewModel.canonicalDedupKey(albTitle);
+          if (key.isEmpty ||
+              curatedAlbums.any(
+                (a) => HomeViewModel.canonicalDedupKey(a.title) == key,
+              )) {
+            continue;
+          }
+          final prev = synthFallbacks[key];
+          if (prev == null) {
+            synthFallbacks[key] = (album: candidateModel, count: 1);
+            if (synthQueries.length < 5) {
+              synthQueries.add('$albTitle $cleanName');
+            }
+          } else {
+            final bestThumb = prev.album.thumbnailUrl.isNotEmpty
+                ? prev.album.thumbnailUrl
+                : song.thumbnailUrl;
+            synthFallbacks[key] = (
+              album: prev.album.copyWith(
+                thumbnailUrl: bestThumb,
+                songCount: prev.count + 1,
+              ),
+              count: prev.count + 1,
+            );
+          }
         }
+        if (synthQueries.isNotEmpty) {
+          final resolvedBatches = await Future.wait(
+            synthQueries.map(
+              (q) => audioRepository
+                  .searchAlbums(q, limit: 2)
+                  .timeout(tierTimeout)
+                  .catchError((_) => const <AlbumModel>[]),
+            ),
+          );
+          if (_isDisposed || epoch != _loadEpoch) return;
+          for (final b in resolvedBatches) {
+            candidateAlbums.addAll(b);
+          }
+        }
+        candidateAlbums.addAll(synthFallbacks.values.map((e) => e.album));
+        curatedAlbums = _dedupAndFilterAlbums(candidateAlbums);
       }
 
       _topSongs = rankedSongs;

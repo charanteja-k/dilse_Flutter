@@ -61,20 +61,31 @@ class PlaylistArtistFilter {
         .replaceAll('150x150', '500x500');
   }
 
+  static final RegExp _posterOrSongPathPattern = RegExp(
+    r'(?:/image/thumb/music\d*/|poster|soundtrack|album[-_]?cover|movie[-_]?art|logo|\.svg(?:\?|$))',
+    caseSensitive: false,
+  );
+
   /// Returns `true` only when [url] is an HTTPS portrait image and NOT a
-  /// JioSaavn default silhouette or album/song cover path (`c.saavncdn.com/<num>/`).
+  /// JioSaavn default silhouette, album/song cover (`c.saavncdn.com/<num>/`),
+  /// or Apple Music song cover (`mzstatic.com/image/thumb/music...`).
   static bool isLegitimateArtistImage(String url) {
     final lower = url.trim().toLowerCase();
     if (lower.isEmpty || !lower.startsWith('https://')) return false;
     if (lower.contains('artist-default') ||
         lower.contains('default_artist') ||
-        lower.contains('ui-avatars.com')) {
+        lower.contains('ui-avatars.com') ||
+        lower.contains('d41d8cd98f00b204e9800998ecf8427e')) {
       return false;
     }
     // Real JioSaavn song/album artwork lives under numbered path prefixes
     // (e.g. c.saavncdn.com/259/Ethir-Neechal-...), whereas artist portraits live
     // under c.saavncdn.com/artists/...
     if (_numberedSaavnCoverPattern.hasMatch(lower)) {
+      return false;
+    }
+    // Reject Apple Music / iTunes song/album covers and non-portrait posters
+    if (_posterOrSongPathPattern.hasMatch(lower)) {
       return false;
     }
     return true;

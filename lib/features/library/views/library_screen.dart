@@ -549,7 +549,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _buildPlaylistsView(BuildContext context, LibraryViewModel vm) {
     final playlists = vm.playlists;
 
-    return ListView(
+    if (playlists.isEmpty) {
+      return ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.only(
+          left: context.spacing.md,
+          right: context.spacing.md,
+          top: context.spacing.md,
+          bottom:
+              context.sizes.miniPlayerHeight +
+              context.sizes.navDockHeight +
+              context.spacing.xl,
+        ),
+        children: [
+          _buildEmptyCard(
+            context,
+            message: 'No playlists yet. Tap "+" above to create one.',
+            onTap: () => _showCreatePlaylistDialog(context, vm),
+          ),
+        ],
+      );
+    }
+
+    return GridView.builder(
       physics: const BouncingScrollPhysics(),
       padding: EdgeInsets.only(
         left: context.spacing.md,
@@ -560,30 +582,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
             context.sizes.navDockHeight +
             context.spacing.xl,
       ),
-      children: [
-        if (playlists.isEmpty)
-          _buildEmptyCard(
-            context,
-            message: 'No playlists yet. Tap "+" above to create one.',
-            onTap: () => _showCreatePlaylistDialog(context, vm),
-          )
-        else
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: context.spacing.sm,
-              mainAxisSpacing: context.spacing.sm,
-              childAspectRatio: 0.76,
-            ),
-            itemCount: playlists.length,
-            itemBuilder: (context, index) {
-              final pl = playlists[index];
-              return _buildPlaylistGridCard(context, pl, vm);
-            },
-          ),
-      ],
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        crossAxisSpacing: context.spacing.sm,
+        mainAxisSpacing: context.spacing.sm,
+        childAspectRatio: 0.76,
+      ),
+      itemCount: playlists.length,
+      itemBuilder: (context, index) {
+        final pl = playlists[index];
+        return _buildPlaylistGridCard(context, pl, vm);
+      },
     );
   }
 
@@ -1060,65 +1069,76 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
 
-    return ListView(
+    return CustomScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.only(
-        left: context.spacing.md,
-        right: context.spacing.md,
-        top: context.spacing.md,
-        bottom:
-            context.sizes.miniPlayerHeight +
-            context.sizes.navDockHeight +
-            context.spacing.xl,
-      ),
-      children: [
-        // Action Bar (Play All / Shuffle)
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('${songs.length} Tracks', style: context.typography.eyebrow),
-            Row(
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            context.spacing.md,
+            context.spacing.md,
+            context.spacing.md,
+            context.spacing.xs,
+          ),
+          sliver: SliverToBoxAdapter(
+            // Action Bar (Play All / Shuffle)
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                IconButton(
-                  icon: Icon(
-                    Icons.shuffle_rounded,
-                    color: context.colors.textPrimary,
-                    size: context.sizes.iconMd,
-                  ),
-                  onPressed: () {
-                    HapticFeedback.lightImpact();
-                    final shuffled = List<SongModel>.from(songs)..shuffle();
-                    context.read<AudioPlayerViewModel>().playFromQueue(
-                      shuffled,
-                    );
-                  },
+                Text(
+                  '${songs.length} Tracks',
+                  style: context.typography.eyebrow,
                 ),
-                SizedBox(width: context.spacing.xs),
-                IconButton(
-                  icon: Icon(
-                    Icons.play_circle_fill_rounded,
-                    color: context.colors.textPrimary,
-                    size: context.sizes.iconLg,
-                  ),
-                  onPressed: () {
-                    HapticFeedback.lightImpact();
-                    context.read<AudioPlayerViewModel>().playFromQueue(songs);
-                  },
+                Row(
+                  children: [
+                    IconButton(
+                      icon: Icon(
+                        Icons.shuffle_rounded,
+                        color: context.colors.textPrimary,
+                        size: context.sizes.iconMd,
+                      ),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        final shuffled = List<SongModel>.from(songs)..shuffle();
+                        context.read<AudioPlayerViewModel>().playFromQueue(
+                          shuffled,
+                        );
+                      },
+                    ),
+                    SizedBox(width: context.spacing.xs),
+                    IconButton(
+                      icon: Icon(
+                        Icons.play_circle_fill_rounded,
+                        color: context.colors.textPrimary,
+                        size: context.sizes.iconLg,
+                      ),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        context.read<AudioPlayerViewModel>().playFromQueue(
+                          songs,
+                        );
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
+          ),
         ),
-        SizedBox(height: context.spacing.xs),
-
-        ListView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: songs.length,
-          itemBuilder: (context, index) {
-            final song = songs[index];
-            return _buildSongRow(context, song);
-          },
+        SliverPadding(
+          padding: EdgeInsets.only(
+            left: context.spacing.md,
+            right: context.spacing.md,
+            bottom:
+                context.sizes.miniPlayerHeight +
+                context.sizes.navDockHeight +
+                context.spacing.xl,
+          ),
+          sliver: SliverList.builder(
+            itemCount: songs.length,
+            itemBuilder: (context, index) {
+              return _buildSongRow(context, songs[index]);
+            },
+          ),
         ),
       ],
     );

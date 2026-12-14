@@ -44,7 +44,8 @@ class AlbumDetailViewModel extends ChangeNotifier {
     try {
       final isChartOrigin =
           album.id.startsWith('deezer_alb_') ||
-          album.id.startsWith('itunes_alb_');
+          album.id.startsWith('itunes_alb_') ||
+          album.id.startsWith('artist_alb_');
       var results = (!isChartOrigin && album.id.isNotEmpty)
           ? await audioRepository.getAlbumDetails(album.id)
           : const <SongModel>[];

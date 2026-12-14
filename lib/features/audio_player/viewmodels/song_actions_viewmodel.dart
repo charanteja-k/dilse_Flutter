@@ -33,14 +33,28 @@ class SongActionsViewModel extends ChangeNotifier {
         album != 'single';
   }
 
-  /// Splits comma/ampersand/featuring credits into clean individual artist names.
+  static const Set<String> _preservedAmpersandDuos = {
+    'above & beyond',
+    'simon & garfunkel',
+    'mumford & sons',
+    'hootie & the blowfish',
+    'earth, wind & fire',
+    'tegan & sara',
+    'brooks & dunn',
+  };
+
+  /// Splits comma/ampersand/featuring credits into clean individual artist names,
+  /// preserving intentional band/duo names (`Above & Beyond`, etc.).
   List<String> extractArtistNames(SongModel song) {
-    final raw = song.artist.trim();
+    final raw = song.artist.replaceAll('&amp;', '&').trim();
     if (raw.isEmpty) return const [];
+    if (_preservedAmpersandDuos.contains(raw.toLowerCase())) {
+      return [raw];
+    }
     final parts = raw
         .split(
           RegExp(
-            r'\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b)\s*',
+            r'\s*(?:,|&|/|\bfeaturing\b|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b|×)\s*',
             caseSensitive: false,
           ),
         )
@@ -49,15 +63,16 @@ class SongActionsViewModel extends ChangeNotifier {
           (e) =>
               e.isNotEmpty &&
               e.toLowerCase() != 'unknown artist' &&
-              e.toLowerCase() != 'dilse artist',
+              e.toLowerCase() != 'dilse artist' &&
+              ArtistNameNormalizer.isValidArtistName(e),
         )
         .toList();
     final seen = <String>{};
     final unique = <String>[];
     for (final p in parts) {
-      if (seen.add(p.toLowerCase())) unique.add(p);
+      if (seen.add(ArtistNameNormalizer.canonicalKey(p))) unique.add(p);
     }
-    return unique;
+    return unique.isNotEmpty ? unique : [raw];
   }
 
   /// Searches JioSaavn/InnerTube for an album matching [song.album] cleanly.

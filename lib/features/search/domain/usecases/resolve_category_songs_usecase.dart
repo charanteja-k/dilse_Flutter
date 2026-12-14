@@ -659,6 +659,29 @@ class ResolveCategorySongsUseCase {
     return keyA.length >= 4 && keyA == keyB;
   }
 
+  static final RegExp _nonHipHopRetroPlaybackRegex = RegExp(
+    r'\b(mohammed\s+rafi|asha\s+bhosle|lata\s+mangeshkar|kishore\s+kumar|mukesh|'
+    r'manna\s+dey|hemant\s+kumar|talat\s+mahmood|geeta\s+dutt|nadeem[\s\-]?shravan|'
+    r'anand[\s\-]?milind|laxmikant[\s\-]?pyarelal|r\.?\s*d\.?\s*burman|s\.?\s*d\.?\s*burman|'
+    r'kumar\s+sanu|udit\s+narayan|alka\s+yagnik|kavita\s+krishnamurthy|bappi\s+lahiri|'
+    r'jagjit\s+singh|pankaj\s+udhas|asees\s+kaur|goldie\s+sohel|kumar\s+vishwas|'
+    r'abhi\s+na\s+jao\s+chhod\s+kar|pyar\s+ka\s+sauda|mangal\s+rang|dilruba\s+dilnasheen)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _teluguExclusiveMarkerRegex = RegExp(
+    r'[\u0C00-\u0C7F]|\b(devi\s+sri\s+prasad|m\.?\s*m\.?\s*keerava?ni|mickey\s+j\s+meyer|'
+    r'anup\s+rubens|ram\s+miriyala|mangli|sri\s+ram|pushpa|devara|rrr|sita\s+ramam|'
+    r'ala\s+vaikunthapurramuloo|samajavaragamana|inkem\s+inkem|srivalli|ranam|telugu)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _tamilExclusiveMarkerRegex = RegExp(
+    r'[\u0B80-\u0BFF]|\b(sai\s+abhyankkar|hiphop\s+tamizha|santhosh\s+narayanan|'
+    r'asal\s+kolaar|paal\s+dabba|d\.?\s*imman|sean\s+roldan|kollywood|tamil)\b',
+    caseSensitive: false,
+  );
+
   static bool _passesGenreRelevance({
     required SongModel song,
     required SearchCategory category,
@@ -671,6 +694,54 @@ class ResolveCategorySongsUseCase {
     final hasPositiveCue = category.positiveGenreCues.any(
       (cue) => cue.isNotEmpty && hay.contains(cue.toLowerCase()),
     );
+    final hasNegativeCue = category.negativeGenreCues.any(
+      (cue) => cue.isNotEmpty && hay.contains(cue.toLowerCase()),
+    );
+    if (hasNegativeCue && !isSignatureMatch) return false;
+
+    // Strict Regional Language Isolation (prevents Telugu songs in Tamil Hits and vice-versa
+    // while allowing bilingual playback vocalists unless exclusive regional markers clash).
+    if (category.isRegionalCategory && category.primaryLanguage != null) {
+      final targetLang = category.primaryLanguage!;
+      final inferred = QueueCalibrator.inferSongLanguage(song);
+      if (targetLang == 'tamil') {
+        if (_teluguExclusiveMarkerRegex.hasMatch(hay) &&
+            !_tamilExclusiveMarkerRegex.hasMatch(hay)) {
+          return false;
+        }
+        if (inferred != 'unknown' &&
+            inferred != 'tamil' &&
+            inferred != 'telugu') {
+          return false;
+        }
+      } else if (targetLang == 'telugu') {
+        if (_tamilExclusiveMarkerRegex.hasMatch(hay) &&
+            !_teluguExclusiveMarkerRegex.hasMatch(hay)) {
+          return false;
+        }
+        if (inferred != 'unknown' &&
+            inferred != 'telugu' &&
+            inferred != 'tamil') {
+          return false;
+        }
+      } else if (targetLang == 'malayalam' ||
+          targetLang == 'kannada' ||
+          targetLang == 'punjabi') {
+        if (inferred != 'unknown' && inferred != targetLang) {
+          return false;
+        }
+      }
+    }
+
+    // Strict Hip-Hop & Rap Guard: block 1950s-2000s retro Bollywood playback songs regardless of origin
+    if (category.id == 'hip_hop') {
+      if (!isSignatureMatch && _nonHipHopRetroPlaybackRegex.hasMatch(hay)) {
+        return false;
+      }
+      if (origin != 'artist_catalog' && !isSignatureMatch && !hasPositiveCue) {
+        return false;
+      }
+    }
 
     // Block random movie soundtracks (`(From "...")` / `Title Track`) leaking into
     // pure non-soundtrack genres unless backed by a signature artist or genre cue.

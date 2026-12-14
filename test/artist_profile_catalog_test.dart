@@ -726,7 +726,7 @@ void main() {
     );
 
     test(
-      'SongActionsViewModel.resolveArtistByName never returns null when searchArtists is empty (e.g. Seedhe Maut) and hydrates ArtistDetailViewModel tracks & cover',
+      'SongActionsViewModel.resolveArtistByName never returns null when searchArtists is empty (e.g. Seedhe Maut) and synthesizes Albums & Singles + solo split from Seedhe Maut & Sez on the Beat',
       () async {
         final repo = _ConfigurableArtistRepo()
           ..artistsToReturn = const []
@@ -750,20 +750,41 @@ void main() {
         final actionsVm = SongActionsViewModel(audioRepository: repo);
         addTearDown(actionsVm.dispose);
 
+        final splitCredits = actionsVm.extractArtistNames(
+          _track(
+            'sm_collab',
+            'Krantikari',
+            artist: 'Seedhe Maut &amp; Sez on the Beat',
+          ),
+        );
+        expect(splitCredits, equals(['Seedhe Maut', 'Sez on the Beat']));
+
         final resolved = await actionsVm.resolveArtistByName('Seedhe Maut');
         expect(resolved, isNotNull);
         expect(resolved!.name, equals('Seedhe Maut'));
 
+        // Even if navigated with a combined credit string, ArtistDetailViewModel resolves the solo artist + synthesizes albums from tracks
         final detailVm = ArtistDetailViewModel(
           audioRepository: repo,
-          artist: resolved,
+          artist: ArtistModel(
+            id: resolved.id,
+            name: 'Seedhe Maut & Sez on the Beat',
+            role: 'Hip-Hop',
+            thumbnailUrl: '',
+          ),
           ytmFallbackSearch: (_, {int limit = 20}) async => const [],
         );
         addTearDown(detailVm.dispose);
         await detailVm.fetchArtistDetails();
 
+        expect(detailVm.artist.name, equals('Seedhe Maut'));
         expect(detailVm.topSongs.map((s) => s.title), contains('Namastute'));
-        expect(detailVm.artist.thumbnailUrl, isNotEmpty);
+        expect(
+          detailVm.topAlbums.map((a) => a.title),
+          containsAll(['Namastute', 'Nayaab']),
+        );
+        // Never stamp numbered song artwork (`c.saavncdn.com/11/...`) onto artist portrait
+        expect(detailVm.artist.thumbnailUrl, isEmpty);
       },
     );
   });

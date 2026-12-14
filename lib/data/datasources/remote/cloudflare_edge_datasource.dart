@@ -223,9 +223,6 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     final deezerFuture = (page == 1 && !kIsWeb)
         ? _fetchDeezerArtists(clean, limit: math.min(limit, 8))
         : Future.value(const <ArtistModel>[]);
-    final itunesFuture = (page == 1)
-        ? _fetchItunesArtistHits(clean, limit: math.min(limit, 5))
-        : Future.value(const <ArtistModel>[]);
     final edgeTrackFuture = (page == 1)
         ? _extractArtistsFromWorkerSongs(clean)
         : Future.value(const <ArtistModel>[]);
@@ -235,7 +232,6 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
       edgeJioProxyFuture,
       edgeDeezerProxyFuture,
       deezerFuture,
-      itunesFuture,
       edgeTrackFuture,
     ]);
 
@@ -245,7 +241,6 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
       ...combined[2],
       ...combined[3],
       ...combined[4],
-      ...combined[5],
     ];
     if (merged.isEmpty) return const [];
 
@@ -378,48 +373,6 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
             name: name,
             role: 'Artist',
             thumbnailUrl: upgraded,
-          ),
-        );
-      }
-      return out;
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<List<ArtistModel>> _fetchItunesArtistHits(
-    String query, {
-    int limit = 5,
-  }) async {
-    try {
-      final uri = Uri.parse(
-        'https://itunes.apple.com/search?term=${Uri.encodeComponent(query)}&entity=song&limit=$limit',
-      );
-      final res = await client.get(uri).timeout(const Duration(seconds: 4));
-      if (res.statusCode != 200) return const [];
-      final decoded = jsonDecode(res.body);
-      if (decoded is! Map || decoded['results'] is! List) return const [];
-      final queryKey = ArtistNameNormalizer.canonicalKey(query);
-      final seen = <String>{};
-      final out = <ArtistModel>[];
-      for (final raw in (decoded['results'] as List)) {
-        if (raw is! Map) continue;
-        final artistName = (raw['artistName'] ?? '').toString().trim();
-        final art100 = (raw['artworkUrl100'] ?? '').toString().trim();
-        if (artistName.isEmpty) continue;
-        final key = ArtistNameNormalizer.canonicalKey(artistName);
-        if (key.isEmpty || !seen.add(key)) continue;
-        if (!key.contains(queryKey) && !queryKey.contains(key)) continue;
-        final art600 = art100.replaceAll(
-          RegExp(r'/\d+x\d+bb\.(jpg|png|webp)'),
-          '/600x600bb.jpg',
-        );
-        out.add(
-          ArtistModel(
-            id: 'artist_$key',
-            name: artistName,
-            role: (raw['primaryGenreName'] ?? 'Artist').toString(),
-            thumbnailUrl: ImageUtils.toHighResUrl(art600),
           ),
         );
       }

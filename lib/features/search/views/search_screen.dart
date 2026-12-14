@@ -606,20 +606,26 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _buildCategoriesGrid(BuildContext context, SearchViewModel searchVm) {
     final categories = searchVm.categories;
-    return ListView(
+    return CustomScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 160),
-      children: [
-        _buildBrowseSectionHeader(
-          context,
-          icon: Icons.explore_rounded,
-          title: 'Browse Categories',
-          subtitle: 'Explore curated moods, genres & charts',
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          sliver: SliverToBoxAdapter(
+            child: _buildBrowseSectionHeader(
+              context,
+              icon: Icons.explore_rounded,
+              title: 'Browse Categories',
+              subtitle: 'Explore curated moods, genres & charts',
+            ),
+          ),
         ),
-        const SizedBox(height: 14),
-        LayoutBuilder(
+        SliverLayoutBuilder(
           builder: (context, constraints) {
-            final width = constraints.maxWidth;
+            final width = (constraints.crossAxisExtent - 32).clamp(
+              180.0,
+              4000.0,
+            );
             final crossAxisCount = width > 1100
                 ? 5
                 : (width > 800 ? 4 : (width > 550 ? 3 : (width > 340 ? 2 : 1)));
@@ -627,24 +633,29 @@ class _SearchScreenState extends State<SearchScreen> {
                 ? 1.60
                 : (width > 340 ? 1.45 : 2.60);
 
-            return GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: crossAxisCount,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: aspectRatio,
+            return SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 160),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: crossAxisCount,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: aspectRatio,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final category = categories[index];
+                    return CategoryCard(
+                      category: category,
+                      artworkUrl: searchVm.categoryArtworkFor(category.id),
+                      onTap: () => _openCategory(context, searchVm, category),
+                    );
+                  },
+                  childCount: categories.length,
+                  addRepaintBoundaries: true,
+                  addAutomaticKeepAlives: false,
+                ),
               ),
-              itemCount: categories.length,
-              itemBuilder: (context, index) {
-                final category = categories[index];
-                return CategoryCard(
-                  category: category,
-                  artworkUrl: searchVm.categoryArtworkFor(category.id),
-                  onTap: () => _openCategory(context, searchVm, category),
-                );
-              },
             );
           },
         ),
@@ -654,42 +665,54 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _buildArtistsGrid(BuildContext context, SearchViewModel searchVm) {
     final artists = searchVm.dynamicArtists;
-    return ListView(
+    return CustomScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 160),
-      children: [
-        _buildBrowseSectionHeader(
-          context,
-          icon: Icons.mic_external_on_rounded,
-          title: 'Featured Artists',
-          subtitle: 'Curated from your listening taste & trending hits',
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          sliver: SliverToBoxAdapter(
+            child: _buildBrowseSectionHeader(
+              context,
+              icon: Icons.mic_external_on_rounded,
+              title: 'Featured Artists',
+              subtitle: 'Curated from your listening taste & trending hits',
+            ),
+          ),
         ),
-        const SizedBox(height: 14),
-        LayoutBuilder(
+        SliverLayoutBuilder(
           builder: (context, constraints) {
-            final width = constraints.maxWidth;
+            final width = (constraints.crossAxisExtent - 32).clamp(
+              180.0,
+              4000.0,
+            );
             final crossAxisCount = width > 1100
                 ? 5
                 : (width > 820 ? 4 : (width > 560 ? 3 : 2));
             final aspectRatio = width > 600 ? 0.80 : 0.78;
 
-            return GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: crossAxisCount,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: aspectRatio,
+            return SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 160),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: crossAxisCount,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: aspectRatio,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final artist = artists[index];
+                    return ArtistCard(
+                      artist: artist,
+                      onTap: () =>
+                          _onArtistTapped(context, artist.toArtistModel()),
+                    );
+                  },
+                  childCount: artists.length,
+                  addRepaintBoundaries: true,
+                  addAutomaticKeepAlives: false,
+                ),
               ),
-              itemCount: artists.length,
-              itemBuilder: (context, index) {
-                final artist = artists[index];
-                return ArtistCard(
-                  artist: artist,
-                  onTap: () => _onArtistTapped(context, artist.toArtistModel()),
-                );
-              },
             );
           },
         ),

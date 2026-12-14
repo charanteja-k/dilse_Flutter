@@ -425,29 +425,123 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
                     _handleVisitAlbum(context);
                   },
           ),
-        if (artists.isNotEmpty)
+        if (artists.length == 1)
           _ActionRow(
             icon: Icons.person_rounded,
             label: 'Visit Artist',
-            subtitle: artists.join(', '),
+            subtitle: artists.first,
             isBusy: isResolvingArtist,
-            trailing: artists.length > 1
-                ? Icon(
-                    Icons.chevron_right_rounded,
-                    color: context.colors.textSecondary,
-                    size: context.sizes.iconSm,
-                  )
-                : null,
             onTap: isResolvingArtist
                 ? null
                 : () {
                     HapticFeedback.lightImpact();
-                    if (artists.length == 1) {
-                      _handleVisitArtistName(context, artists.first);
-                    } else {
-                      setState(() => _step = _SheetStep.pickArtist);
-                    }
+                    _handleVisitArtistName(context, artists.first);
                   },
+          )
+        else if (artists.length > 1)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              context.spacing.md,
+              context.spacing.xs,
+              context.spacing.md,
+              context.spacing.sm,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.person_rounded,
+                      color: context.colors.textPrimary,
+                      size: context.sizes.iconMd,
+                    ),
+                    SizedBox(width: context.spacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Visit Artist',
+                            style: context.typography.titleMedium.copyWith(
+                              color: context.colors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Tap any artist for their solo discography',
+                            style: context.typography.captionMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isResolvingArtist)
+                      SizedBox(
+                        width: context.sizes.iconSm,
+                        height: context.sizes.iconSm,
+                        child: CircularProgressIndicator(
+                          strokeWidth: context.spacing.xxs,
+                          color: context.colors.textPrimary,
+                        ),
+                      ),
+                  ],
+                ),
+                SizedBox(height: context.spacing.xs),
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: context.sizes.iconMd + context.spacing.md,
+                  ),
+                  child: Wrap(
+                    spacing: context.spacing.xs,
+                    runSpacing: context.spacing.xs,
+                    children: artists
+                        .map(
+                          (name) => GestureDetector(
+                            onTap: isResolvingArtist
+                                ? null
+                                : () {
+                                    HapticFeedback.lightImpact();
+                                    _handleVisitArtistName(context, name);
+                                  },
+                            child: Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: context.spacing.sm,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: context.colors.surfaceContainer,
+                                borderRadius: context.radius.asBorderRadiusFull,
+                                border: Border.all(
+                                  color: context.colors.solidMatteBorder,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.mic_external_on_rounded,
+                                    size: 13,
+                                    color: context.colors.textSecondary,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    name,
+                                    style: context.typography.captionMuted
+                                        .copyWith(
+                                          color: context.colors.textPrimary,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ),
+              ],
+            ),
           ),
         _ActionRow(
           icon: isDownloaded

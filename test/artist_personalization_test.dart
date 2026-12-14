@@ -17,6 +17,7 @@ import 'package:dilse/data/repositories/audio_repository.dart';
 import 'package:dilse/features/artists/data/services/artist_image_resolver.dart';
 import 'package:dilse/features/artists/data/services/artist_personalization_service.dart';
 import 'package:dilse/features/artists/domain/utils/artist_name_normalizer.dart';
+import 'package:dilse/features/search/data/datasources/curated_artists_catalog.dart';
 import 'package:dilse/features/search/domain/usecases/get_dynamic_artists_usecase.dart';
 import 'package:dilse/features/search/viewmodels/search_viewmodel.dart';
 
@@ -512,7 +513,7 @@ void main() {
                   name: 'Sai Abhyankkar',
                   role: 'Singer',
                   thumbnailUrl:
-                      'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/sai/600x600bb.jpg',
+                      'https://c.saavncdn.com/artists/Sai_Abhyankkar_001_150x150.jpg',
                 ),
               ];
             }
@@ -531,8 +532,19 @@ void main() {
         );
 
         expect(jioDirectCalled, isFalse);
-        expect(saiUrl, contains('mzstatic.com'));
+        expect(
+          saiUrl,
+          equals(
+            'https://c.saavncdn.com/artists/Sai_Abhyankkar_001_500x500.jpg',
+          ),
+        );
         expect(smUrl, contains('upload.wikimedia.org'));
+        expect(
+          PlaylistArtistFilter.isLegitimateArtistImage(
+            'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/sai/600x600bb.jpg',
+          ),
+          isFalse,
+        );
       },
     );
 

@@ -952,6 +952,91 @@ void main() {
         expect(httpCalls, equals(1));
       },
     );
+
+    test(
+      'Hip-Hop & Rap rejects retro Bollywood playback intruders even on archetype & album origins, and Tamil Hits blocks Telugu leaks',
+      () async {
+        final hipHop = _byId('hip_hop');
+        final tamil = _byId('tamil');
+
+        final hipHopRepo = _CategoryFakeAudioRepo()
+          ..queryMap = {
+            'Kendrick Lamar Not Like Us HUMBLE': [
+              _song('hh_ok_1', 'tv off', 'Kendrick Lamar', album: 'GNX'),
+              _song(
+                'hh_bad_1',
+                'Abhi Na Jao Chhod Kar',
+                'Asha Bhosle, Mohammed Rafi',
+                album: 'Hum Dono',
+              ),
+              _song(
+                'hh_bad_2',
+                'Kar Na Sake Hum Pyar Ka Sauda',
+                'Nadeem-Shravan, Asha Bhosle, Kumar Sanu',
+                album: 'Jaan Tere Naam',
+              ),
+            ],
+            'DIVINE Kohinoor Seedhe Maut Khatta Flow': [
+              _song('hh_ok_2', 'Khatta Flow', 'Seedhe Maut, KR\$NA'),
+            ],
+            r'KR$NA Prarthana Raftaar Mantoiyat': [
+              _song('hh_ok_2', 'Khatta Flow', 'Seedhe Maut, KR\$NA'),
+            ],
+          };
+
+        final hipHopOut = await const ResolveCategorySongsUseCase().execute(
+          category: hipHop,
+          audioRepository: hipHopRepo,
+          homeCatalogRepository: _CategoryFakeHomeCatalogRepo(),
+          preferredLanguages: const ['english', 'hindi'],
+          targetCount: 15,
+        );
+        final hipHopTitles = hipHopOut.map((s) => s.title).toList();
+        expect(hipHopTitles, containsAll(['tv off', 'Khatta Flow']));
+        expect(hipHopTitles, isNot(contains('Abhi Na Jao Chhod Kar')));
+        expect(hipHopTitles, isNot(contains('Kar Na Sake Hum Pyar Ka Sauda')));
+
+        final tamilRepo = _CategoryFakeAudioRepo()
+          ..queryMap = {
+            'Sai Abhyankkar Aasa Kooda Katchi Sera Tamil': [
+              _song(
+                'ta_ok_1',
+                'Aasa Kooda',
+                'Sai Abhyankkar',
+                album: 'Aasa Kooda',
+              ),
+            ],
+            'Hiphop Tamizha Takkaru Vaadi Pulla Tamil': [
+              _song('ta_ok_2', 'Vaadi Pulla Vaadi', 'Hiphop Tamizha'),
+            ],
+            'Tippu Tamil Hits Vennilave Mudhal': [
+              _song('ta_ok_3', 'Vennilave', 'Tippu'),
+              _song(
+                'te_bad_1',
+                'Inkem Inkem Inkem Kaavaale',
+                'Sid Sriram',
+                album: 'Geetha Govindam',
+              ),
+              _song('te_bad_2', 'Srivalli', 'Devi Sri Prasad', album: 'Pushpa'),
+            ],
+          };
+
+        final tamilOut = await const ResolveCategorySongsUseCase().execute(
+          category: tamil,
+          audioRepository: tamilRepo,
+          homeCatalogRepository: _CategoryFakeHomeCatalogRepo(),
+          preferredLanguages: const ['telugu'],
+          targetCount: 15,
+        );
+        final tamilTitles = tamilOut.map((s) => s.title).toList();
+        expect(
+          tamilTitles,
+          containsAll(['Aasa Kooda', 'Vaadi Pulla Vaadi', 'Vennilave']),
+        );
+        expect(tamilTitles, isNot(contains('Srivalli')));
+        expect(tamilTitles, isNot(contains('Inkem Inkem Inkem Kaavaale')));
+      },
+    );
   });
 }
 

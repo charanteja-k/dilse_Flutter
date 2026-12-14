@@ -787,22 +787,41 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildQuickAccessGrid(BuildContext context, HomeViewModel homeVm) {
     final items = homeVm.quickAccessItems.take(4).toList();
+    if (items.isEmpty) return const SizedBox.shrink();
+    final tileH = context.sizes.quickAccessTileHeight;
+    final gap = context.spacing.sm;
+    Widget rowOf(int start) {
+      final first = items[start];
+      final second = start + 1 < items.length ? items[start + 1] : null;
+      return Row(
+        children: [
+          Expanded(
+            child: SizedBox(
+              height: tileH,
+              child: _buildQuickAccessTile(context, first),
+            ),
+          ),
+          SizedBox(width: gap),
+          Expanded(
+            child: second != null
+                ? SizedBox(
+                    height: tileH,
+                    child: _buildQuickAccessTile(context, second),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      );
+    }
+
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: context.spacing.md),
-      child: GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemCount: items.length,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          mainAxisSpacing: context.spacing.sm,
-          crossAxisSpacing: context.spacing.sm,
-          mainAxisExtent: context.sizes.quickAccessTileHeight,
-        ),
-        itemBuilder: (context, index) {
-          final item = items[index];
-          return _buildQuickAccessTile(context, item);
-        },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          rowOf(0),
+          if (items.length > 2) ...[SizedBox(height: gap), rowOf(2)],
+        ],
       ),
     );
   }

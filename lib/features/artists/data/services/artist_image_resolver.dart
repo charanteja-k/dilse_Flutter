@@ -250,19 +250,13 @@ class ArtistImageResolver extends ChangeNotifier {
         if (deezerHit != null) return _cacheAndNotify(key, deezerHit);
       }
 
-      // Tier 3D: CORS-safe Wikimedia musician photo + Apple iTunes release art fallback
+      // Tier 3D: CORS-safe Wikimedia musician photo fallback (strictly portraits, zero song/poster art)
       if (enableWikimediaFallback) {
         final wikiHit = await _queryWikimediaMusicianPhoto(
           canonicalName,
           queryNorm,
         ).catchError((_) => null);
         if (wikiHit != null) return _cacheAndNotify(key, wikiHit);
-
-        final itunesHit = await _queryItunesArtistReleaseCover(
-          canonicalName,
-          queryNorm,
-        ).catchError((_) => null);
-        if (itunesHit != null) return _cacheAndNotify(key, itunesHit);
       }
     } catch (_) {}
 
@@ -291,7 +285,7 @@ class ArtistImageResolver extends ChangeNotifier {
     if (query is! Map || query['pages'] is! Map) return null;
 
     final musicContext = RegExp(
-      r'\b(musician|singer|rapper|hip[\s\-]?hop|duo|band|dj|producer|composer|playback|vocalist|songwriter|album)\b',
+      r'\b(musician|singer|rapper|hip[\s\-]?hop|duo|band|dj|producer|composer|playback|vocalist|songwriter)\b',
       caseSensitive: false,
     );
 
@@ -313,50 +307,7 @@ class ArtistImageResolver extends ChangeNotifier {
       final url = thumb is Map ? (thumb['source'] ?? '').toString().trim() : '';
       final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(url);
       if (upgraded.isNotEmpty &&
-          !upgraded.toLowerCase().endsWith('.svg') &&
           PlaylistArtistFilter.isLegitimateArtistImage(upgraded)) {
-        return upgraded;
-      }
-    }
-    return null;
-  }
-
-  Future<String?> _queryItunesArtistReleaseCover(
-    String artistName,
-    String queryNorm,
-  ) async {
-    final httpClient = client;
-    if (httpClient == null || queryNorm.isEmpty) return null;
-
-    final uri = Uri.parse(
-      'https://itunes.apple.com/search?term=${Uri.encodeComponent(artistName)}&entity=song&limit=5',
-    );
-    final res = await httpClient.get(uri).timeout(lookupTimeout);
-    if (res.statusCode != 200) return null;
-
-    final decoded = jsonDecode(res.body);
-    if (decoded is! Map || decoded['results'] is! List) return null;
-
-    for (final item in (decoded['results'] as List)) {
-      if (item is! Map) continue;
-      final artistNorm = ArtistNameNormalizer.normalize(
-        (item['artistName'] ?? '').toString(),
-      );
-      if (artistNorm.isEmpty) continue;
-      final isMatch =
-          artistNorm == queryNorm ||
-          artistNorm.contains(queryNorm) ||
-          queryNorm.contains(artistNorm);
-      if (!isMatch) continue;
-
-      final rawArt = (item['artworkUrl100'] ?? '').toString().trim();
-      if (rawArt.isEmpty) continue;
-      final art600 = rawArt.replaceAll(
-        RegExp(r'/\d+x\d+bb\.(jpg|png|webp)'),
-        '/600x600bb.jpg',
-      );
-      final upgraded = PlaylistArtistFilter.upgradeArtistImageUrl(art600);
-      if (PlaylistArtistFilter.isLegitimateArtistImage(upgraded)) {
         return upgraded;
       }
     }

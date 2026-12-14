@@ -596,5 +596,88 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'SongOptionsBottomSheet renders inline tappable Multi-Artist Credit Pills and preserves duo names',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = _MemoryStorage();
+        final repo = _StubAudioRepo();
+        final actionsVm = SongActionsViewModel(audioRepository: repo);
+        final playerVm = AudioPlayerViewModel(
+          audioDriver: _TestDriver(),
+          queueManager: QueueManager(),
+          audioRepository: repo,
+        );
+        final libVm = LibraryViewModel(
+          storageDatasource: storage,
+          homeCatalogRepository: _StubCatalogRepo(),
+        );
+        final dlVm = DownloadsViewModel(storageDatasource: storage);
+        addTearDown(() {
+          actionsVm.dispose();
+          playerVm.dispose();
+          libVm.dispose();
+          dlVm.dispose();
+        });
+
+        expect(
+          actionsVm.extractArtistNames(
+            const SongModel(
+              id: 'duo',
+              title: 'Sun & Moon',
+              artist: 'Above & Beyond',
+              album: 'Group Therapy',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: Duration(minutes: 4),
+            ),
+          ),
+          equals(['Above & Beyond']),
+        );
+
+        const collabSong = SongModel(
+          id: 'sm_kr',
+          title: 'Khatta Flow',
+          artist: 'Seedhe Maut &amp; Sez on the Beat, KR\$NA',
+          album: 'Lunch Break',
+          thumbnailUrl: '',
+          streamUrl: '',
+          duration: Duration(minutes: 3),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: playerVm,
+              ),
+              ChangeNotifierProvider<LibraryViewModel>.value(value: libVm),
+              ChangeNotifierProvider<DownloadsViewModel>.value(value: dlVm),
+              ChangeNotifierProvider<SongActionsViewModel>.value(
+                value: actionsVm,
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const Scaffold(
+                body: SingleChildScrollView(
+                  child: SongOptionsBottomSheet(song: collabSong),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Visit Artist'), findsOneWidget);
+        expect(find.text('Seedhe Maut'), findsOneWidget);
+        expect(find.text('Sez on the Beat'), findsOneWidget);
+        expect(find.text(r'KR$NA'), findsOneWidget);
+      },
+    );
   });
 }
