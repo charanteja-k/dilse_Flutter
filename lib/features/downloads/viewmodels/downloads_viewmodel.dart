@@ -45,6 +45,9 @@ class DownloadsViewModel extends ChangeNotifier {
 
   bool isDownloading(String songId) => _downloadingIds.contains(songId);
 
+  int get activeDownloadCount => _downloadingIds.length;
+  bool get hasActiveDownloads => _downloadingIds.isNotEmpty;
+
   int getFileSizeForSong(String songId) => _songFileSizes[songId] ?? 0;
 
   String formatSongSize(String songId) {

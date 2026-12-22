@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -30,8 +31,16 @@ import 'artist_detail_screen.dart';
 class SearchScreen extends StatefulWidget {
   final VoidCallback? onBackToHome;
   final bool autoFocus;
+  final bool isActiveTab;
+  final ValueListenable<int>? focusSearchSignal;
 
-  const SearchScreen({super.key, this.onBackToHome, this.autoFocus = false});
+  const SearchScreen({
+    super.key,
+    this.onBackToHome,
+    this.autoFocus = false,
+    this.isActiveTab = true,
+    this.focusSearchSignal,
+  });
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -51,6 +60,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _browsePageController = PageController(
       initialPage: searchVm.browseTabIndex,
     );
+    widget.focusSearchSignal?.addListener(_onFocusSearchSignal);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (widget.autoFocus) {
@@ -65,7 +75,23 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusSearchSignal != widget.focusSearchSignal) {
+      oldWidget.focusSearchSignal?.removeListener(_onFocusSearchSignal);
+      widget.focusSearchSignal?.addListener(_onFocusSearchSignal);
+    }
+  }
+
+  void _onFocusSearchSignal() {
+    if (mounted && widget.isActiveTab) {
+      _focusNode.requestFocus();
+    }
+  }
+
+  @override
   void dispose() {
+    widget.focusSearchSignal?.removeListener(_onFocusSearchSignal);
     _controller.dispose();
     _focusNode.dispose();
     _browsePageController.dispose();
@@ -137,9 +163,9 @@ class _SearchScreenState extends State<SearchScreen> {
     final searchVm = context.watch<SearchViewModel>();
 
     return PopScope(
-      canPop: false,
+      canPop: !widget.isActiveTab,
       onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
+        if (didPop || !widget.isActiveTab) return;
         if (searchVm.query.isNotEmpty) {
           _controller.clear();
           searchVm.clearSearch();

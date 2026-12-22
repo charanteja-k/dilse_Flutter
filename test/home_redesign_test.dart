@@ -28,8 +28,11 @@ import 'package:dilse/data/repositories/update_repository.dart';
 import 'package:dilse/features/app_update/viewmodels/update_viewmodel.dart';
 import 'package:dilse/features/auth/viewmodels/auth_viewmodel.dart';
 import 'package:dilse/features/audio_player/viewmodels/audio_player_viewmodel.dart';
+import 'package:dilse/features/downloads/viewmodels/downloads_viewmodel.dart';
+import 'package:dilse/features/downloads/views/downloads_screen.dart';
 import 'package:dilse/features/home/viewmodels/home_viewmodel.dart';
 import 'package:dilse/features/home/views/collection_detail_screen.dart';
+import 'package:dilse/features/home/views/floating_nav_dock.dart';
 import 'package:dilse/features/home/views/home_screen.dart';
 import 'package:dilse/features/home/views/profile_screen.dart';
 import 'package:dilse/features/library/viewmodels/library_viewmodel.dart';
@@ -849,7 +852,7 @@ void main() {
           expect(find.text('Telugu'), findsNothing);
 
           // Header + Hero + 2x2 Grid
-          expect(find.text('Home'), findsOneWidget);
+          expect(find.text('Home'), findsAtLeastNWidgets(1));
           expect(find.text('Hero Pick Track'), findsOneWidget);
           expect(find.text('Daily Mix'), findsOneWidget);
           expect(find.text('Liked Songs'), findsOneWidget);
@@ -1377,6 +1380,84 @@ void main() {
         await tester.pumpAndSettle();
         expect(themeVm.isDarkMode, isTrue);
         expect(find.text('DarkActive'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'HomeScreen switches to Offline tab via FloatingNavDock, keeps IndexedStack, and Android Back returns to Home',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        SharedPreferences.setMockInitialValues({});
+        final storage = _FakeStorageDatasource();
+        final audioVm = AudioPlayerViewModel(
+          audioDriver: _FakeAudioDriver(),
+          queueManager: QueueManager(),
+          audioRepository: _FakeAudioRepository(),
+        );
+        final homeVm = HomeViewModel(
+          audioRepository: _FakeAudioRepository(),
+          homeCatalogRepository: _FakeHomeCatalogRepository(),
+          storageDatasource: storage,
+        );
+        final dlVm = DownloadsViewModel(storageDatasource: storage);
+        final libVm = LibraryViewModel(storageDatasource: storage);
+        final updateVm = UpdateViewModel(
+          updateRepository: _StubUpdateRepository(),
+        );
+        final authVm = AuthViewModel();
+
+        addTearDown(() {
+          audioVm.dispose();
+          homeVm.dispose();
+          dlVm.dispose();
+          libVm.dispose();
+          updateVm.dispose();
+          authVm.dispose();
+        });
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ThemeViewModel>(
+                create: (_) => ThemeViewModel(),
+              ),
+              ChangeNotifierProvider<AuthViewModel>.value(value: authVm),
+              ChangeNotifierProvider<AudioPlayerViewModel>.value(
+                value: audioVm,
+              ),
+              ChangeNotifierProvider<HomeViewModel>.value(value: homeVm),
+              ChangeNotifierProvider<DownloadsViewModel>.value(value: dlVm),
+              ChangeNotifierProvider<LibraryViewModel>.value(value: libVm),
+              ChangeNotifierProvider<UpdateViewModel>.value(value: updateVm),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const HomeScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(FloatingNavDock), findsOneWidget);
+        expect(find.byType(IndexedStack), findsOneWidget);
+
+        // Tap Offline tab (index 3)
+        await tester.tap(find.text('Offline'));
+        await tester.pumpAndSettle();
+        expect(find.byType(DownloadsScreen), findsOneWidget);
+
+        // Simulate Android System Back -> PopScope returns to Home (tab 0)
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        final stack = tester.widget<IndexedStack>(find.byType(IndexedStack));
+        expect(stack.index, equals(0));
       },
     );
   });

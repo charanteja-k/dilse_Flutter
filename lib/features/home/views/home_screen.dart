@@ -54,9 +54,12 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _selectedNavIndex = 0;
+  final Set<int> _visitedTabs = {0};
   bool _isNavVisible = true;
   late final PageController _chartsPageController;
   late final PageController _vibePageController;
+  late final ScrollController _homeScrollController;
+  late final ValueNotifier<int> _searchFocusSignal;
   StreamSubscription<SongModel?>? _authPromptSub;
 
   @override
@@ -65,6 +68,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _chartsPageController = PageController(viewportFraction: 0.90);
     _vibePageController = PageController(viewportFraction: 0.90);
+    _homeScrollController = ScrollController();
+    _searchFocusSignal = ValueNotifier<int>(0);
     _authPromptSub = context
         .read<AudioPlayerViewModel>()
         .authRequiredStream
@@ -103,6 +108,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _authPromptSub?.cancel();
     _chartsPageController.dispose();
     _vibePageController.dispose();
+    _homeScrollController.dispose();
+    _searchFocusSignal.dispose();
     super.dispose();
   }
 
@@ -148,276 +155,362 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final hasActivePlayback = currentSong != null;
     final isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 50;
     final isDockVisible = _isNavVisible && !isKeyboardOpen;
+    final bottomScrimHeight =
+        context.sizes.miniPlayerHeight +
+        context.sizes.navDockHeight +
+        MediaQuery.paddingOf(context).bottom +
+        40.0;
 
-    return Scaffold(
-      backgroundColor: context.colors.oledBackground,
-      body: NotificationListener<ScrollNotification>(
-        onNotification: (notification) {
-          if (notification.metrics.axis == Axis.vertical) {
-            if (notification is UserScrollNotification) {
-              if (notification.direction == ScrollDirection.reverse) {
-                if (_isNavVisible) setState(() => _isNavVisible = false);
-              } else if (notification.direction == ScrollDirection.forward) {
-                if (!_isNavVisible) setState(() => _isNavVisible = true);
+    return PopScope(
+      canPop: _selectedNavIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selectedNavIndex != 0) {
+          HapticFeedback.lightImpact();
+          setState(() {
+            _selectedNavIndex = 0;
+            _isNavVisible = true;
+          });
+        }
+      },
+      child: Scaffold(
+        backgroundColor: context.colors.oledBackground,
+        body: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification.metrics.axis == Axis.vertical) {
+              if (notification is UserScrollNotification) {
+                if (notification.direction == ScrollDirection.reverse) {
+                  if (_isNavVisible) setState(() => _isNavVisible = false);
+                } else if (notification.direction == ScrollDirection.forward) {
+                  if (!_isNavVisible) setState(() => _isNavVisible = true);
+                }
+              }
+              if ((notification.metrics.pixels <= 20 ||
+                      (notification.metrics.maxScrollExtent > 100 &&
+                          notification.metrics.pixels >=
+                              notification.metrics.maxScrollExtent - 20)) &&
+                  !_isNavVisible) {
+                setState(() => _isNavVisible = true);
               }
             }
-            if ((notification.metrics.pixels <= 20 ||
-                    (notification.metrics.maxScrollExtent > 100 &&
-                        notification.metrics.pixels >=
-                            notification.metrics.maxScrollExtent - 20)) &&
-                !_isNavVisible) {
-              setState(() => _isNavVisible = true);
-            }
-          }
-          return false;
-        },
-        child: Stack(
-          children: [
-            if (_selectedNavIndex == 1)
-              SearchScreen(
-                onBackToHome: () => setState(() {
-                  _selectedNavIndex = 0;
-                  _isNavVisible = true;
-                }),
-              )
-            else if (_selectedNavIndex == 2)
-              const LibraryScreen()
-            else if (_selectedNavIndex == 3)
-              const DownloadsScreen()
-            else
-              SafeArea(
-                bottom: false,
-                child: Column(
-                  children: [
-                    _buildTopBar(context),
-                    Expanded(
-                      child: homeVm.isLoading
-                          ? Center(
-                              child: CircularProgressIndicator(
-                                color: context.colors.textPrimary,
-                                strokeWidth: context.spacing.xxs,
-                              ),
-                            )
-                          : homeVm.errorMessage != null
-                          ? _buildErrorView(context, homeVm)
-                          : RefreshIndicator(
-                              color: context.colors.textPrimary,
-                              backgroundColor: context.colors.cardDarkSurface,
-                              onRefresh: () => homeVm.loadHomeFeed(),
-                              child: ListView(
-                                physics: const BouncingScrollPhysics(),
-                                padding: EdgeInsets.only(
-                                  top: context.spacing.xs,
-                                  bottom:
-                                      context.sizes.miniPlayerHeight +
-                                      context.sizes.navDockHeight +
-                                      context.spacing.xl,
-                                ),
-                                children: [
-                                  if (!hasActivePlayback &&
-                                      homeVm.quickResumeSong != null)
-                                    _buildQuickResumeBanner(
-                                      context,
-                                      homeVm.quickResumeSong!,
-                                      homeVm,
-                                    ),
-
-                                  if (homeVm.heroPickSong != null) ...[
-                                    _buildHeroPickCard(context, homeVm),
-                                    SizedBox(height: context.spacing.lg),
-                                  ],
-
-                                  if (homeVm.quickAccessItems.isNotEmpty) ...[
-                                    _buildQuickAccessGrid(context, homeVm),
-                                    SizedBox(height: context.spacing.md),
-                                  ],
-
-                                  _buildMoodChips(context, homeVm),
-                                  SizedBox(height: context.spacing.lg),
-
-                                  if (homeVm.selectedMoodIndex != 0)
-                                    _buildVibeRadioView(context, homeVm)
-                                  else ...[
-                                    // 1. FIRST: Top Charts across all active languages (with Global vs Regional isolation toggles)
-                                    if (homeVm.topChartsIndia.isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'Top Charts',
-                                        homeVm.activeChartSubtitle,
-                                      ),
-                                      if (homeVm
-                                          .hasRegionalAndGlobalChartsSplit) ...[
-                                        SizedBox(height: context.spacing.xs),
-                                        _buildChartScopeChips(context, homeVm),
-                                      ],
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildTopChartsCarousel(
-                                        context,
-                                        homeVm.activeChartTracks,
-                                      ),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    // 2. SECOND: Genre-Based Personalized Recommendations (Global Pop & Regional separated)
-                                    if (homeVm
-                                        .madeForYouCrossovers
-                                        .isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'Made For You',
-                                        'Genre-based mixes tailored to your taste & city',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildMadeForYouCrossoversShelf(
-                                        context,
-                                        homeVm.madeForYouCrossovers,
-                                      ),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    // 3. THIRD: Distinct Global & Regional Albums with descriptions & hi-res covers
-                                    if (homeVm
-                                        .hasRegionalAndGlobalAlbumsSplit) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'Albums You Might Like',
-                                        'Global & English studio releases for your taste',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildMightLikeAlbums(
-                                        context,
-                                        homeVm.globalAlbums,
-                                      ),
-                                      SizedBox(height: context.spacing.lg),
-                                      _buildSectionHeader(
-                                        context,
-                                        '${homeVm.regionalSectionLabel} Albums',
-                                        'Curated for ${homeVm.activeCity.name}',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildMightLikeAlbums(
-                                        context,
-                                        homeVm.regionalAlbums,
-                                      ),
-                                      SizedBox(height: context.spacing.lg),
-                                    ] else if (homeVm
-                                        .mightLikeAlbums
-                                        .isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'Albums You Might Like',
-                                        'From your top-listened artists & taste',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildMightLikeAlbums(
-                                        context,
-                                        homeVm.mightLikeAlbums,
-                                      ),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    if (homeVm.frequentArtists.isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'Frequently Visited Artists',
-                                        homeVm.frequentArtistsSubtitle,
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildFrequentArtists(
-                                        context,
-                                        homeVm.frequentArtists,
-                                      ),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    if (homeVm
-                                            .listeningInsights
-                                            .onRepeatSongs
-                                            .isNotEmpty ||
-                                        homeVm
-                                            .listeningInsights
-                                            .rediscoverSongs
-                                            .isNotEmpty) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'Made From Your Rotation',
-                                        'Album mixes shaped by your top spins & past favorites',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildPersonalMixAlbumsRow(
-                                        context,
-                                        homeVm.listeningInsights,
-                                      ),
-                                      SizedBox(height: context.spacing.lg),
-                                    ],
-
-                                    if (homeVm.dilSeRadio != null) ...[
-                                      _buildSectionHeader(
-                                        context,
-                                        'DilSe Radio',
-                                        'Live 24-hour broadcast • Same for every listener',
-                                      ),
-                                      SizedBox(height: context.spacing.sm),
-                                      _buildDilSeLiveRadioCard(
-                                        context,
-                                        homeVm,
-                                        homeVm.dilSeRadio!,
-                                      ),
-                                    ],
-                                  ],
-                                ],
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: AnimatedSlide(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeInOutCubic,
-                offset: isDockVisible ? Offset.zero : const Offset(0, 1.4),
-                child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 200),
-                  opacity: isDockVisible ? 1.0 : 0.0,
-                  child: IgnorePointer(
-                    ignoring: !isDockVisible,
+            return false;
+          },
+          child: Stack(
+            children: [
+              IndexedStack(
+                index: _selectedNavIndex,
+                children: [
+                  SafeArea(
+                    bottom: false,
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        const MiniPlayer(),
-                        FloatingNavDock(
-                          selectedIndex: _selectedNavIndex,
-                          onTabSelected: (index) {
-                            final returningHome =
-                                index == 0 && _selectedNavIndex != 0;
-                            setState(() {
-                              _selectedNavIndex = index;
-                              _isNavVisible = true;
-                            });
-                            if (returningHome) {
-                              homeVm.refreshIfStale();
-                            }
-                          },
+                        _buildTopBar(context),
+                        Expanded(
+                          child: homeVm.isLoading
+                              ? Center(
+                                  child: CircularProgressIndicator(
+                                    color: context.colors.textPrimary,
+                                    strokeWidth: context.spacing.xxs,
+                                  ),
+                                )
+                              : homeVm.errorMessage != null
+                              ? _buildErrorView(context, homeVm)
+                              : RefreshIndicator(
+                                  color: context.colors.textPrimary,
+                                  backgroundColor:
+                                      context.colors.cardDarkSurface,
+                                  onRefresh: () => homeVm.loadHomeFeed(),
+                                  child: ListView(
+                                    controller: _homeScrollController,
+                                    physics: const BouncingScrollPhysics(),
+                                    padding: EdgeInsets.only(
+                                      top: context.spacing.xs,
+                                      bottom:
+                                          context.sizes.miniPlayerHeight +
+                                          context.sizes.navDockHeight +
+                                          context.spacing.xl,
+                                    ),
+                                    children: [
+                                      if (!hasActivePlayback &&
+                                          homeVm.quickResumeSong != null)
+                                        _buildQuickResumeBanner(
+                                          context,
+                                          homeVm.quickResumeSong!,
+                                          homeVm,
+                                        ),
+
+                                      if (homeVm.heroPickSong != null) ...[
+                                        _buildHeroPickCard(context, homeVm),
+                                        SizedBox(height: context.spacing.lg),
+                                      ],
+
+                                      if (homeVm
+                                          .quickAccessItems
+                                          .isNotEmpty) ...[
+                                        _buildQuickAccessGrid(context, homeVm),
+                                        SizedBox(height: context.spacing.md),
+                                      ],
+
+                                      _buildMoodChips(context, homeVm),
+                                      SizedBox(height: context.spacing.lg),
+
+                                      if (homeVm.selectedMoodIndex != 0)
+                                        _buildVibeRadioView(context, homeVm)
+                                      else ...[
+                                        // 1. FIRST: Top Charts across all active languages (with Global vs Regional isolation toggles)
+                                        if (homeVm
+                                            .topChartsIndia
+                                            .isNotEmpty) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Top Charts',
+                                            homeVm.activeChartSubtitle,
+                                          ),
+                                          if (homeVm
+                                              .hasRegionalAndGlobalChartsSplit) ...[
+                                            SizedBox(
+                                              height: context.spacing.xs,
+                                            ),
+                                            _buildChartScopeChips(
+                                              context,
+                                              homeVm,
+                                            ),
+                                          ],
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildTopChartsCarousel(
+                                            context,
+                                            homeVm.activeChartTracks,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ],
+
+                                        // 2. SECOND: Genre-Based Personalized Recommendations (Global Pop & Regional separated)
+                                        if (homeVm
+                                            .madeForYouCrossovers
+                                            .isNotEmpty) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Made For You',
+                                            'Genre-based mixes tailored to your taste & city',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildMadeForYouCrossoversShelf(
+                                            context,
+                                            homeVm.madeForYouCrossovers,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ],
+
+                                        // 3. THIRD: Distinct Global & Regional Albums with descriptions & hi-res covers
+                                        if (homeVm
+                                            .hasRegionalAndGlobalAlbumsSplit) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Albums You Might Like',
+                                            'Global & English studio releases for your taste',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildMightLikeAlbums(
+                                            context,
+                                            homeVm.globalAlbums,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                          _buildSectionHeader(
+                                            context,
+                                            '${homeVm.regionalSectionLabel} Albums',
+                                            'Curated for ${homeVm.activeCity.name}',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildMightLikeAlbums(
+                                            context,
+                                            homeVm.regionalAlbums,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ] else if (homeVm
+                                            .mightLikeAlbums
+                                            .isNotEmpty) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Albums You Might Like',
+                                            'From your top-listened artists & taste',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildMightLikeAlbums(
+                                            context,
+                                            homeVm.mightLikeAlbums,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ],
+
+                                        if (homeVm
+                                            .frequentArtists
+                                            .isNotEmpty) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Frequently Visited Artists',
+                                            homeVm.frequentArtistsSubtitle,
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildFrequentArtists(
+                                            context,
+                                            homeVm.frequentArtists,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ],
+
+                                        if (homeVm
+                                                .listeningInsights
+                                                .onRepeatSongs
+                                                .isNotEmpty ||
+                                            homeVm
+                                                .listeningInsights
+                                                .rediscoverSongs
+                                                .isNotEmpty) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'Made From Your Rotation',
+                                            'Album mixes shaped by your top spins & past favorites',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildPersonalMixAlbumsRow(
+                                            context,
+                                            homeVm.listeningInsights,
+                                          ),
+                                          SizedBox(height: context.spacing.lg),
+                                        ],
+
+                                        if (homeVm.dilSeRadio != null) ...[
+                                          _buildSectionHeader(
+                                            context,
+                                            'DilSe Radio',
+                                            'Live 24-hour broadcast • Same for every listener',
+                                          ),
+                                          SizedBox(height: context.spacing.sm),
+                                          _buildDilSeLiveRadioCard(
+                                            context,
+                                            homeVm,
+                                            homeVm.dilSeRadio!,
+                                          ),
+                                        ],
+                                      ],
+                                    ],
+                                  ),
+                                ),
                         ),
                       ],
                     ),
                   ),
+                  _visitedTabs.contains(1)
+                      ? SearchScreen(
+                          isActiveTab: _selectedNavIndex == 1,
+                          focusSearchSignal: _searchFocusSignal,
+                          onBackToHome: () => setState(() {
+                            _selectedNavIndex = 0;
+                            _isNavVisible = true;
+                          }),
+                        )
+                      : const SizedBox.shrink(),
+                  _visitedTabs.contains(2)
+                      ? const LibraryScreen()
+                      : const SizedBox.shrink(),
+                  _visitedTabs.contains(3)
+                      ? const DownloadsScreen()
+                      : const SizedBox.shrink(),
+                ],
+              ),
+
+              // Soft bottom obsidian fade scrim beneath MiniPlayer + FloatingNavDock
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                height: bottomScrimHeight,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: isDockVisible ? 1.0 : 0.0,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            context.colors.oledBackground.withValues(
+                              alpha: 0.0,
+                            ),
+                            context.colors.oledBackground.withValues(
+                              alpha: 0.74,
+                            ),
+                            context.colors.oledBackground.withValues(
+                              alpha: 0.96,
+                            ),
+                          ],
+                          stops: const [0.0, 0.48, 1.0],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
 
-            if (hasActivePlayback)
-              FloatingVinylDisc(
-                isVisible: !isDockVisible,
-                song: currentSong,
-                isPlaying: isPlaying,
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: AnimatedSlide(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeInOutCubic,
+                  offset: isDockVisible ? Offset.zero : const Offset(0, 1.4),
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: isDockVisible ? 1.0 : 0.0,
+                    child: IgnorePointer(
+                      ignoring: !isDockVisible,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const MiniPlayer(),
+                          FloatingNavDock(
+                            selectedIndex: _selectedNavIndex,
+                            onTabSelected: (index) {
+                              final returningHome =
+                                  index == 0 && _selectedNavIndex != 0;
+                              setState(() {
+                                _selectedNavIndex = index;
+                                _visitedTabs.add(index);
+                                _isNavVisible = true;
+                              });
+                              if (returningHome) {
+                                homeVm.refreshIfStale();
+                              }
+                            },
+                            onTabReselected: (index) {
+                              if (index == 0 &&
+                                  _homeScrollController.hasClients) {
+                                _homeScrollController.animateTo(
+                                  0,
+                                  duration: const Duration(milliseconds: 320),
+                                  curve: Curves.easeOutCubic,
+                                );
+                              } else if (index == 1) {
+                                _searchFocusSignal.value++;
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
-          ],
+
+              if (hasActivePlayback)
+                FloatingVinylDisc(
+                  isVisible: !isDockVisible,
+                  song: currentSong,
+                  isPlaying: isPlaying,
+                ),
+            ],
+          ),
         ),
       ),
     );
