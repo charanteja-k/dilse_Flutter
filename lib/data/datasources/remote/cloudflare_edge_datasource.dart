@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:dilse/core/constants/api_endpoints.dart';
 import 'package:dilse/data/models/album_model.dart';
@@ -60,16 +61,27 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     return [];
   }
 
+  Map<String, String> _jioHeaders([String userAgent = 'Mozilla/5.0']) =>
+      kIsWeb ? const {'Accept': 'application/json'} : {'User-Agent': userAgent, 'Accept': 'application/json'};
+
   @override
   Future<List<AlbumModel>> searchAlbums(String query, {int limit = 15, int page = 1}) async {
-    final uri = Uri.parse(
-      'https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=$limit&p=$page&q=${Uri.encodeComponent(query)}',
-    );
+    final uri = kIsWeb
+        ? ApiEndpoints.jioWorkerAlbumsUri(query: query, limit: limit, baseUrl: baseUrl)
+        : Uri.parse(
+            'https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=$limit&p=$page&q=${Uri.encodeComponent(query)}',
+          );
 
     try {
-      final response = await client.get(uri).timeout(const Duration(seconds: 10));
+      final response = await client.get(uri, headers: _jioHeaders()).timeout(const Duration(seconds: 10));
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
+        if (decoded is List) {
+          return decoded
+              .whereType<Map>()
+              .map((item) => AlbumModel.fromJson(Map<String, dynamic>.from(item)))
+              .toList();
+        }
         if (decoded is Map && decoded['results'] is List) {
           return (decoded['results'] as List)
               .map((item) => AlbumModel.fromJson(Map<String, dynamic>.from(item as Map)))
@@ -82,12 +94,26 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
 
   @override
   Future<List<ArtistModel>> searchArtists(String query, {int limit = 15, int page = 1}) async {
-    final uri = Uri.parse(
-      'https://www.jiosaavn.com/api.php?__call=search.getArtistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=$limit&p=$page&q=${Uri.encodeComponent(query)}',
-    );
+    final uri = kIsWeb
+        ? ApiEndpoints.jioWebProxyUri(
+            callName: 'search.getArtistResults',
+            params: {
+              '_format': 'json',
+              '_marker': '0',
+              'api_version': '4',
+              'ctx': 'web6dot0',
+              'n': '$limit',
+              'p': '$page',
+              'q': query,
+            },
+            baseUrl: baseUrl,
+          )
+        : Uri.parse(
+            'https://www.jiosaavn.com/api.php?__call=search.getArtistResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=$limit&p=$page&q=${Uri.encodeComponent(query)}',
+          );
 
     try {
-      final response = await client.get(uri).timeout(const Duration(seconds: 10));
+      final response = await client.get(uri, headers: _jioHeaders()).timeout(const Duration(seconds: 10));
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         if (decoded is Map && decoded['results'] is List) {
@@ -102,15 +128,28 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
 
   @override
   Future<List<SongModel>> getAlbumDetails(String albumId) async {
-    final uri = ApiEndpoints.jioAlbumDetailsUri(albumId: albumId);
+    final uri = kIsWeb
+        ? ApiEndpoints.jioWorkerAlbumDetailsUri(albumId: albumId, baseUrl: baseUrl)
+        : ApiEndpoints.jioAlbumDetailsUri(albumId: albumId);
     try {
-      final response = await client.get(
-        uri,
-        headers: {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
-      ).timeout(const Duration(seconds: 10));
+      final response = await client
+          .get(uri, headers: _jioHeaders('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'))
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['songs'] is List) {
+          final albumTitle = _unescapeHtml((decoded['title'] ?? '').toString());
+          return (decoded['songs'] as List)
+              .whereType<Map>()
+              .map((raw) {
+                final s = SongModel.fromJson(Map<String, dynamic>.from(raw));
+                return s.album.isEmpty && albumTitle.isNotEmpty
+                    ? s.copyWith(album: albumTitle)
+                    : s;
+              })
+              .toList();
+        }
         if (decoded is Map && decoded['list'] is List) {
           final albumTitle = _unescapeHtml((decoded['title'] ?? '').toString());
           String albumArt = (decoded['image'] ?? '').toString();
@@ -170,11 +209,25 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
 
   @override
   Future<({List<SongModel> topSongs, List<AlbumModel> topAlbums, int followerCount})> getArtistDetails(String artistId) async {
-    final uri = ApiEndpoints.jioArtistDetailsUri(artistId: artistId, songCount: 30, albumCount: 20);
+    final uri = kIsWeb
+        ? ApiEndpoints.jioWebProxyUri(
+            callName: 'artist.getArtistPageDetails',
+            params: {
+              '_format': 'json',
+              '_marker': '0',
+              'api_version': '4',
+              'ctx': 'web6dot0',
+              'artistId': artistId,
+              'n_song': '30',
+              'n_album': '20',
+            },
+            baseUrl: baseUrl,
+          )
+        : ApiEndpoints.jioArtistDetailsUri(artistId: artistId, songCount: 30, albumCount: 20);
     try {
       final response = await client.get(
         uri,
-        headers: {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
+        headers: _jioHeaders('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'),
       ).timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
@@ -312,11 +365,24 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
       final jioIds = resolvedIds.whereType<String>().where((id) => id.isNotEmpty).toList();
       if (jioIds.isEmpty) return [];
 
-      final stUri = Uri.parse(
-        'https://www.jiosaavn.com/api.php?__call=webradio.createEntityStation&_format=json&_marker=0&api_version=4&ctx=android&entity_id=${Uri.encodeComponent(jsonEncode(jioIds))}&entity_type=queue',
-      );
+      final stUri = kIsWeb
+          ? ApiEndpoints.jioWebProxyUri(
+              callName: 'webradio.createEntityStation',
+              params: {
+                '_format': 'json',
+                '_marker': '0',
+                'api_version': '4',
+                'ctx': 'android',
+                'entity_id': jsonEncode(jioIds),
+                'entity_type': 'queue',
+              },
+              baseUrl: baseUrl,
+            )
+          : Uri.parse(
+              'https://www.jiosaavn.com/api.php?__call=webradio.createEntityStation&_format=json&_marker=0&api_version=4&ctx=android&entity_id=${Uri.encodeComponent(jsonEncode(jioIds))}&entity_type=queue',
+            );
       final stRes = await client
-          .get(stUri, headers: {'User-Agent': 'Mozilla/5.0'})
+          .get(stUri, headers: _jioHeaders())
           .timeout(const Duration(seconds: 8));
       if (stRes.statusCode != 200) return [];
 
@@ -324,11 +390,25 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
       final stationId = stJson is Map ? (stJson['stationid'] ?? '').toString() : '';
       if (stationId.isEmpty) return [];
 
-      final wsUri = Uri.parse(
-        'https://www.jiosaavn.com/api.php?__call=webradio.getSong&_format=json&_marker=0&api_version=4&ctx=android&stationid=${Uri.encodeComponent(stationId)}&k=$limit&next=1',
-      );
+      final wsUri = kIsWeb
+          ? ApiEndpoints.jioWebProxyUri(
+              callName: 'webradio.getSong',
+              params: {
+                '_format': 'json',
+                '_marker': '0',
+                'api_version': '4',
+                'ctx': 'android',
+                'stationid': stationId,
+                'k': '$limit',
+                'next': '1',
+              },
+              baseUrl: baseUrl,
+            )
+          : Uri.parse(
+              'https://www.jiosaavn.com/api.php?__call=webradio.getSong&_format=json&_marker=0&api_version=4&ctx=android&stationid=${Uri.encodeComponent(stationId)}&k=$limit&next=1',
+            );
       final wsRes = await client
-          .get(wsUri, headers: {'User-Agent': 'Mozilla/5.0'})
+          .get(wsUri, headers: _jioHeaders())
           .timeout(const Duration(seconds: 10));
       if (wsRes.statusCode != 200) return [];
 
@@ -403,12 +483,17 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     }
     try {
       final primaryArtist = seed.artist.split(RegExp(r'[,/|&]')).first.trim();
-      final q = Uri.encodeComponent('${seed.title} $primaryArtist'.trim());
+      final queryStr = '${seed.title} $primaryArtist'.trim();
+      if (kIsWeb) {
+        final hits = await searchSongs(queryStr, limit: 1);
+        return hits.isNotEmpty ? hits.first.id : null;
+      }
+      final q = Uri.encodeComponent(queryStr);
       final sUri = Uri.parse(
         'https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=1&p=1&q=$q',
       );
       final sRes = await client
-          .get(sUri, headers: {'User-Agent': 'Mozilla/5.0'})
+          .get(sUri, headers: _jioHeaders())
           .timeout(const Duration(seconds: 6));
       if (sRes.statusCode == 200) {
         final sJson = jsonDecode(sRes.body);
@@ -438,8 +523,63 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
     }
   };
 
+  Future<List<Map<String, dynamic>>> _fetchWebYtmRadioTracks(
+    String seedQuery, {
+    int limit = 50,
+  }) async {
+    try {
+      String? videoId;
+      final trimmed = seedQuery.trim();
+      final isYtId = RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(trimmed);
+      if (isYtId) {
+        videoId = trimmed;
+      } else {
+        final searchUri = ApiEndpoints.ytmSearchUri(
+          query: trimmed,
+          limit: 1,
+          baseUrl: baseUrl,
+        );
+        final searchRes = await client.get(searchUri).timeout(const Duration(seconds: 8));
+        if (searchRes.statusCode == 200) {
+          final decoded = jsonDecode(searchRes.body);
+          if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
+            videoId = (decoded.first['id'] ?? '').toString();
+          } else if (decoded is Map && decoded['results'] is List) {
+            final results = decoded['results'] as List;
+            if (results.isNotEmpty && results.first is Map) {
+              videoId = (results.first['id'] ?? '').toString();
+            }
+          }
+        }
+      }
+      if (videoId == null || videoId.isEmpty) return [];
+
+      final radioUri = ApiEndpoints.ytmRadioUri(
+        videoId: videoId,
+        limit: limit,
+        baseUrl: baseUrl,
+      );
+      final radioRes = await client.get(radioUri).timeout(const Duration(seconds: 10));
+      if (radioRes.statusCode != 200) return [];
+      final decoded = jsonDecode(radioRes.body);
+      final rawList = decoded is List
+          ? decoded
+          : (decoded is Map ? (decoded['tracks'] ?? decoded['results']) : null);
+      if (rawList is! List) return [];
+      return rawList
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
   @override
   Future<List<Map<String, dynamic>>> fetchYtmRadioTracks(String seedQuery, {int limit = 50}) async {
+    if (kIsWeb) {
+      return _fetchWebYtmRadioTracks(seedQuery, limit: limit);
+    }
     try {
       String? videoId;
       final trimmed = seedQuery.trim();
@@ -858,6 +998,7 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
   }
 
   Future<Map<String, dynamic>?> _fetchJioSaavnLyrics(String cleanTitle, String cleanArtist) async {
+    if (kIsWeb) return null; // Web uses /lyrics on Cloudflare Worker in fetchLyrics directly
     try {
       final query = '$cleanTitle $cleanArtist'.trim();
       final searchUrl = Uri.parse(

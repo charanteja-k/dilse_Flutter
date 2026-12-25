@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -434,8 +435,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-              SizedBox(width: context.spacing.xs),
-              const UpdateTopBarButton(),
+              if (!kIsWeb) ...[
+                SizedBox(width: context.spacing.xs),
+                const UpdateTopBarButton(),
+              ],
               SizedBox(width: context.spacing.xs),
               GestureDetector(
                 onTap: () => ProfileScreen.showRightPanel(context),

@@ -221,7 +221,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
   Future<void> _advanceToNextTrack() async {
     final nextSong = queueManager.skipToNext();
     if (nextSong != null) {
-      await _startPlayback(nextSong);
+      await _startPlayback(nextSong, isAutoAdvance: true);
     } else {
       await audioDriver.stop();
     }
@@ -395,6 +395,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
         nextSong,
         crossfadeDuration: plan.fadeDuration,
         initialPosition: plan.incomingStartPosition,
+        isAutoAdvance: true,
       );
     } finally {
       _isCrossfadeTransitioning = false;
@@ -469,6 +470,7 @@ class AudioPlayerViewModel extends ChangeNotifier {
     SongModel song, {
     Duration? crossfadeDuration,
     Duration initialPosition = Duration.zero,
+    bool isAutoAdvance = false,
   }) async {
     SongModel playableSong = song;
     if (playableSong.streamUrl.isEmpty) {
@@ -514,11 +516,13 @@ class AudioPlayerViewModel extends ChangeNotifier {
       }
     }
 
-    // Track play start (for both liked and unliked songs)
+    // Track play start only for intentional user plays (never let autoplay inflate play counts).
     _position = initialPosition;
     _activeTelemetrySongId = playableSong.id;
     _completionRecordedForActiveSong = false;
-    _trackTelemetryAndSync(telemetryRepository?.recordPlayStart(playableSong));
+    if (!isAutoAdvance) {
+      _trackTelemetryAndSync(telemetryRepository?.recordPlayStart(playableSong));
+    }
     if (!_isLiveRadioMode) {
       unawaited(_recordListeningHistory(playableSong));
     }
@@ -1074,22 +1078,34 @@ class AudioPlayerViewModel extends ChangeNotifier {
       );
     }
 
-    // Mode 1: 60% Unknown (AI) / 40% Known (Case 2 proportional Top 1..5 local plays + library)
+    // Mode 1: 60% Unknown (AI Discovery as-is) / 40% Familiar (seed-language matched & rotated)
+    final seedLang = QueueCalibrator.inferSongLanguage(seedSong);
     final results = await Future.wait([
       storageDatasource != null ? storageDatasource!.getLikedSongs() : Future.value(<SongModel>[]),
       storageDatasource != null ? storageDatasource!.getListeningHistory() : Future.value(<SongModel>[]),
       telemetryRepository != null ? telemetryRepository!.getAllStats() : Future.value(<SongPlayStatsModel>[]),
-      telemetryRepository != null ? telemetryRepository!.getTopPlayed(limit: 5) : Future.value(<SongPlayStatsModel>[]),
+      telemetryRepository != null
+          ? telemetryRepository!.getTopPlayed(
+              limit: 5,
+              language: seedLang != 'unknown' ? seedLang : null,
+            )
+          : Future.value(<SongPlayStatsModel>[]),
     ]);
 
     final likedSongs = results[0] as List<SongModel>;
     final historySongs = results[1] as List<SongModel>;
     final allPlayStats = results[2] as List<SongPlayStatsModel>;
-    final top5Stats = results[3] as List<SongPlayStatsModel>;
+    final sameLangTop5 = results[3] as List<SongPlayStatsModel>;
+    final familiarSeedStats = _selectFamiliarSeedStats(
+      seedLang: seedLang,
+      sameLangTop: sameLangTop5,
+      likedSongs: likedSongs,
+      allPlayStats: allPlayStats,
+    );
 
-    if (_lastWeightedKnownPool.isEmpty && top5Stats.isNotEmpty) {
+    if (_lastWeightedKnownPool.isEmpty && familiarSeedStats.isNotEmpty) {
       _lastWeightedKnownPool = await audioRepository.fetchProportionalWeightedKnownPool(
-        topPlayedStats: top5Stats,
+        topPlayedStats: familiarSeedStats,
         targetCount: 15,
       );
     }
@@ -1103,6 +1119,52 @@ class AudioPlayerViewModel extends ChangeNotifier {
       userPlayStats: allPlayStats,
       weightedKnownPool: _lastWeightedKnownPool,
     );
+  }
+
+  /// Picks familiar radio seeds matching [seedLang] first (ignoring heavily skipped
+  /// tracks), topping up from liked tracks in [seedLang] before any global fallback.
+  List<SongPlayStatsModel> _selectFamiliarSeedStats({
+    required String seedLang,
+    required List<SongPlayStatsModel> sameLangTop,
+    required List<SongModel> likedSongs,
+    required List<SongPlayStatsModel> allPlayStats,
+  }) {
+    bool isAcceptable(SongPlayStatsModel s) =>
+        s.earlySkipCount <= s.completedCount + 1;
+
+    final selected = <SongPlayStatsModel>[
+      for (final s in sameLangTop)
+        if (isAcceptable(s)) s,
+    ];
+    final seenIds = <String>{for (final s in selected) s.songId};
+
+    if (selected.length < 3 && seedLang != 'unknown') {
+      for (final liked in likedSongs) {
+        if (selected.length >= 5) break;
+        if (seenIds.contains(liked.id)) continue;
+        if (QueueCalibrator.inferSongLanguage(liked) != seedLang) continue;
+        seenIds.add(liked.id);
+        selected.add(
+          SongPlayStatsModel(
+            songId: liked.id,
+            title: liked.title,
+            artist: liked.artist,
+            album: liked.album,
+            thumbnailUrl: liked.thumbnailUrl,
+            language: seedLang,
+            playCount: 1,
+          ),
+        );
+      }
+    }
+
+    if (selected.isEmpty) {
+      final fallback = allPlayStats.where(isAcceptable).toList()
+        ..sort((a, b) => b.affinityScore.compareTo(a.affinityScore));
+      selected.addAll(fallback.take(5));
+    }
+
+    return selected.take(5).toList();
   }
 
   Future<void> toggleLike(SongModel song) async {

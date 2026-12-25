@@ -1,3 +1,4 @@
+import 'dart:math';
 import '../../data/models/song_model.dart';
 import '../../data/models/song_play_stats_model.dart';
 
@@ -36,6 +37,7 @@ class QueueCalibrator {
     List<SongModel> userHistory = const [],
     List<SongPlayStatsModel> userPlayStats = const [],
     List<SongModel> weightedKnownPool = const [],
+    int? shuffleSeed,
   }) {
     if (rawCandidates.isEmpty && weightedKnownPool.isEmpty) return const [];
 
@@ -81,10 +83,15 @@ class QueueCalibrator {
       return strictMatches.isNotEmpty ? strictMatches : allDeduped;
     }
 
-    // Mode 1: 60% Unknown (AI Discovery) / 40% Known (Case 2 proportional Top 1..5 + library)
+    // Mode 1: 60% Unknown (AI Discovery as-is) / 40% Known (rotated same-language radio + liked library + top artists)
     final artistAffinities = <String, int>{};
     final likedSongTitles = <String>{};
     final frequentPlayTitles = <String>{};
+    final skippedTitles = <String>{};
+    final recentHistoryTitles = <String>{
+      for (final s in userHistory.take(5))
+        if (_normalizeTitleKey(s.title).isNotEmpty) _normalizeTitleKey(s.title),
+    };
 
     for (final s in userLikedSongs) {
       final t = _normalizeTitleKey(s.title);
@@ -94,50 +101,80 @@ class QueueCalibrator {
     for (final s in userHistory) {
       _tallyArtists(s.artist, artistAffinities, weight: 1);
     }
+    int totalTelemetryPlays = 0;
     for (final stat in userPlayStats) {
+      totalTelemetryPlays += stat.playCount;
+      final t = _normalizeTitleKey(stat.title);
+      if (stat.earlySkipCount > stat.completedCount + 1) {
+        if (t.isNotEmpty) skippedTitles.add(t);
+        continue;
+      }
       if (stat.affinityScore >= 2.0) {
-        final t = _normalizeTitleKey(stat.title);
         if (t.isNotEmpty) frequentPlayTitles.add(t);
         _tallyArtists(stat.artist, artistAffinities, weight: stat.affinityScore.round().clamp(1, 10));
       }
     }
 
     final seenTitles = <String>{if (seedTitleKey.isNotEmpty) seedTitleKey};
-    final knownPool = <({SongModel song, QueueTrackBadge badge})>[];
+    final sameLangFresh = <({SongModel song, QueueTrackBadge badge})>[];
+    final sameLangRecent = <({SongModel song, QueueTrackBadge badge})>[];
+    final otherLangFresh = <({SongModel song, QueueTrackBadge badge})>[];
+    final otherLangRecent = <({SongModel song, QueueTrackBadge badge})>[];
     final unknownPool = <({SongModel song, QueueTrackBadge badge})>[];
 
-    // 1. Add Case 2 proportional weighted known songs (from JioSaavn WebRadio / local Top 1..5)
-    for (final knownSong in weightedKnownPool) {
-      final key = _normalizeTitleKey(knownSong.title);
-      if (knownSong.id == seedSong.id || key.isEmpty || !seenTitles.add(key)) continue;
-      knownPool.add((
-        song: knownSong,
-        badge: likedSongTitles.contains(key) ? QueueTrackBadge.inLibrary : QueueTrackBadge.topArtist,
-      ));
+    void addFamiliarCandidate(SongModel song, QueueTrackBadge badge) {
+      final key = _normalizeTitleKey(song.title);
+      if (song.id == seedSong.id || key.isEmpty || skippedTitles.contains(key)) {
+        return;
+      }
+      if (!seenTitles.add(key)) return;
+      final item = (song: song, badge: badge);
+      final isSameLang = _isLanguageMatch(song, seedLang);
+      final isRecent = recentHistoryTitles.contains(key);
+      if (isSameLang) {
+        (isRecent ? sameLangRecent : sameLangFresh).add(item);
+      } else {
+        (isRecent ? otherLangRecent : otherLangFresh).add(item);
+      }
     }
 
-    // 2. Partition Google ML rawCandidates into known vs unknown (deduped against weightedKnownPool)
+    // 1a. Add WebRadio familiar expansions (already seeded from user's top tastes, not literal top-1 repeats)
+    for (final knownSong in weightedKnownPool) {
+      final key = _normalizeTitleKey(knownSong.title);
+      addFamiliarCandidate(
+        knownSong,
+        likedSongTitles.contains(key) ? QueueTrackBadge.inLibrary : QueueTrackBadge.topArtist,
+      );
+    }
+
+    // 1b. Add user's Liked Songs directly (matching seed language first) into the rotated familiar pool
+    for (final liked in userLikedSongs) {
+      addFamiliarCandidate(liked, QueueTrackBadge.inLibrary);
+    }
+
+    // 2. Keep 60% AI Discovery (rawCandidates) intact while routing matching familiar tracks cleanly
     for (final candidate in rawCandidates) {
       final key = _normalizeTitleKey(candidate.title);
-      if (candidate.id == seedSong.id || key.isEmpty || !seenTitles.add(key)) continue;
+      if (candidate.id == seedSong.id || key.isEmpty || seenTitles.contains(key)) continue;
 
       final isLiked = likedSongTitles.contains(key);
       final isFrequentPlay = frequentPlayTitles.contains(key);
       final hasTopArtist = _hasTopArtistMatch(candidate.artist, artistAffinities);
       final isSameLang = _isLanguageMatch(candidate, seedLang);
+      final isSkipped = skippedTitles.contains(key);
 
-      // Only promote candidate from AI pool into known if we don't already have a full 15-song weightedKnownPool,
-      // OR if it is an explicit frequent/liked track compatible with seed language.
-      final canPromoteFromAi = weightedKnownPool.isEmpty
-          ? ((isLiked || isFrequentPlay || hasTopArtist) && isSameLang)
-          : (isFrequentPlay || isLiked) && isSameLang;
+      final canPromoteToFamiliar = !isSkipped &&
+          isSameLang &&
+          (weightedKnownPool.isEmpty
+              ? (isLiked || isFrequentPlay || hasTopArtist)
+              : (isLiked || hasTopArtist));
 
-      if (canPromoteFromAi) {
-        knownPool.add((
-          song: candidate,
-          badge: (hasTopArtist || isFrequentPlay) ? QueueTrackBadge.topArtist : QueueTrackBadge.inLibrary,
-        ));
-      } else {
+      if (canPromoteToFamiliar) {
+        addFamiliarCandidate(
+          candidate,
+          (hasTopArtist || isFrequentPlay) ? QueueTrackBadge.topArtist : QueueTrackBadge.inLibrary,
+        );
+      } else if (seenTitles.add(key)) {
         unknownPool.add((
           song: candidate,
           badge: isSameLang ? QueueTrackBadge.discovery : QueueTrackBadge.similarVibe,
@@ -145,7 +182,27 @@ class QueueCalibrator {
       }
     }
 
-    // 3. Interleave strictly 3 unknown : 2 known (60% Unknown / 40% Known)
+    // Rotate within each tier so familiar slots feel fresh across queues without repeating #1 at Slot #5
+    final rng = Random(
+      shuffleSeed ??
+          (seedTitleKey.hashCode ^
+              userHistory.length ^
+              userLikedSongs.length ^
+              totalTelemetryPlays),
+    );
+    sameLangFresh.shuffle(rng);
+    sameLangRecent.shuffle(rng);
+    otherLangFresh.shuffle(rng);
+    otherLangRecent.shuffle(rng);
+
+    final knownPool = <({SongModel song, QueueTrackBadge badge})>[
+      ...sameLangFresh,
+      ...sameLangRecent,
+      ...otherLangFresh,
+      ...otherLangRecent,
+    ];
+
+    // 3. Interleave strictly 3 unknown (60% AI Discovery) : 2 known (40% Rotated Familiar)
     final result = <({SongModel song, QueueTrackBadge badge})>[];
     int uIdx = 0;
     int kIdx = 0;

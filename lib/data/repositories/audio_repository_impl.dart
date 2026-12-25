@@ -426,20 +426,16 @@ class AudioRepositoryImpl implements AudioRepository {
 
       final radioItems = await remoteDatasource.fetchJioSaavnWebRadio(
         seedModels,
-        limit: quota + 6,
+        limit: quota + 10,
       );
 
       final bucketSongs = <SongModel>[];
-      final seen = <String>{};
-
-      // Include the top-played tracks themselves first, then their JioSaavn WebRadio expansions
-      for (final s in seedModels) {
-        final key = _normalizeTitleKey(s.title);
-        if (key.isNotEmpty && seen.add(key)) {
-          bucketSongs.add(s);
-          if (bucketSongs.length >= quota) break;
-        }
-      }
+      // Pre-seed seen titles with the top-played seed songs so JioSaavn WebRadio
+      // yields similar familiar tracks rather than re-injecting the top #1 song first.
+      final seen = <String>{
+        for (final s in seedModels)
+          if (_normalizeTitleKey(s.title).isNotEmpty) _normalizeTitleKey(s.title),
+      };
 
       for (final item in radioItems) {
         if (bucketSongs.length >= quota) break;

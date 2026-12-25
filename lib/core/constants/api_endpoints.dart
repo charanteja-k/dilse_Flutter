@@ -192,6 +192,52 @@ class ApiEndpoints {
     );
   }
 
+  /// JioSaavn album search via Cloudflare Edge Worker (Web CORS-safe).
+  static Uri jioWorkerAlbumsUri({
+    required String query,
+    int limit = 15,
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse(
+      '$cleanBase/jio/albums?q=${Uri.encodeComponent(query)}&limit=$limit',
+    );
+  }
+
+  /// JioSaavn album details via Cloudflare Edge Worker (Web CORS-safe).
+  static Uri jioWorkerAlbumDetailsUri({
+    required String albumId,
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse(
+      '$cleanBase/jio/album?id=${Uri.encodeComponent(albumId)}',
+    );
+  }
+
+  /// Website-only JioSaavn API CORS proxy on Cloudflare Edge Worker.
+  static Uri jioWebProxyUri({
+    required String callName,
+    Map<String, String> params = const {},
+    String baseUrl = defaultCloudflareWorkerUrl,
+  }) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    final qp = <String, String>{
+      '__call': callName,
+      ...params,
+    };
+    final queryStr = qp.entries
+        .map((e) => '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}')
+        .join('&');
+    return Uri.parse('$cleanBase/jio/proxy?$queryStr');
+  }
+
   /// Shared 24-hour Live-Synced DilSe Radio broadcast endpoint on Cloudflare Edge.
   static Uri dilseRadioUri({
     int offset = 0,

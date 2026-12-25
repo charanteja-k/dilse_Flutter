@@ -33,7 +33,7 @@ class AlbumModel {
         : (int.tryParse(rawCount.toString()) ?? 0);
 
     String cleanArt =
-        (json['thumbnailUrl'] ?? json['image'] ?? '').toString();
+        (json['thumbnailUrl'] ?? json['image'] ?? json['artwork'] ?? '').toString();
     if (cleanArt.contains('150x150')) {
       cleanArt = cleanArt.replaceAll('150x150', '500x500');
     } else if (cleanArt.contains('50x50')) {

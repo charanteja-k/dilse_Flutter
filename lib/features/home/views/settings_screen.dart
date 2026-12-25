@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -130,21 +131,23 @@ class SettingsScreen extends StatelessWidget {
             ),
             SizedBox(height: spacing.lg),
 
-            Text('APP & UPDATES', style: typography.eyebrow),
-            SizedBox(height: spacing.sm),
-            _buildActionTile(
-              context,
-              icon: Icons.system_update_rounded,
-              title: 'App Updates',
-              subtitle: (updateVm?.hasAvailableUpdate ?? false)
-                  ? 'Update ready: ${updateVm?.latestUpdate?.tagName ?? ''}'
-                  : 'Installed ${updateVm?.formattedCurrentVersion ?? ''} • Check GitHub releases',
-              onTap: () {
-                HapticFeedback.lightImpact();
-                UpdateHubSheet.show(context);
-              },
-            ),
-            SizedBox(height: spacing.lg),
+            if (!kIsWeb) ...[
+              Text('APP & UPDATES', style: typography.eyebrow),
+              SizedBox(height: spacing.sm),
+              _buildActionTile(
+                context,
+                icon: Icons.system_update_rounded,
+                title: 'App Updates',
+                subtitle: (updateVm?.hasAvailableUpdate ?? false)
+                    ? 'Update ready: ${updateVm?.latestUpdate?.tagName ?? ''}'
+                    : 'Installed ${updateVm?.formattedCurrentVersion ?? ''} • Check GitHub releases',
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  UpdateHubSheet.show(context);
+                },
+              ),
+              SizedBox(height: spacing.lg),
+            ],
 
             Text('ACCOUNT & DATA', style: typography.eyebrow),
             SizedBox(height: spacing.sm),

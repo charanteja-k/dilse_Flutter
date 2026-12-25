@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -457,21 +458,22 @@ class _SongOptionsBottomSheetState extends State<SongOptionsBottomSheet> {
                     }
                   },
           ),
-        _ActionRow(
-          icon: isDownloaded
-              ? Icons.download_done_rounded
-              : Icons.download_rounded,
-          label: isDownloading
-              ? 'Downloading...'
-              : (isDownloaded ? 'Downloaded Offline' : 'Download'),
-          isBusy: isDownloading,
-          onTap: isDownloading
-              ? null
-              : () {
-                  HapticFeedback.lightImpact();
-                  _handleDownload(context);
-                },
-        ),
+        if (!kIsWeb)
+          _ActionRow(
+            icon: isDownloaded
+                ? Icons.download_done_rounded
+                : Icons.download_rounded,
+            label: isDownloading
+                ? 'Downloading...'
+                : (isDownloaded ? 'Downloaded Offline' : 'Download'),
+            isBusy: isDownloading,
+            onTap: isDownloading
+                ? null
+                : () {
+                    HapticFeedback.lightImpact();
+                    _handleDownload(context);
+                  },
+          ),
         if (ctx == SongOptionsContext.queue &&
             widget.queueIndex != null &&
             !isLiveRadio)
