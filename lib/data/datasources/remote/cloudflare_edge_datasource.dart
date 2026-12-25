@@ -1059,6 +1059,7 @@ class CloudflareEdgeDatasourceImpl implements CloudflareEdgeDatasource {
   }
 
   Future<Map<String, dynamic>?> _fetchYtmLyrics(String videoId, String cleanTitle, String cleanArtist) async {
+    if (kIsWeb) return null;
     try {
       final nextUri = Uri.parse('https://music.youtube.com/youtubei/v1/next');
       final headers = {

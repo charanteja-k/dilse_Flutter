@@ -21,6 +21,7 @@ class AuthViewModel extends ChangeNotifier {
   bool _isBusy = false;
   bool _isDisposed = false;
   bool _hasDeferredWelcome = false;
+  bool _shouldPlayDailyLaunchIntro = false;
   String? _errorMessage;
   CloudSyncState _syncState = CloudSyncState.idle;
   DateTime? _lastSyncedAt;
@@ -33,6 +34,7 @@ class AuthViewModel extends ChangeNotifier {
   }) {
     if (firebaseAuth != null) {
       _user = firebaseAuth!.currentUser;
+      _shouldPlayDailyLaunchIntro = _user != null;
       _authSub = firebaseAuth!.authStateChanges().listen((user) {
         if (_isDisposed) return;
         _user = user;
@@ -53,10 +55,17 @@ class AuthViewModel extends ChangeNotifier {
   bool get hasDeferredWelcome => _hasDeferredWelcome;
   bool get shouldShowWelcomeGate =>
       firebaseAuth != null && !isSignedIn && !_hasDeferredWelcome;
+  bool get shouldPlayDailyLaunchIntro => _shouldPlayDailyLaunchIntro;
   String? get errorMessage => _errorMessage;
   CloudSyncState get syncState => _syncState;
   DateTime? get lastSyncedAt => _lastSyncedAt;
   String? get syncErrorMessage => _syncErrorMessage;
+
+  /// Marks the one-shot daily logged-in launch intro as consumed so it never
+  /// replays on tab changes or navigation pops.
+  void consumeDailyLaunchIntro() {
+    _shouldPlayDailyLaunchIntro = false;
+  }
 
   /// Allows a signed-out listener to dismiss the welcome intro and browse
   /// the main app ("Login Later").

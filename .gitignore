@@ -55,3 +55,6 @@ android/key.properties
 *.jks
 *.keystore
 
+# Firebase CLI local deploy cache
+.firebase/
+

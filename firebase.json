@@ -1,1 +1,52 @@
-{"firestore":{"rules":"firestore.rules"},"flutter":{"platforms":{"android":{"default":{"projectId":"dilse-cd48e","appId":"1:74289919477:android:fdfb20f39a88dddb89dcbc","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"dilse-cd48e","configurations":{"android":"1:74289919477:android:fdfb20f39a88dddb89dcbc","ios":"1:74289919477:ios:393c196165082a1789dcbc","macos":"1:74289919477:ios:393c196165082a1789dcbc","web":"1:74289919477:web:53625eded93e664389dcbc"}}}}}}
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "/@(index.html|flutter_bootstrap.js|flutter_service_worker.js|dilse_web_player.js|manifest.json|version.json)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ]
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "dilse-cd48e",
+          "appId": "1:74289919477:android:fdfb20f39a88dddb89dcbc",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "dilse-cd48e",
+          "configurations": {
+            "android": "1:74289919477:android:fdfb20f39a88dddb89dcbc",
+            "ios": "1:74289919477:ios:393c196165082a1789dcbc",
+            "macos": "1:74289919477:ios:393c196165082a1789dcbc",
+            "web": "1:74289919477:web:53625eded93e664389dcbc"
+          }
+        }
+      }
+    }
+  }
+}
