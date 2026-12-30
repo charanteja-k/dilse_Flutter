@@ -2,6 +2,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,7 @@ import 'features/artists/data/services/artist_personalization_service.dart';
 
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_transition_overlay.dart';
+import 'data/datasources/local/audio_driver_factory.dart';
 import 'data/datasources/local/audio_handler.dart';
 import 'data/datasources/local/audio_stream_buffer_manager.dart';
 import 'data/datasources/local/play_telemetry_datasource.dart';
@@ -54,23 +56,28 @@ void main() async {
   // Initialize Firebase
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
-  // Initialize AudioService for lockscreen media controls and background notification
+  // Initialize AudioService on native platforms; on Web dilse_web_player.js
+  // owns navigator.mediaSession cleanly while DilSeAudioHandler bridges actions.
   DilSeAudioHandler? audioHandler;
-  try {
-    audioHandler = await AudioService.init(
-      builder: () => DilSeAudioHandler(),
-      config: const AudioServiceConfig(
-        androidNotificationChannelId: 'com.charant.dilse.playback',
-        androidNotificationChannelName: 'DilSe Playback',
-        androidNotificationOngoing: false,
-        androidStopForegroundOnPause: false,
-        androidShowNotificationBadge: true,
-        androidNotificationIcon: 'drawable/ic_stat_music',
-        notificationColor: Color(0xFF121214),
-      ),
-    );
-  } catch (e) {
-    debugPrint('[AudioService] Init note: $e');
+  if (kIsWeb) {
+    audioHandler = DilSeAudioHandler();
+  } else {
+    try {
+      audioHandler = await AudioService.init(
+        builder: () => DilSeAudioHandler(),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: 'com.charant.dilse.playback',
+          androidNotificationChannelName: 'DilSe Playback',
+          androidNotificationOngoing: false,
+          androidStopForegroundOnPause: false,
+          androidShowNotificationBadge: true,
+          androidNotificationIcon: 'drawable/ic_stat_music',
+          notificationColor: Color(0xFF121214),
+        ),
+      );
+    } catch (e) {
+      debugPrint('[AudioService] Init note: $e');
+    }
   }
 
   runApp(DilseApp(audioHandler: audioHandler));
@@ -120,16 +127,16 @@ class DilseApp extends StatelessWidget {
               ),
         ),
 
-        // Audio Stream Buffer Manager
+        // Audio Stream Buffer Manager (Native disk cache on mobile, no-op on Web)
         ProxyProvider<http.Client, AudioStreamBufferManager>(
           update: (context, client, previous) =>
-              previous ?? AudioStreamBufferManagerImpl(client: client),
+              previous ?? createAudioStreamBufferManager(client: client),
         ),
 
-        // Audio Driver (just_audio powered ExoPlayer driver with AudioService handler)
+        // Audio Driver (JustAudioDriverImpl on Native, WebAudioDriverImpl on Web)
         ProxyProvider<AudioStreamBufferManager, SoLoudAudioDriver>(
           update: (context, bufferManager, previous) =>
-              previous ?? JustAudioDriverImpl(audioHandler: audioHandler),
+              previous ?? createPlatformAudioDriver(audioHandler: audioHandler),
           dispose: (context, driver) => driver.dispose(),
         ),
 

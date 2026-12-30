@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -34,6 +35,7 @@ import '../domain/made_for_you_crossover_engine.dart';
 import '../viewmodels/home_viewmodel.dart';
 import 'city_selector_sheet.dart';
 import 'collection_detail_screen.dart';
+import 'daily_launch_intro_overlay.dart';
 import 'floating_nav_dock.dart';
 import 'profile_screen.dart';
 
@@ -46,7 +48,11 @@ import 'profile_screen.dart';
 /// - Invariant 3: Pure presentation (zero business logic).
 /// - Invariant 4: Strict Dark/Light monochrome parity (artwork is sole color exception).
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  /// Optional override for deterministic widget testing of the logged-in
+  /// daily launch intro transition. When null, reads `AuthViewModel`.
+  final bool? playLaunchIntro;
+
+  const HomeScreen({super.key, this.playLaunchIntro});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -56,6 +62,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _selectedNavIndex = 0;
   final Set<int> _visitedTabs = {0};
   bool _isNavVisible = true;
+  final GlobalKey _headerLogoKey = GlobalKey();
+  bool _showLaunchIntro = false;
+  bool _launchLogoHandedOff = false;
   late final PageController _chartsPageController;
   late final PageController _vibePageController;
   late final ScrollController _homeScrollController;
@@ -66,6 +75,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final authVm = context.read<AuthViewModel?>();
+    if (widget.playLaunchIntro != null) {
+      _showLaunchIntro = widget.playLaunchIntro!;
+    } else if (authVm != null && authVm.shouldPlayDailyLaunchIntro) {
+      _showLaunchIntro = true;
+      authVm.consumeDailyLaunchIntro();
+    }
     _chartsPageController = PageController(viewportFraction: 0.90);
     _vibePageController = PageController(viewportFraction: 0.90);
     _homeScrollController = ScrollController();
@@ -509,6 +525,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   song: currentSong,
                   isPlaying: isPlaying,
                 ),
+
+              if (_showLaunchIntro)
+                DailyLaunchIntroOverlay(
+                  targetLogoKey: _headerLogoKey,
+                  onTargetHandoff: () {
+                    if (mounted && !_launchLogoHandedOff) {
+                      setState(() => _launchLogoHandedOff = true);
+                    }
+                  },
+                  onComplete: () {
+                    if (mounted && _showLaunchIntro) {
+                      setState(() {
+                        _launchLogoHandedOff = true;
+                        _showLaunchIntro = false;
+                      });
+                    }
+                  },
+                ),
             ],
           ),
         ),
@@ -540,7 +574,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    DilSeLogo(size: context.sizes.iconMd),
+                    Opacity(
+                      opacity: (_showLaunchIntro && !_launchLogoHandedOff)
+                          ? 0.0
+                          : 1.0,
+                      child: DilSeLogo(
+                        key: _headerLogoKey,
+                        size: context.sizes.iconMd,
+                      ),
+                    ),
                     SizedBox(width: context.spacing.xs),
                     Flexible(
                       child: Text(
@@ -622,8 +664,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-              SizedBox(width: context.spacing.xs),
-              const UpdateTopBarButton(),
+              if (!kIsWeb) ...[
+                SizedBox(width: context.spacing.xs),
+                const UpdateTopBarButton(),
+              ],
               SizedBox(width: context.spacing.xs),
               GestureDetector(
                 onTap: () => ProfileScreen.showRightPanel(context),

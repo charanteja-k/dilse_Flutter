@@ -32,6 +32,7 @@ class AuthViewModel extends ChangeNotifier {
   bool _hasDeferredWelcome = false;
   bool _hasCompletedTasteOnboarding = false;
   bool _isCheckingOnboarding = false;
+  bool _shouldPlayDailyLaunchIntro = false;
   String? _errorMessage;
   CloudSyncState _syncState = CloudSyncState.idle;
   DateTime? _lastSyncedAt;
@@ -44,6 +45,7 @@ class AuthViewModel extends ChangeNotifier {
   }) {
     if (firebaseAuth != null) {
       _user = firebaseAuth!.currentUser;
+      _shouldPlayDailyLaunchIntro = _user != null;
       if (_user != null) {
         _isCheckingOnboarding = true;
       }
@@ -78,6 +80,7 @@ class AuthViewModel extends ChangeNotifier {
   bool get isCheckingTasteOnboarding => isSignedIn && _isCheckingOnboarding;
   bool get shouldShowTasteOnboarding =>
       isSignedIn && !_isCheckingOnboarding && !_hasCompletedTasteOnboarding;
+  bool get shouldPlayDailyLaunchIntro => _shouldPlayDailyLaunchIntro;
   String? get errorMessage => _errorMessage;
   CloudSyncState get syncState => _syncState;
   DateTime? get lastSyncedAt => _lastSyncedAt;
@@ -190,6 +193,12 @@ class AuthViewModel extends ChangeNotifier {
         );
       }
     }
+  }
+
+  /// Marks the one-shot daily logged-in launch intro as consumed so it never
+  /// replays on tab changes or navigation pops.
+  void consumeDailyLaunchIntro() {
+    _shouldPlayDailyLaunchIntro = false;
   }
 
   /// Allows a signed-out listener to dismiss the welcome intro and browse

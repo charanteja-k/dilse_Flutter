@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import '../../core/constants/api_endpoints.dart';
 import '../../core/services/queue_calibrator.dart';
@@ -307,10 +308,24 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     int limit = 25,
   }) async {
     try {
+      final uri = kIsWeb
+          ? ApiEndpoints.jioWebProxyUri(
+              callName: 'playlist.getDetails',
+              params: {
+                '_format': 'json',
+                '_marker': '0',
+                'api_version': '4',
+                'ctx': 'web6dot0',
+                'listid': listId,
+              },
+            )
+          : ApiEndpoints.jioPlaylistDetailsUri(listId: listId);
       final res = await client
           .get(
-            ApiEndpoints.jioPlaylistDetailsUri(listId: listId),
-            headers: {'User-Agent': 'Mozilla/5.0'},
+            uri,
+            headers: kIsWeb
+                ? const {'Accept': 'application/json'}
+                : const {'User-Agent': 'Mozilla/5.0'},
           )
           .timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) return const [];

@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -346,10 +347,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               color: context.colors.textSecondary,
             ),
             SizedBox(height: context.spacing.sm),
-            Text('No downloads yet', style: context.typography.headlineMedium),
+            Text(
+              kIsWeb ? 'Available in Android app' : 'No downloads yet',
+              style: context.typography.headlineMedium,
+            ),
             SizedBox(height: context.spacing.xs),
             Text(
-              'Download songs to enjoy guaranteed 100% offline playback.',
+              kIsWeb
+                  ? 'Offline MP3 downloads are supported on Android devices only.'
+                  : 'Download songs to enjoy guaranteed 100% offline playback.',
               style: context.typography.bodyMedium.copyWith(
                 color: context.colors.textSecondary,
               ),
