@@ -359,6 +359,7 @@ class TasteOnboardingViewModel extends ChangeNotifier {
     } else {
       _selectedLanguages.add(clean);
     }
+    _selectedCityId = HomeViewModel.inferCityIdForLanguages(_selectedLanguages);
     _safeNotify();
     unawaited(resolveVisibleArtistPortraits());
   }

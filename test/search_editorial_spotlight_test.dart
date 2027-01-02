@@ -372,7 +372,7 @@ void main() {
         });
 
         mockRepo.mockResults = [
-          createTestSong('cat_1', 'Hit Track 1', 'Sid Sriram', 'Top Album'),
+          createTestSong('cat_1', 'Hit Track 1', 'Arijit Singh', 'Top Album'),
         ];
 
         final audioPlayerVm = AudioPlayerViewModel(

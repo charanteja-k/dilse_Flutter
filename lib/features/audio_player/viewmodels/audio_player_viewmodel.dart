@@ -339,14 +339,18 @@ class AudioPlayerViewModel extends ChangeNotifier {
         _isDisposed) {
       return;
     }
-    if (_duration.inSeconds <= 15) return;
-
-    final remaining = _duration - pos;
-    if (remaining <= Duration.zero) return;
 
     final activeSong = currentSong;
     final nextTrack = _peekNextTrackCandidate();
     if (activeSong == null || nextTrack == null) return;
+
+    final effectiveDuration = _duration > Duration.zero
+        ? _duration
+        : activeSong.duration;
+    if (effectiveDuration.inSeconds <= 15) return;
+
+    final remaining = effectiveDuration - pos;
+    if (remaining <= Duration.zero) return;
 
     final plan = _computeTransitionPlan(activeSong, nextTrack);
     final int effectiveCrossfadeSec = _crossfadeEnabled
@@ -544,12 +548,17 @@ class AudioPlayerViewModel extends ChangeNotifier {
       unawaited(_recordListeningHistory(playableSong));
     }
 
+    final hadCachedStream = song.streamUrl.trim().isNotEmpty;
     if (crossfadeDuration != null && audioDriver is CrossfadeAudioDriver) {
-      await (audioDriver as CrossfadeAudioDriver).crossfadeToSong(
-        playableSong,
-        duration: crossfadeDuration,
-        initialPosition: initialPosition,
-      );
+      try {
+        await (audioDriver as CrossfadeAudioDriver).crossfadeToSong(
+          playableSong,
+          duration: crossfadeDuration,
+          initialPosition: initialPosition,
+        );
+      } catch (_) {
+        _playbackState = PlaybackState.error;
+      }
     } else if (audioDriver is InitialPositionAudioDriver) {
       await (audioDriver as InitialPositionAudioDriver).playSongAtPosition(
         playableSong,
@@ -559,6 +568,35 @@ class AudioPlayerViewModel extends ChangeNotifier {
       await audioDriver.playSong(playableSong);
       if (initialPosition > Duration.zero) {
         await audioDriver.seek(initialPosition);
+      }
+    }
+
+    // Stale/expired CDN URL safety net: if playback fails on an existing cached URL,
+    // re-resolve a fresh stream once cleanly so transitions do not throw processing errors.
+    if (!_isDisposed &&
+        hadCachedStream &&
+        audioDriver.currentState == PlaybackState.error) {
+      final refreshed = await audioRepository
+          .resolveSingleTrack(playableSong.title, artist: playableSong.artist)
+          .catchError((_) => null);
+      if (refreshed != null &&
+          refreshed.streamUrl.trim().isNotEmpty &&
+          refreshed.streamUrl.trim() != playableSong.streamUrl.trim()) {
+        playableSong = playableSong.copyWith(
+          streamUrl: refreshed.streamUrl,
+          duration: refreshed.duration > Duration.zero
+              ? refreshed.duration
+              : playableSong.duration,
+        );
+        queueManager.updateSong(playableSong);
+        if (audioDriver is InitialPositionAudioDriver) {
+          await (audioDriver as InitialPositionAudioDriver).playSongAtPosition(
+            playableSong,
+            initialPosition: initialPosition,
+          );
+        } else {
+          await audioDriver.playSong(playableSong);
+        }
       }
     }
     notifyListeners();
@@ -653,11 +691,18 @@ class AudioPlayerViewModel extends ChangeNotifier {
                   : nextSong.duration,
             );
             queueManager.updateSong(updated);
-            if (alsoPrimeStandby &&
-                !_isDisposed &&
-                audioDriver is CrossfadeAudioDriver) {
+            if (!_isDisposed && audioDriver is CrossfadeAudioDriver) {
+              final activeDur = _duration > Duration.zero
+                  ? _duration
+                  : (currentSong?.duration ?? Duration.zero);
+              final rem = activeDur - _position;
+              final shouldPrimeNow =
+                  alsoPrimeStandby ||
+                  (activeDur.inSeconds > 15 &&
+                      rem > const Duration(seconds: 2) &&
+                      rem <= const Duration(seconds: 35));
               final driver = audioDriver as CrossfadeAudioDriver;
-              if (!driver.isStandbyPrepared(updated.id)) {
+              if (shouldPrimeNow && !driver.isStandbyPrepared(updated.id)) {
                 unawaited(
                   driver.prewarmStandbyTrack(
                     updated,
@@ -847,12 +892,28 @@ class AudioPlayerViewModel extends ChangeNotifier {
     final batches = await Future.wait(futures);
     if (_isDisposed) return;
 
-    final merged = SongIdentity.deduplicate([
+    final mergedRaw = SongIdentity.deduplicate([
       seeds.first,
       for (final batch in batches) ...batch,
       ...seeds.skip(1),
       ...seedTracks.take(15),
     ]);
+
+    List<SongModel> merged = mergedRaw;
+    if (seedLanguages.length == 1) {
+      final targetLang = seedLanguages.first;
+      final filtered = mergedRaw.where((s) {
+        if (seeds.any((seed) => seed.id == s.id)) return true;
+        return QueueCalibrator.matchesStrictLanguage(
+          s,
+          allowedLanguages: {targetLang},
+          trustedChartLanguage: isSingleRegional ? targetLang : null,
+        );
+      }).toList();
+      if (filtered.length >= 3) {
+        merged = filtered;
+      }
+    }
 
     await playFromQueue(
       merged.isNotEmpty ? merged : seedTracks,

@@ -69,11 +69,14 @@ class _RecordingCrossfadeDriver
     _preparedIds.add(song.id);
   }
 
+  bool failNextCrossfadeWithError = false;
+  bool zeroDurationOnPlay = false;
+
   @override
   Future<void> playSong(SongModel song) async {
     playedSongIds.add(song.id);
     _preparedIds.remove(song.id);
-    _dur = song.duration;
+    _dur = zeroDurationOnPlay ? Duration.zero : song.duration;
     _durCtrl.add(_dur);
     _pos = Duration.zero;
     _posCtrl.add(_pos);
@@ -87,6 +90,12 @@ class _RecordingCrossfadeDriver
     required Duration duration,
     Duration initialPosition = Duration.zero,
   }) async {
+    if (failNextCrossfadeWithError) {
+      failNextCrossfadeWithError = false;
+      _state = PlaybackState.error;
+      _stateCtrl.add(_state);
+      return;
+    }
     _isCrossfading = true;
     crossfadeCalls.add((
       songId: song.id,
@@ -525,6 +534,55 @@ void main() {
         await vm.skipNext();
         expect(driver.playedSongIds, equals(['song_1', 'song_2']));
         expect(driver.crossfadeCalls, isEmpty);
+      },
+    );
+
+    test(
+      'honors 1s/12s user slider bounds, falls back to song.duration, and recovers from stale crossfade URL errors',
+      () async {
+        const engine = AiSongSyncEngine();
+        final plan1s = engine.computePlan(
+          outgoingSong: songOne,
+          incomingSong: songTwo,
+          outgoingDuration: const Duration(seconds: 180),
+          baseCrossfadeSeconds: 1,
+          aiSyncEnabled: true,
+        );
+        expect(plan1s.fadeDuration.inMilliseconds, lessThanOrEqualTo(2400));
+
+        final plan12s = engine.computePlan(
+          outgoingSong: songOne,
+          incomingSong: songTwo,
+          outgoingDuration: const Duration(seconds: 180),
+          baseCrossfadeSeconds: 12,
+          aiSyncEnabled: true,
+        );
+        expect(plan12s.fadeDuration, equals(const Duration(seconds: 12)));
+
+        SharedPreferences.setMockInitialValues({});
+        final driver = _RecordingCrossfadeDriver()
+          ..zeroDurationOnPlay = true
+          ..failNextCrossfadeWithError = true;
+        final repo = _ResolvingStubAudioRepository();
+        final vm = AudioPlayerViewModel(
+          audioDriver: driver,
+          queueManager: QueueManager(),
+          audioRepository: repo,
+        );
+        addTearDown(vm.dispose);
+
+        vm.setSmartCrossfadeEnabled(false);
+        vm.setCrossfadeSeconds(6);
+        await vm.playFromQueue([songOne, songTwo], initialIndex: 0);
+
+        // Even when driver reported Duration.zero, song.duration (180s) still arms crossfade.
+        driver.emitPosition(const Duration(seconds: 174));
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        // Stale crossfade error automatically triggers single fresh-URL recovery play.
+        expect(repo.resolveCallCount, equals(1));
+        expect(driver.playedSongIds, contains('song_2'));
+        expect(vm.playbackState, equals(PlaybackState.playing));
       },
     );
   });

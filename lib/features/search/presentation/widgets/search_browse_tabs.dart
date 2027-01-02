@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/tokens/app_colors.dart';
 
 /// 2-Box sliding segmented switcher (`Categories`, `Artists`) synced
@@ -36,12 +37,15 @@ class SearchBrowseTabs extends StatelessWidget {
         : colors.solidMatteBorder;
 
     return Container(
-      height: 48.0,
-      padding: const EdgeInsets.all(4.0),
+      height: context.sizes.chipHeight + context.spacing.sm,
+      padding: EdgeInsets.all(context.spacing.xxs),
       decoration: BoxDecoration(
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(14.0),
-        border: Border.all(color: colors.solidMatteBorder, width: 1.0),
+        borderRadius: context.radius.asBorderRadiusLg,
+        border: Border.all(
+          color: colors.solidMatteBorder,
+          width: context.sizes.borderThin,
+        ),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -58,8 +62,11 @@ class SearchBrowseTabs extends StatelessWidget {
                 child: Container(
                   decoration: BoxDecoration(
                     color: activePillSurface,
-                    borderRadius: BorderRadius.circular(10.0),
-                    border: Border.all(color: activePillBorder, width: 1.0),
+                    borderRadius: context.radius.asBorderRadiusMd,
+                    border: Border.all(
+                      color: activePillBorder,
+                      width: context.sizes.borderThin,
+                    ),
                     boxShadow: isDark
                         ? null
                         : [

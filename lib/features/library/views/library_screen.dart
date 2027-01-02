@@ -1,10 +1,9 @@
-import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
+import '../../../core/utils/local_file_exporter.dart';
 import '../../../core/widgets/dilse_notification.dart';
 import '../../../data/models/album_model.dart';
 import '../../../data/models/artist_model.dart';
@@ -1382,22 +1381,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await Clipboard.setData(ClipboardData(text: content));
     String? savedPath;
     if (!kIsWeb) {
-      try {
-        final dir = await getApplicationDocumentsDirectory();
-        final exportDir = Directory('${dir.path}/dilse_exports');
-        if (!await exportDir.exists()) {
-          await exportDir.create(recursive: true);
-        }
-        final safeName = pl.title
-            .replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')
-            .replaceAll(RegExp(r'^_+|_+$'), '');
-        final ext = asJson ? 'json' : 'm3u';
-        final file = File(
-          '${exportDir.path}/${safeName.isEmpty ? pl.id : safeName}.$ext',
-        );
-        await file.writeAsString(content, flush: true);
-        savedPath = file.path;
-      } catch (_) {}
+      final safeName = pl.title
+          .replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final ext = asJson ? 'json' : 'm3u';
+      savedPath = await saveStringToAppDocuments(
+        subfolder: 'dilse_exports',
+        fileName: '${safeName.isEmpty ? pl.id : safeName}.$ext',
+        content: content,
+      );
     }
     if (!context.mounted) return;
     DilSeNotification.success(

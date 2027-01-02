@@ -120,6 +120,8 @@ class MiniPlayer extends StatelessWidget {
                                       ? Image.network(
                                           song.thumbnailUrl,
                                           fit: BoxFit.cover,
+                                          cacheWidth: 160,
+                                          cacheHeight: 160,
                                           errorBuilder:
                                               (context, error, stackTrace) =>
                                                   Icon(
@@ -231,7 +233,9 @@ class _MiniPlayerProgressBar extends StatelessWidget {
     final progress = context.select<AudioPlayerViewModel, double>((vm) {
       final durationMs = vm.duration.inMilliseconds;
       final positionMs = vm.position.inMilliseconds;
-      return durationMs > 0 ? (positionMs / durationMs).clamp(0.0, 1.0) : 0.0;
+      if (durationMs <= 0) return 0.0;
+      return (((positionMs / durationMs).clamp(0.0, 1.0)) * 250).round() /
+          250.0;
     });
 
     return LinearProgressIndicator(

@@ -155,7 +155,6 @@ class _TasteOnboardingBodyState extends State<_TasteOnboardingBody>
       if (authVm != null) {
         await authVm.completeTasteOnboarding(profile: profile);
         authVm.scheduleBackgroundSync(delay: const Duration(milliseconds: 200));
-        authVm.scheduleBackgroundSync(delay: const Duration(milliseconds: 200));
       }
       if (widget.isEditMode && mounted) {
         widget.onCompleted?.call();

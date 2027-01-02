@@ -570,6 +570,16 @@ void main() {
         expect(vm.selectedCityId, equals('chennai'));
         expect(vm.selectedLanguages, equals(['tamil', 'english']));
 
+        // Switching selected languages cleanly re-syncs selectedCityId
+        vm.toggleLanguage('telugu');
+        expect(vm.selectedLanguages, contains('telugu'));
+        vm.toggleLanguage('tamil');
+        expect(
+          vm.selectedCityId,
+          equals(HomeViewModel.inferCityIdForLanguages(vm.selectedLanguages)),
+        );
+        vm.selectCity(chennai);
+
         // Global + regional expanded pool >= 60 artists with 24 initially visible
         expect(TasteCatalog.artists.length, greaterThanOrEqualTo(60));
         expect(vm.visibleArtists.length, equals(24));

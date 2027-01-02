@@ -986,6 +986,8 @@ class _SearchScreenState extends State<SearchScreen> {
                           ? Image.network(
                               artist.thumbnailUrl,
                               fit: BoxFit.cover,
+                              cacheWidth: 200,
+                              cacheHeight: 200,
                               alignment: const Alignment(0.0, -0.35),
                               errorBuilder: (context, error, stackTrace) =>
                                   _buildArtistMonogram(context, artist.name),
@@ -1094,6 +1096,8 @@ class _SearchScreenState extends State<SearchScreen> {
                         ? Image.network(
                             album.thumbnailUrl,
                             fit: BoxFit.cover,
+                            cacheWidth: 360,
+                            cacheHeight: 360,
                             errorBuilder: (context, error, stackTrace) => Icon(
                               Icons.album_rounded,
                               color: context.colors.textSecondary,
@@ -1187,6 +1191,8 @@ class _SearchScreenState extends State<SearchScreen> {
                         ? Image.network(
                             artist.thumbnailUrl,
                             fit: BoxFit.cover,
+                            cacheWidth: 180,
+                            cacheHeight: 180,
                             alignment: const Alignment(0.0, -0.35),
                             errorBuilder: (context, error, stackTrace) =>
                                 _buildArtistMonogram(context, artist.name),
@@ -1278,6 +1284,8 @@ class _SearchScreenState extends State<SearchScreen> {
                   ? Image.network(
                       song.thumbnailUrl,
                       fit: BoxFit.cover,
+                      cacheWidth: 280,
+                      cacheHeight: 280,
                       errorBuilder: (context, error, stackTrace) => Icon(
                         Icons.music_note_rounded,
                         color: context.colors.textSecondary,
@@ -1413,6 +1421,8 @@ class _SearchScreenState extends State<SearchScreen> {
                         ? Image.network(
                             song.thumbnailUrl,
                             fit: BoxFit.cover,
+                            cacheWidth: 160,
+                            cacheHeight: 160,
                             errorBuilder: (context, error, stackTrace) => Icon(
                               Icons.music_note_rounded,
                               color: context.colors.textSecondary,

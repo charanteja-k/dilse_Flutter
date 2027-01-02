@@ -548,7 +548,55 @@ void main() {
               source: 'ytm',
             ),
           ),
+          equals('unknown'),
+        );
+        expect(
+          QueueCalibrator.inferSongLanguage(
+            SongModel(
+              id: 'bb_hot_1',
+              title: 'Global Hit Single',
+              artist: 'Indie Rising Act',
+              album: 'Billboard Hot 100',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: const Duration(minutes: 3, seconds: 10),
+              source: 'ytm',
+            ),
+          ),
           equals('english'),
+        );
+        expect(
+          QueueCalibrator.matchesStrictLanguage(
+            SongModel(
+              id: 'hi_leak_1',
+              title: 'Dil Dhadakne Do',
+              artist: 'Shankar Mahadevan, Farhan Akhtar',
+              album: 'Zindagi Na Milegi Dobara',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: const Duration(minutes: 3, seconds: 45),
+              source: 'ytm',
+            ),
+            allowedLanguages: {'english'},
+            trustedChartLanguage: 'english',
+          ),
+          isFalse,
+        );
+        expect(
+          QueueCalibrator.matchesStrictLanguage(
+            SongModel(
+              id: 'te_leak_1',
+              title: 'Samajavaragamana',
+              artist: 'Sid Sriram',
+              album: 'Ala Vaikunthapurramuloo',
+              thumbnailUrl: '',
+              streamUrl: '',
+              duration: const Duration(minutes: 3, seconds: 30),
+            ),
+            allowedLanguages: {'tamil'},
+            trustedChartLanguage: 'tamil',
+          ),
+          isFalse,
         );
       },
     );

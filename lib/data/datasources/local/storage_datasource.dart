@@ -48,6 +48,14 @@ class StorageDatasourceImpl implements StorageDatasource {
   final _resumeSnapshotController =
       StreamController<PlaybackResumeSnapshot?>.broadcast();
 
+  List<SongModel>? _likedCache;
+  List<PlaylistModel>? _playlistsCache;
+  List<SongModel>? _historyCache;
+  List<SongModel>? _downloadsCache;
+  List<AlbumModel>? _favoriteAlbumsCache;
+  PlaybackResumeSnapshot? _resumeSnapshotCache;
+  bool _hasLoadedResumeSnapshot = false;
+
   @override
   Stream<List<SongModel>> get likedSongsStream => _likedController.stream;
 
@@ -61,6 +69,7 @@ class StorageDatasourceImpl implements StorageDatasource {
 
   @override
   Future<List<SongModel>> getLikedSongs() async {
+    if (_likedCache != null) return List.unmodifiable(_likedCache!);
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_likedKey) ?? [];
     final parsed = raw
@@ -77,7 +86,8 @@ class StorageDatasourceImpl implements StorageDatasource {
         deduped.map((s) => jsonEncode(s.toJson())).toList(),
       );
     }
-    return deduped;
+    _likedCache = deduped;
+    return List.unmodifiable(deduped);
   }
 
   @override
@@ -85,6 +95,7 @@ class StorageDatasourceImpl implements StorageDatasource {
     final deduped = SongIdentity.deduplicate(
       songs.where((s) => !SongIdentity.isLegacyHardcodedSeed(s)),
     );
+    _likedCache = deduped;
     final prefs = await SharedPreferences.getInstance();
     final raw = deduped.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(_likedKey, raw);
@@ -107,6 +118,7 @@ class StorageDatasourceImpl implements StorageDatasource {
 
   @override
   Future<List<PlaylistModel>> getPlaylists() async {
+    if (_playlistsCache != null) return List.unmodifiable(_playlistsCache!);
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_playlistsKey) ?? [];
 
@@ -139,7 +151,8 @@ class StorageDatasourceImpl implements StorageDatasource {
         filtered.map((p) => jsonEncode(p.toJson())).toList(),
       );
     }
-    return filtered;
+    _playlistsCache = filtered;
+    return List.unmodifiable(filtered);
   }
 
   @override
@@ -153,6 +166,7 @@ class StorageDatasourceImpl implements StorageDatasource {
             ),
           ),
     ];
+    _playlistsCache = cleaned;
     final prefs = await SharedPreferences.getInstance();
     final raw = cleaned.map((p) => jsonEncode(p.toJson())).toList();
     await prefs.setStringList(_playlistsKey, raw);
@@ -160,6 +174,7 @@ class StorageDatasourceImpl implements StorageDatasource {
 
   @override
   Future<List<SongModel>> getListeningHistory() async {
+    if (_historyCache != null) return List.unmodifiable(_historyCache!);
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_historyKey) ?? [];
     final parsed = raw
@@ -176,12 +191,14 @@ class StorageDatasourceImpl implements StorageDatasource {
         deduped.map((s) => jsonEncode(s.toJson())).toList(),
       );
     }
-    return deduped;
+    _historyCache = deduped;
+    return List.unmodifiable(deduped);
   }
 
   @override
   Future<void> saveListeningHistory(List<SongModel> songs) async {
     final deduped = SongIdentity.deduplicate(songs);
+    _historyCache = deduped;
     final prefs = await SharedPreferences.getInstance();
     final raw = deduped.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(_historyKey, raw);
@@ -189,6 +206,7 @@ class StorageDatasourceImpl implements StorageDatasource {
 
   @override
   Future<List<SongModel>> getDownloadedSongs() async {
+    if (_downloadsCache != null) return List.unmodifiable(_downloadsCache!);
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_downloadsKey) ?? [];
     final parsed = raw
@@ -203,7 +221,8 @@ class StorageDatasourceImpl implements StorageDatasource {
         deduped.map((s) => jsonEncode(s.toJson())).toList(),
       );
     }
-    return deduped;
+    _downloadsCache = deduped;
+    return List.unmodifiable(deduped);
   }
 
   static bool isSameAlbum(AlbumModel a, AlbumModel b) {
@@ -231,6 +250,9 @@ class StorageDatasourceImpl implements StorageDatasource {
 
   @override
   Future<List<AlbumModel>> getFavoriteAlbums() async {
+    if (_favoriteAlbumsCache != null) {
+      return List.unmodifiable(_favoriteAlbumsCache!);
+    }
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_favoriteAlbumsKey) ?? [];
     final parsed = raw
@@ -245,12 +267,14 @@ class StorageDatasourceImpl implements StorageDatasource {
         deduped.map((a) => jsonEncode(a.toJson())).toList(),
       );
     }
-    return deduped;
+    _favoriteAlbumsCache = deduped;
+    return List.unmodifiable(deduped);
   }
 
   @override
   Future<void> saveFavoriteAlbums(List<AlbumModel> albums) async {
     final deduped = _deduplicateAlbums(albums);
+    _favoriteAlbumsCache = deduped;
     final prefs = await SharedPreferences.getInstance();
     final raw = deduped.map((a) => jsonEncode(a.toJson())).toList();
     await prefs.setStringList(_favoriteAlbumsKey, raw);
@@ -274,6 +298,7 @@ class StorageDatasourceImpl implements StorageDatasource {
   @override
   Future<void> saveDownloadedSongs(List<SongModel> songs) async {
     final deduped = SongIdentity.deduplicate(songs);
+    _downloadsCache = deduped;
     final prefs = await SharedPreferences.getInstance();
     final raw = deduped.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(_downloadsKey, raw);
@@ -281,16 +306,29 @@ class StorageDatasourceImpl implements StorageDatasource {
 
   @override
   Future<PlaybackResumeSnapshot?> getPlaybackResumeSnapshot() async {
+    if (_hasLoadedResumeSnapshot) return _resumeSnapshotCache;
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_resumeSnapshotKey);
-    if (raw == null || raw.isEmpty) return null;
+    _hasLoadedResumeSnapshot = true;
+    if (raw == null || raw.isEmpty) {
+      _resumeSnapshotCache = null;
+      return null;
+    }
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded is! Map<String, dynamic>) {
+        _resumeSnapshotCache = null;
+        return null;
+      }
       final snapshot = PlaybackResumeSnapshot.fromJson(decoded);
-      if (snapshot.song.id.trim().isEmpty) return null;
+      if (snapshot.song.id.trim().isEmpty) {
+        _resumeSnapshotCache = null;
+        return null;
+      }
+      _resumeSnapshotCache = snapshot;
       return snapshot;
     } catch (_) {
+      _resumeSnapshotCache = null;
       return null;
     }
   }
@@ -299,12 +337,15 @@ class StorageDatasourceImpl implements StorageDatasource {
   Future<void> savePlaybackResumeSnapshot(
     PlaybackResumeSnapshot? snapshot,
   ) async {
+    _hasLoadedResumeSnapshot = true;
     final prefs = await SharedPreferences.getInstance();
     if (snapshot == null || snapshot.song.id.trim().isEmpty) {
+      _resumeSnapshotCache = null;
       await prefs.remove(_resumeSnapshotKey);
       _resumeSnapshotController.add(null);
       return;
     }
+    _resumeSnapshotCache = snapshot;
     await prefs.setString(_resumeSnapshotKey, jsonEncode(snapshot.toJson()));
     _resumeSnapshotController.add(snapshot);
   }

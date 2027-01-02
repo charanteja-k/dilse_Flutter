@@ -82,56 +82,19 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     caseSensitive: false,
   );
 
-  static final RegExp _regionalChartTitleRegex = RegExp(
-    r'\b(hindi|india|bollywood|telugu|tollywood|tamil|kollywood|punjabi|malayalam|kannada|bhojpuri|marathi|bengali|gujarati|haryanvi)\b',
-    caseSensitive: false,
-  );
+  static final RegExp _regionalChartTitleRegex =
+      QueueCalibrator.regionalChartTitleRegex;
 
-  static final RegExp _indicScriptRegex = RegExp(r'[\u0900-\u0D7F]');
+  static final RegExp _indicScriptRegex = QueueCalibrator.indicScriptRegex;
 
-  static const Set<String> _indianRegionalLanguages = {
-    'hindi',
-    'telugu',
-    'tamil',
-    'punjabi',
-    'malayalam',
-    'kannada',
-    'bengali',
-    'marathi',
-    'gujarati',
-    'bhojpuri',
-  };
+  static const Set<String> _indianRegionalLanguages =
+      QueueCalibrator.indianRegionalLanguages;
 
-  static final RegExp _indianMusicEntityRegex = RegExp(
-    r'\b(sachin[\s\-]?jigar|goldie\s+sohel|asees\s+kaur|yo\s+yo\s+honey\s+singh|honey\s+singh|'
-    r'arijit\s+singh|shreya\s+ghoshal|pritam|bappi\s+lahiri|anirudh(\s+ravichander)?|'
-    r'thaman\s*s|s\.?\s*thaman|devi\s+sri\s+prasad|dsp|a\.?\s*r\.?\s*rahman|ar\s+rahman|'
-    r'yuvan\s+shankar|harris\s+jayaraj|sid\s+sriram|tanishk\s+bagchi|mithoon|'
-    r'vishal[\s\-]?shekhar|vishal\s+dadlani|shekhar\s+ravjiani|salim[\s\-]?sulaiman|'
-    r'shankar\s+mahadevan|amit\s+trivedi|ajay[\s\-]?atul|sonu\s+nigam|neha\s+kakkar|'
-    r'badshah|diljit\s+dosanjh|karan\s+aujla|ap\s+dhillon|shubh|sidhu\s+moose\s+wala|'
-    r'kumaar|irshad\s+kamil|manoj\s+muntashir|jubin\s+nautiyal|darshan\s+raval|'
-    r'armaan\s+malik|sunidhi\s+chauhan|kumar\s+sanu|udit\s+narayan|alka\s+yagnik|'
-    r'mohit\s+chauhan|rahat\s+fateh|atif\s+aslam|sushin\s+shyam|santhosh\s+narayanan|'
-    r'gv\s+prakash|m\.?\s*m\.?\s*keerava?ni|sai\s+abhyankkar|ram\s+miriyala|'
-    r'anurag\s+kulkarni|mangli|kaala\s+bhairava|ramajogayya|chandrabose|sirivennela|'
-    r'nazar\s+lagi|tu\s+mil\s+jaaye|casa\s+tupka)\b',
-    caseSensitive: false,
-  );
+  static final RegExp _indianMusicEntityRegex =
+      QueueCalibrator.indianMusicEntityRegex;
 
-  static bool _isPureGlobalEnglishTrack(SongModel s) {
-    final inferred = QueueCalibrator.inferSongLanguage(s);
-    if (_indianRegionalLanguages.contains(inferred)) return false;
-    final meta = '${s.title} ${s.artist} ${s.album}';
-    if (_indicScriptRegex.hasMatch(meta)) return false;
-    if (_indianMusicEntityRegex.hasMatch(meta)) return false;
-    // Block JioSaavn Indian soundtrack film releases (`(From "...")`) even with Western guest vocalists.
-    if (s.source != 'ytm' &&
-        RegExp(r'\bfrom\s+"[^"]+"\b', caseSensitive: false).hasMatch(s.title)) {
-      return false;
-    }
-    return true;
-  }
+  static bool _isPureGlobalEnglishTrack(SongModel s) =>
+      QueueCalibrator.isPureGlobalEnglishTrack(s, allowUnknownWestern: true);
 
   static bool isPureEnglishAlbum(AlbumModel a) {
     final lang = a.language.trim().toLowerCase();
@@ -148,14 +111,12 @@ class HomeCatalogRepositoryImpl implements HomeCatalogRepository {
     return true;
   }
 
-  static bool _matchesRegionalTrackPurity(SongModel s, String lang) {
-    final inferred = QueueCalibrator.inferSongLanguage(s);
-    if (inferred == lang) return true;
-    if (inferred == 'unknown') return true;
-    // Allow cross-language tracks only when not purely Hindi/English inside South/Punjabi charts
-    if (lang == 'hindi') return inferred != 'english';
-    return inferred != 'hindi' && inferred != 'english';
-  }
+  static bool _matchesRegionalTrackPurity(SongModel s, String lang) =>
+      QueueCalibrator.matchesStrictLanguage(
+        s,
+        allowedLanguages: {lang},
+        trustedChartLanguage: lang,
+      );
 
   static String _itunesCountryForLanguage(String lang) {
     switch (lang.trim().toLowerCase()) {

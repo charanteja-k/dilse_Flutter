@@ -71,11 +71,13 @@ class AiSongSyncEngine {
       incomingTimestampsMs: inTimestampsMs,
     );
 
-    // Lock base overlap to 2 or 3 musical 4/4 bars anchored near user's preference.
+    // Lock base overlap to musical 4/4 bars while respecting full 1s–12s slider bounds.
     final double barMs = (60000.0 / bpm) * 4.0;
     final int targetBaseMs = clampedBaseSec * 1000;
-    final int bars = ((targetBaseMs / barMs).round()).clamp(2, 4);
-    int fadeMs = (bars * barMs).round().clamp(3000, 10000);
+    final int bars = ((targetBaseMs / barMs).round()).clamp(1, 6);
+    int fadeMs = clampedBaseSec <= 2 || clampedBaseSec >= 10
+        ? targetBaseMs.clamp(1200, 12000)
+        : (bars * barMs).round().clamp(1500, 12000);
 
     final int outDurMs = outgoingDuration > Duration.zero
         ? outgoingDuration.inMilliseconds

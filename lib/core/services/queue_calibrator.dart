@@ -353,7 +353,19 @@ class QueueCalibrator {
     }
 
     // 2. Explicit language tags in title or album
-    for (final lang in ['telugu', 'hindi', 'tamil', 'punjabi', 'english']) {
+    for (final lang in [
+      'telugu',
+      'hindi',
+      'tamil',
+      'punjabi',
+      'malayalam',
+      'kannada',
+      'bengali',
+      'marathi',
+      'english',
+      'spanish',
+      'korean',
+    ]) {
       if (_hasWord(titleLower, lang) || _hasWord(albumLower, lang)) {
         addScore(lang, 10);
       }
@@ -578,6 +590,22 @@ class QueueCalibrator {
       'nadeem-shravan',
       'anu malik',
       'r.d. burman',
+      's.d. burman',
+      'laxmikant-pyarelal',
+      'mohammed rafi',
+      'asha bhosle',
+      'lata mangeshkar',
+      'kishore kumar',
+      'mukesh',
+      'jagjit singh',
+      'nusrat fateh ali khan',
+      'kavita krishnamurthy',
+      'sukhwinder singh',
+      'rekha bhardwaj',
+      'shaan',
+      'shilpa rao',
+      'anuv jain',
+      'prateek kuhad',
       'b praak',
       'jaani',
       'badshah',
@@ -609,6 +637,13 @@ class QueueCalibrator {
       'armaan malik',
       'kailash kher',
       'jasleen royal',
+      'seedhe maut',
+      'kr\$na',
+      'krsna',
+      'divine',
+      'emiway',
+      'mc stan',
+      'king',
     ];
     for (final a in hindiArtists) {
       if (_hasWord(artistLower, a)) addScore('hindi', 4);
@@ -631,9 +666,24 @@ class QueueCalibrator {
       'dhee',
       'arivu',
       'gana balachandar',
+      'tippu',
+      'naresh iyer',
+      'hiphop tamizha',
+      'thamizh',
     ];
     for (final a in tamilArtists) {
       if (_hasWord(artistLower, a)) addScore('tamil', 4);
+    }
+
+    const malayalamArtists = [
+      'sushin shyam',
+      'rex vijayan',
+      'vineeth sreenivasan',
+      'k. s. chithra',
+      'vijay yesudas',
+    ];
+    for (final a in malayalamArtists) {
+      if (_hasWord(artistLower, a)) addScore('malayalam', 5);
     }
 
     const punjabiArtists = [
@@ -820,31 +870,142 @@ class QueueCalibrator {
       }
     }
 
-    // 6. Lexical fallback for international YouTube Music / Billboard tracks:
-    // if zero Indic script characters or Indian soundtrack tags exist and the
-    // track comes from YTM global or international ASCII release metadata,
-    // treat it as English instead of losing quota in `'other'`.
+    // 6. Strict classification boundary: never guess an untagged YTM ASCII
+    // track as English (Indian movie songs on YTM often have English titles).
+    // Promote ONLY when explicit international chart tags exist with zero
+    // Indic/regional soundtrack or composer markers.
     if (best == 'unknown') {
       final rawMeta = '${song.title} ${song.artist} ${song.album}';
-      final hasIndic = RegExp(
+      final hasForeignScript = RegExp(
         r'[\u0900-\u0D7F\u0600-\u06FF\uAC00-\uD7AF\u3040-\u30FF]',
       ).hasMatch(rawMeta);
       final looksRegionalTag = RegExp(
-        r'\b(from\s+"|bollywood|tollywood|kollywood|mollywood|sandalwood|bhajan|ghazal|qawwali|bhangra|kuthu|hindi|telugu|tamil|punjabi|malayalam|kannada|marathi|bengali)\b',
+        r'\b(from\s+"|bollywood|tollywood|kollywood|mollywood|sandalwood|bhajan|ghazal|qawwali|bhangra|kuthu|hindi|telugu|tamil|punjabi|malayalam|kannada|marathi|bengali|dhh|desi)\b',
         caseSensitive: false,
       ).hasMatch(allText);
-      if (!hasIndic &&
+      if (!hasForeignScript &&
           !looksRegionalTag &&
-          (song.source == 'ytm' ||
-              RegExp(
-                r'\b(billboard|official\s+audio|deluxe|acoustic\s+version|explicit)\b',
-                caseSensitive: false,
-              ).hasMatch(allText))) {
+          !indianMusicEntityRegex.hasMatch(allText) &&
+          RegExp(
+            r'\b(billboard|uk\s+top\s+40|hot\s+100|english\s+version)\b',
+            caseSensitive: false,
+          ).hasMatch(allText)) {
         return 'english';
       }
     }
 
     return best;
+  }
+
+  static const Set<String> indianRegionalLanguages = {
+    'hindi',
+    'telugu',
+    'tamil',
+    'punjabi',
+    'malayalam',
+    'kannada',
+    'bengali',
+    'marathi',
+    'gujarati',
+    'bhojpuri',
+  };
+
+  static final RegExp indicScriptRegex = RegExp(r'[\u0900-\u0D7F]');
+
+  static final RegExp regionalChartTitleRegex = RegExp(
+    r'\b(hindi|india|bollywood|telugu|tollywood|tamil|kollywood|punjabi|malayalam|kannada|bhojpuri|marathi|bengali|gujarati|haryanvi)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp indianMusicEntityRegex = RegExp(
+    r'\b(sachin[\s\-]?jigar|goldie\s+sohel|asees\s+kaur|yo\s+yo\s+honey\s+singh|honey\s+singh|'
+    r'arijit\s+singh|shreya\s+ghoshal|pritam|bappi\s+lahiri|anirudh(\s+ravichander)?|'
+    r'thaman\s*s|s\.?\s*thaman|devi\s+sri\s+prasad|dsp|a\.?\s*r\.?\s*rahman|ar\s+rahman|'
+    r'yuvan\s+shankar|harris\s+jayaraj|sid\s+sriram|tanishk\s+bagchi|mithoon|'
+    r'vishal[\s\-]?shekhar|vishal\s+dadlani|shekhar\s+ravjiani|salim[\s\-]?sulaiman|'
+    r'shankar\s+mahadevan|amit\s+trivedi|ajay[\s\-]?atul|sonu\s+nigam|neha\s+kakkar|'
+    r'badshah|diljit\s+dosanjh|karan\s+aujla|ap\s+dhillon|shubh|sidhu\s+moose\s+wala|'
+    r'kumaar|irshad\s+kamil|manoj\s+muntashir|jubin\s+nautiyal|darshan\s+raval|'
+    r'armaan\s+malik|sunidhi\s+chauhan|kumar\s+sanu|udit\s+narayan|alka\s+yagnik|'
+    r'mohit\s+chauhan|rahat\s+fateh|atif\s+aslam|sushin\s+shyam|santhosh\s+narayanan|'
+    r'gv\s+prakash|m\.?\s*m\.?\s*keerava?ni|sai\s+abhyankkar|ram\s+miriyala|'
+    r'anurag\s+kulkarni|mangli|kaala\s+bhairava|ramajogayya|chandrabose|sirivennela|'
+    r'seedhe\s+maut|krsna|kr\$na|nazar\s+lagi|tu\s+mil\s+jaaye|casa\s+tupka)\b',
+    caseSensitive: false,
+  );
+
+  /// Strict Global English verification: rejects regional languages, Indic scripts,
+  /// Indian composers/labels, and `(From "...")` film soundtracks.
+  static bool isPureGlobalEnglishTrack(
+    SongModel s, {
+    bool allowUnknownWestern = false,
+  }) {
+    final inferred = inferSongLanguage(s);
+    if (indianRegionalLanguages.contains(inferred) ||
+        (inferred != 'unknown' && inferred != 'english')) {
+      return false;
+    }
+    final meta = '${s.title} ${s.artist} ${s.album}';
+    if (indicScriptRegex.hasMatch(meta)) return false;
+    if (indianMusicEntityRegex.hasMatch(meta)) return false;
+    if (regionalChartTitleRegex.hasMatch(meta)) return false;
+    if (RegExp(r'\bfrom\s+"[^"]+"\b', caseSensitive: false).hasMatch(s.title)) {
+      return false;
+    }
+    if (!allowUnknownWestern && inferred != 'english') {
+      return false;
+    }
+    return true;
+  }
+
+  /// Strict language boundary gate used across Moods, Made-For-You Crossovers,
+  /// Categories, and City Charts.
+  ///
+  /// - If [song]'s own metadata resolves a concrete language (`lang != 'unknown'`),
+  ///   [allowedLanguages] MUST contain `lang` (never overridden by [trustedChartLanguage]).
+  /// - If [song] resolves `'unknown'`, it is admitted ONLY when [trustedChartLanguage]
+  ///   is present inside [allowedLanguages] AND has zero conflicting language cues.
+  static bool matchesStrictLanguage(
+    SongModel song, {
+    required Set<String> allowedLanguages,
+    String? trustedChartLanguage,
+  }) {
+    final normalizedAllowed = allowedLanguages
+        .map(
+          (l) => l.trim().toLowerCase() == 'global'
+              ? 'english'
+              : l.trim().toLowerCase(),
+        )
+        .where((l) => l.isNotEmpty)
+        .toSet();
+    if (normalizedAllowed.isEmpty || normalizedAllowed.contains('all')) {
+      return true;
+    }
+
+    final inferred = inferSongLanguage(song);
+    if (inferred != 'unknown') {
+      if (!normalizedAllowed.contains(inferred)) return false;
+      if (inferred == 'english') {
+        return isPureGlobalEnglishTrack(song, allowUnknownWestern: true);
+      }
+      return true;
+    }
+
+    final trusted = trustedChartLanguage?.trim().toLowerCase();
+    final mappedTrusted = trusted == 'global' ? 'english' : trusted;
+    if (mappedTrusted != null && normalizedAllowed.contains(mappedTrusted)) {
+      if (mappedTrusted == 'english') {
+        return isPureGlobalEnglishTrack(song, allowUnknownWestern: true);
+      }
+      // Reject tracks carrying foreign CJK/Cyrillic/Indic mismatch scripts
+      final meta = '${song.title} ${song.artist} ${song.album}';
+      if (indianRegionalLanguages.contains(mappedTrusted)) {
+        return true;
+      }
+      return !indicScriptRegex.hasMatch(meta) &&
+          !indianMusicEntityRegex.hasMatch(meta);
+    }
+    return false;
   }
 
   static bool _hasWord(String text, String phrase) {

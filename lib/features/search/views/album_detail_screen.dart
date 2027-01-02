@@ -496,95 +496,105 @@ class _AlbumDetailView extends StatelessWidget {
     int trackIndex,
     List<SongModel> allTracks,
   ) {
-    final playerVm = context.watch<AudioPlayerViewModel>();
-    final isCurrent = playerVm.currentSong?.id == song.id;
+    return Builder(
+      builder: (context) {
+        final isCurrent = context.select<AudioPlayerViewModel, bool>(
+          (vm) => vm.currentSong?.id == song.id,
+        );
 
-    return InkWell(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        playerVm.playFromQueue(allTracks, initialIndex: trackIndex - 1);
-      },
-      borderRadius: context.radius.asBorderRadiusMd,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          vertical: context.spacing.sm,
-          horizontal: context.spacing.xs,
-        ),
-        child: Row(
-          children: [
-            // Track Number or Active Wave
-            SizedBox(
-              width: context.spacing.lg,
-              child: isCurrent
-                  ? Icon(
-                      Icons.volume_up_rounded,
-                      color: context.colors.textPrimary,
-                      size: context.sizes.iconSm,
-                    )
-                  : Text(
-                      '$trackIndex',
-                      textAlign: TextAlign.center,
-                      style: context.typography.bodyMedium.copyWith(
-                        color: context.colors.textSecondary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+        return InkWell(
+          onTap: () {
+            HapticFeedback.lightImpact();
+            context.read<AudioPlayerViewModel>().playFromQueue(
+              allTracks,
+              initialIndex: trackIndex - 1,
+            );
+          },
+          borderRadius: context.radius.asBorderRadiusMd,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              vertical: context.spacing.sm,
+              horizontal: context.spacing.xs,
             ),
-            SizedBox(width: context.spacing.sm),
-            // Song Title & Artist
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    song.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.typography.titleMedium.copyWith(
-                      color: isCurrent
-                          ? context.colors.textPrimary
-                          : context.colors.textPrimary,
-                      fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w600,
-                    ),
-                  ),
-                  SizedBox(height: context.spacing.xxs),
-                  Text(
-                    song.artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.typography.bodyMedium.copyWith(
-                      color: context.colors.textSecondary,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // Duration
-            if (song.duration > Duration.zero) ...[
-              Text(
-                _formatDuration(song.duration),
-                style: context.typography.captionMuted.copyWith(
-                  color: context.colors.textSecondary,
+            child: Row(
+              children: [
+                // Track Number or Active Wave
+                SizedBox(
+                  width: context.spacing.lg,
+                  child: isCurrent
+                      ? Icon(
+                          Icons.volume_up_rounded,
+                          color: context.colors.textPrimary,
+                          size: context.sizes.iconSm,
+                        )
+                      : Text(
+                          '$trackIndex',
+                          textAlign: TextAlign.center,
+                          style: context.typography.bodyMedium.copyWith(
+                            color: context.colors.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ),
-              ),
-              SizedBox(width: context.spacing.xs),
-            ],
-            // More options
-            IconButton(
-              icon: Icon(
-                Icons.more_vert_rounded,
-                color: context.colors.textSecondary,
-                size: context.sizes.iconSm,
-              ),
-              onPressed: () {
-                HapticFeedback.lightImpact();
-                SongOptionsBottomSheet.show(context, song);
-              },
+                SizedBox(width: context.spacing.sm),
+                // Song Title & Artist
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        song.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.typography.titleMedium.copyWith(
+                          color: isCurrent
+                              ? context.colors.textPrimary
+                              : context.colors.textPrimary,
+                          fontWeight: isCurrent
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                        ),
+                      ),
+                      SizedBox(height: context.spacing.xxs),
+                      Text(
+                        song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.typography.bodyMedium.copyWith(
+                          color: context.colors.textSecondary,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Duration
+                if (song.duration > Duration.zero) ...[
+                  Text(
+                    _formatDuration(song.duration),
+                    style: context.typography.captionMuted.copyWith(
+                      color: context.colors.textSecondary,
+                    ),
+                  ),
+                  SizedBox(width: context.spacing.xs),
+                ],
+                // More options
+                IconButton(
+                  icon: Icon(
+                    Icons.more_vert_rounded,
+                    color: context.colors.textSecondary,
+                    size: context.sizes.iconSm,
+                  ),
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    SongOptionsBottomSheet.show(context, song);
+                  },
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 

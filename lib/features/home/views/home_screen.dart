@@ -165,9 +165,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final homeVm = context.watch<HomeViewModel>();
-    final audioPlayerVm = context.watch<AudioPlayerViewModel>();
-    final currentSong = audioPlayerVm.currentSong;
-    final isPlaying = audioPlayerVm.isPlaying;
+    final currentSong = context.select<AudioPlayerViewModel, SongModel?>(
+      (vm) => vm.currentSong,
+    );
+    final isPlaying = context.select<AudioPlayerViewModel, bool>(
+      (vm) => vm.isPlaying,
+    );
     final hasActivePlayback = currentSong != null;
     final isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 50;
     final isDockVisible = _isNavVisible && !isKeyboardOpen;
@@ -832,6 +835,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 Image.network(
                   heroSong.thumbnailUrl,
                   fit: BoxFit.cover,
+                  cacheWidth: 720,
+                  cacheHeight: 720,
+                  filterQuality: FilterQuality.medium,
                   errorBuilder: (_, _, _) =>
                       Container(color: context.colors.cardDarkSurface),
                 ),

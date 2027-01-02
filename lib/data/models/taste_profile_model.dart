@@ -81,6 +81,30 @@ class TasteProfile {
       likedArtists.isEmpty &&
       preferredVibes.isEmpty;
 
+  TasteProfile copyWith({
+    String? cityId,
+    List<String>? languages,
+    List<String>? lovedGenres,
+    List<String>? likedGenres,
+    List<String>? dislikedGenres,
+    List<String>? lovedArtists,
+    List<String>? likedArtists,
+    List<String>? preferredVibes,
+    int? completedAtMs,
+  }) {
+    return TasteProfile(
+      cityId: cityId ?? this.cityId,
+      languages: languages ?? this.languages,
+      lovedGenres: lovedGenres ?? this.lovedGenres,
+      likedGenres: likedGenres ?? this.likedGenres,
+      dislikedGenres: dislikedGenres ?? this.dislikedGenres,
+      lovedArtists: lovedArtists ?? this.lovedArtists,
+      likedArtists: likedArtists ?? this.likedArtists,
+      preferredVibes: preferredVibes ?? this.preferredVibes,
+      completedAtMs: completedAtMs ?? this.completedAtMs,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
     'cityId': cityId,
     'languages': languages,

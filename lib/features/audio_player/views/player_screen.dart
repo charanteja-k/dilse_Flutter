@@ -179,7 +179,45 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final player = context.watch<AudioPlayerViewModel>();
+    // Select only structural playback state (never raw position ticks) so steady
+    // playback does not rebuild artwork, PageView, or palette gradients 5x/sec.
+    context.select<
+      AudioPlayerViewModel,
+      ({
+        String? songId,
+        int index,
+        int queueLen,
+        bool isPlaying,
+        bool isBuffering,
+        ArtworkStyle artworkStyle,
+        ScrubberStyle scrubberStyle,
+        bool isLiveRadio,
+        RepeatMode repeatMode,
+        bool isShuffled,
+        int likedCount,
+        bool isLoadingLyrics,
+        int? lyricsLen,
+        QueueMode queueMode,
+      })
+    >(
+      (vm) => (
+        songId: vm.currentSong?.id,
+        index: vm.currentIndex,
+        queueLen: vm.queue.length,
+        isPlaying: vm.isPlaying,
+        isBuffering: vm.isBuffering,
+        artworkStyle: vm.artworkStyle,
+        scrubberStyle: vm.scrubberStyle,
+        isLiveRadio: vm.isLiveRadioMode,
+        repeatMode: vm.repeatMode,
+        isShuffled: vm.isShuffled,
+        likedCount: vm.likedSongIds.length,
+        isLoadingLyrics: vm.isLoadingLyrics,
+        lyricsLen: (vm.currentLyricsSynced ?? vm.currentLyricsPlain)?.length,
+        queueMode: vm.queueMode,
+      ),
+    );
+    final player = context.read<AudioPlayerViewModel>();
     final currentSong = player.currentSong;
     final queue = player.queue.isNotEmpty
         ? player.queue
@@ -555,6 +593,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                                             .thumbnailUrl,
                                                                         fit: BoxFit
                                                                             .cover,
+                                                                        cacheWidth:
+                                                                            800,
+                                                                        cacheHeight:
+                                                                            800,
                                                                         errorBuilder:
                                                                             (
                                                                               context,
@@ -881,18 +923,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       padding: EdgeInsets.symmetric(
                         horizontal: context.spacing.lg,
                       ),
-                      child: WaveformScrubber(
-                        position: player.position,
-                        duration: player.duration > Duration.zero
-                            ? player.duration
-                            : shownSong.duration,
-                        songId: shownSong.id,
-                        style: player.scrubberStyle,
-                        isLiveRadio: player.isLiveRadioMode,
-                        onSeek: (newPos) {
-                          context.read<AudioPlayerViewModel>().seek(newPos);
-                        },
-                      ),
+                      child: _IsolatedPlayerScrubber(shownSong: shownSong),
                     ),
 
                     SizedBox(height: context.spacing.sm),
@@ -1111,6 +1142,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
           size: context.sizes.playerHeroPlayIconSize,
         ),
       ),
+    );
+  }
+}
+
+class _IsolatedPlayerScrubber extends StatelessWidget {
+  final SongModel shownSong;
+
+  const _IsolatedPlayerScrubber({required this.shownSong});
+
+  @override
+  Widget build(BuildContext context) {
+    final slice = context
+        .select<
+          AudioPlayerViewModel,
+          ({Duration pos, Duration dur, ScrubberStyle style, bool isLiveRadio})
+        >(
+          (vm) => (
+            pos: vm.position,
+            dur: vm.duration,
+            style: vm.scrubberStyle,
+            isLiveRadio: vm.isLiveRadioMode,
+          ),
+        );
+
+    return WaveformScrubber(
+      position: slice.pos,
+      duration: slice.dur > Duration.zero ? slice.dur : shownSong.duration,
+      songId: shownSong.id,
+      style: slice.style,
+      isLiveRadio: slice.isLiveRadio,
+      onSeek: (newPos) {
+        context.read<AudioPlayerViewModel>().seek(newPos);
+      },
     );
   }
 }

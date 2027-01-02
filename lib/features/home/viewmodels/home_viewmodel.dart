@@ -21,13 +21,13 @@ import '../../../data/models/song_play_stats_model.dart';
 import '../../../data/models/taste_profile_model.dart';
 import '../../../data/repositories/audio_repository.dart';
 import '../../../data/repositories/home_catalog_repository.dart';
-import '../../../data/repositories/home_catalog_repository_impl.dart';
 import '../../albums/data/services/album_artwork_resolver.dart';
 import '../../artists/data/services/artist_image_resolver.dart';
 import '../../artists/data/services/artist_personalization_service.dart';
 import '../../search/data/datasources/curated_artists_catalog.dart';
 import '../domain/listening_insights.dart';
 import '../domain/made_for_you_crossover_engine.dart';
+import '../domain/mood_discovery_engine.dart';
 
 /// Pure immutable city option mapping a user-selectable music city to its
 /// emblem landmark tag and primary/secondary language profile.
@@ -140,6 +140,7 @@ class HomeViewModel extends ChangeNotifier {
   final ArtistPersonalizationService? artistPersonalizationService;
   final AlbumArtworkResolver? albumArtworkResolver;
   final MadeForYouCrossoverEngine crossoverEngine;
+  final MoodDiscoveryEngine moodDiscoveryEngine = const MoodDiscoveryEngine();
   final TrackSquareArtUpgrader _squareArtUpgrader = TrackSquareArtUpgrader();
 
   int _selectedMoodIndex = 0;
@@ -1715,7 +1716,7 @@ class HomeViewModel extends ChangeNotifier {
     return _levenshteinSimilarity(keyA, keyB) >= 0.85;
   }
 
-  static bool _isPreferredRelease(SongModel candidate, SongModel existing) {
+  static bool isPreferredRelease(SongModel candidate, SongModel existing) {
     final candClutter = _clutterRegex.hasMatch(candidate.title);
     final existClutter = _clutterRegex.hasMatch(existing.title);
     if (!candClutter && existClutter) return true;
@@ -2354,6 +2355,13 @@ class HomeViewModel extends ChangeNotifier {
         final song = raw.copyWith(
           thumbnailUrl: upgradeThumbnailUrl(raw.thumbnailUrl),
         );
+        if (!QueueCalibrator.matchesStrictLanguage(
+          song,
+          allowedLanguages: {batchLang},
+          trustedChartLanguage: batchLang,
+        )) {
+          continue;
+        }
         if (batchLang == 'english' || batchLang == 'global') {
           globalPool.add(song);
         } else {
@@ -2725,19 +2733,16 @@ class HomeViewModel extends ChangeNotifier {
   Future<void> _refreshTopCharts({required int epoch}) async {
     try {
       final topArtists = _rankTopArtists(_cachedStats, _cachedLikedSongs);
-      final isColdOrSparse = topArtists.length < 3;
 
       final chartsFuture = _fetchRegionalTopCharts(
         languages: _preferredLanguages,
         stats: _cachedStats,
         likedSongs: _cachedLikedSongs,
       );
-      final albumsFuture = isColdOrSparse
-          ? _fetchRegionalAlbums(
-              languages: _preferredLanguages,
-              topArtists: topArtists,
-            )
-          : Future.value(_mightLikeAlbums);
+      final albumsFuture = _fetchRegionalAlbums(
+        languages: _preferredLanguages,
+        topArtists: topArtists,
+      );
 
       final results = await Future.wait([
         chartsFuture,
@@ -2749,23 +2754,21 @@ class HomeViewModel extends ChangeNotifier {
       final albums = results[1] as List<AlbumModel>;
 
       _topChartsIndia = charts;
-      if (isColdOrSparse) {
-        _mightLikeAlbums = albums;
-        final warmArtists =
-            (topArtists.isNotEmpty && homeCatalogRepository != null)
-            ? await homeCatalogRepository!
-                  .fetchArtistProfiles(topArtists, limit: 8)
-                  .catchError((_) => const <ArtistModel>[])
-            : const <ArtistModel>[];
-        if (_isDisposed || epoch != _loadEpoch) return;
-        _frequentArtists = await _resolveRegionalArtists(
-          topArtists: topArtists,
-          warmArtists: warmArtists,
-          charts: charts,
-          albums: albums,
-        );
-        if (_isDisposed || epoch != _loadEpoch) return;
-      }
+      _mightLikeAlbums = albums;
+      final warmArtists =
+          (topArtists.isNotEmpty && homeCatalogRepository != null)
+          ? await homeCatalogRepository!
+                .fetchArtistProfiles(topArtists, limit: 8)
+                .catchError((_) => const <ArtistModel>[])
+          : const <ArtistModel>[];
+      if (_isDisposed || epoch != _loadEpoch) return;
+      _frequentArtists = await _resolveRegionalArtists(
+        topArtists: topArtists,
+        warmArtists: warmArtists,
+        charts: charts,
+        albums: albums,
+      );
+      if (_isDisposed || epoch != _loadEpoch) return;
 
       final chartTileIdx = _quickAccessItems.indexWhere(
         (item) => item.id == 'top_charts_india',
@@ -2781,20 +2784,28 @@ class HomeViewModel extends ChangeNotifier {
         );
       }
 
-      // Refresh cold-start Daily Mix & Hero fallback when user switches city/languages
-      if (_cachedStats.isEmpty && charts.isNotEmpty) {
+      // Refresh Daily Mix, Hero fallback & Made For You crossovers to stay 100% in sync with selected city/languages
+      if (charts.isNotEmpty) {
         final primary = _preferredLanguages.isNotEmpty
             ? _preferredLanguages.first
             : 'english';
         final dailyTileIdx = _quickAccessItems.indexWhere(
           (item) => item.id == 'daily_mix_1',
         );
-        if (dailyTileIdx != -1) {
+        if (dailyTileIdx != -1 && _cachedStats.isEmpty) {
           final recs = await audioRepository
               .getRecommendations(query: '$primary hits', limit: 20)
               .catchError((_) => const <SongModel>[]);
           if (_isDisposed || epoch != _loadEpoch) return;
-          final effective = recs.isNotEmpty ? recs : charts;
+          final filteredRecs = recs
+              .where(
+                (s) => QueueCalibrator.matchesStrictLanguage(
+                  s,
+                  allowedLanguages: _preferredLanguages.toSet(),
+                ),
+              )
+              .toList();
+          final effective = filteredRecs.isNotEmpty ? filteredRecs : charts;
           _quickAccessItems[dailyTileIdx] = QuickAccessItem(
             id: 'daily_mix_1',
             title: 'Daily Mix',
@@ -2810,13 +2821,27 @@ class HomeViewModel extends ChangeNotifier {
           }
         }
       }
+
+      if (MadeForYouCrossoverEngine.isEligibleForUser(
+        tasteProfile: _tasteProfile,
+        stats: _cachedStats,
+        likedSongs: _cachedLikedSongs,
+      )) {
+        unawaited(
+          refreshMadeForYouCrossovers(
+            stats: _cachedStats,
+            likedSongs: _cachedLikedSongs,
+            activeLanguages: _preferredLanguages,
+          ),
+        );
+      }
       _safeNotify();
       unawaited(_enrichTopChartsArtworkInBackground(epoch: epoch));
     } catch (_) {}
   }
 
-  /// Selects a listener city, persists it cleanly with zero permissions,
-  /// and refreshes all regional Home & Mood recommendations for that city.
+  /// Selects a listener city, persists both city and synced [TasteProfile],
+  /// resets mood language filter to match the city, and refreshes every shelf.
   Future<void> selectCity(String cityId) async {
     final norm = cityId.trim().toLowerCase();
     final match = availableCities.where((c) => c.id == norm).toList();
@@ -2824,10 +2849,20 @@ class HomeViewModel extends ChangeNotifier {
 
     final city = match.first;
     _selectedCityId = city.id;
+    _selectedMoodLanguage = 'all';
+    _tasteProfile = _tasteProfile.copyWith(
+      cityId: city.id,
+      languages: city.languages,
+    );
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(preferredCityPrefKey, city.id);
+      await prefs.setString(tasteProfilePrefKey, _tasteProfile.encode());
     } catch (_) {}
+
+    if (artistPersonalizationService != null) {
+      await artistPersonalizationService!.syncFromTasteProfile(_tasteProfile);
+    }
 
     await setPreferredLanguages(city.languages);
   }
@@ -2931,62 +2966,6 @@ class HomeViewModel extends ChangeNotifier {
   String _vibeCacheKey(int index, List<String> langs) =>
       '${index}_${_selectedMoodLanguage}_${langs.join(',')}';
 
-  List<SongModel> _selectCollabSeedsForMood({
-    required MoodCategory mood,
-    required List<SongModel> likedSongs,
-    required List<SongPlayStatsModel> stats,
-    required List<String> activeLangs,
-  }) {
-    final pool = <SongModel>[
-      ...likedSongs,
-      for (final st in stats)
-        if (st.affinityScore > 0)
-          SongModel(
-            id: st.songId,
-            title: st.title,
-            artist: st.artist,
-            album: st.album,
-            thumbnailUrl: st.thumbnailUrl,
-            streamUrl: '',
-            duration: Duration.zero,
-          ),
-    ];
-    if (pool.isEmpty) return const [];
-
-    final dedup = <SongModel>[];
-    final seen = <String>{};
-    for (final s in pool) {
-      final key = canonicalDedupKey(s.title);
-      if (s.id.isEmpty || key.isEmpty || !seen.add(key)) continue;
-      dedup.add(s);
-    }
-
-    final scored = dedup.map((s) {
-      final lang = QueueCalibrator.inferSongLanguage(s);
-      final langBoost = activeLangs.contains(lang) ? 2.0 : 0.0;
-      return (song: s, lang: lang, fit: mood.scoreAcousticFit(s) + langBoost);
-    }).toList()..sort((a, b) => b.fit.compareTo(a.fit));
-
-    final chosen = <SongModel>[];
-    final usedLangs = <String>{};
-    for (final item in scored) {
-      if (chosen.isEmpty || !usedLangs.contains(item.lang)) {
-        chosen.add(item.song);
-        usedLangs.add(item.lang);
-        if (chosen.length >= 2) break;
-      }
-    }
-    if (chosen.length < 2 && scored.length > 1) {
-      for (final item in scored) {
-        if (!chosen.any((c) => c.id == item.song.id)) {
-          chosen.add(item.song);
-          if (chosen.length >= 2) break;
-        }
-      }
-    }
-    return chosen;
-  }
-
   Future<void> selectMood(int index) async {
     if (index < 0 || index >= moodCategories.length) return;
     if (_selectedMoodIndex == index) return;
@@ -3028,7 +3007,6 @@ class HomeViewModel extends ChangeNotifier {
     _safeNotify();
 
     try {
-      // Ensure local taste signals are available even if selectMood is called before loadHomeFeed.
       var stats = _cachedStats;
       var likedSongs = _cachedLikedSongs;
       if (stats.isEmpty && likedSongs.isEmpty) {
@@ -3076,228 +3054,24 @@ class HomeViewModel extends ChangeNotifier {
         return;
       }
 
-      final activeLangs = effectiveLangs;
-      final activeGenres = [
-        ..._tasteProfile.lovedGenres,
-        ..._tasteProfile.likedGenres,
-      ];
-      final genreKeyword = _moodAlignedGenrePhrase(mood, activeGenres);
-
-      final collabSeeds = _selectCollabSeedsForMood(
+      final resolved = await moodDiscoveryEngine.resolveMood(
         mood: mood,
-        likedSongs: likedSongs,
+        moodIndex: index,
+        selectedMoodLanguage: _selectedMoodLanguage,
+        activeLangs: effectiveLangs,
+        tasteProfile: _tasteProfile,
         stats: stats,
-        activeLangs: activeLangs,
+        likedSongs: likedSongs,
+        audioRepository: audioRepository,
+        homeCatalogRepository: homeCatalogRepository,
+        assignedMoodTrackIds: _assignedMoodTrackIds,
+        assignedMoodAlbumIds: _assignedMoodAlbumIds,
+        fallbackAlbums: _mightLikeAlbums,
       );
-
-      final taggedFutures =
-          <Future<({String lang, String origin, List<SongModel> songs})>>[];
-
-      // Stage B Sources per active language: /jio/trending + /jio/charts + Deezer Genre Charts + Acoustic-Intent Editorial Discovery
-      for (var lIdx = 0; lIdx < activeLangs.length; lIdx++) {
-        final lang = activeLangs[lIdx];
-        final editorialQueries = mood.editorialQueriesFor(lang);
-        final queryCap = lIdx == 0 ? 2 : 1;
-
-        taggedFutures.add(
-          audioRepository
-              .getRecommendations(
-                query: lang,
-                limit: activeLangs.length > 1 ? 10 : 15,
-              )
-              .catchError((_) => const <SongModel>[])
-              .then((songs) => (lang: lang, origin: 'rec', songs: songs)),
-        );
-
-        if (homeCatalogRepository != null) {
-          taggedFutures.add(
-            homeCatalogRepository!
-                .fetchTopChartSongs(
-                  language: lang,
-                  limit: activeLangs.length > 1 ? 12 : 18,
-                )
-                .catchError((_) => const <SongModel>[])
-                .then((songs) => (lang: lang, origin: 'chart', songs: songs)),
-          );
-          if (homeCatalogRepository is HomeCatalogRepositoryImpl) {
-            taggedFutures.add(
-              (homeCatalogRepository as HomeCatalogRepositoryImpl)
-                  .fetchMoodGenreChartTracks(
-                    mood: mood,
-                    language: lang,
-                    limit: 15,
-                  )
-                  .catchError((_) => const <SongModel>[])
-                  .then(
-                    (songs) => (lang: lang, origin: 'editorial', songs: songs),
-                  ),
-            );
-          }
-        }
-
-        for (final q in editorialQueries.take(queryCap)) {
-          taggedFutures.add(
-            audioRepository
-                .searchSongs(q, limit: lIdx == 0 ? 18 : 14)
-                .catchError((_) => const <SongModel>[])
-                .then(
-                  (songs) => (lang: lang, origin: 'editorial', songs: songs),
-                ),
-          );
-        }
-
-        if (genreKeyword.isNotEmpty && lIdx < 2) {
-          taggedFutures.add(
-            audioRepository
-                .searchSongs('$lang $genreKeyword', limit: 12)
-                .catchError((_) => const <SongModel>[])
-                .then(
-                  (songs) => (lang: lang, origin: 'editorial', songs: songs),
-                ),
-          );
-        }
-      }
-
-      // Stage B Source 3: Up to 2 Mood-Matched Collaborative Automix Seeds (/ytm/radio)
-      for (final seed in collabSeeds) {
-        final seedLang = QueueCalibrator.inferSongLanguage(seed);
-        final hintLang = seedLang != 'unknown' ? seedLang : activeLangs.first;
-        taggedFutures.add(
-          audioRepository
-              .generateAlgorithmicQueue(seedSong: seed, limit: 20)
-              .catchError((_) => const <SongModel>[])
-              .then(
-                (songs) => (lang: hintLang, origin: 'collab', songs: songs),
-              ),
-        );
-      }
-
-      final results = await Future.wait(taggedFutures);
       if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
 
-      final editorialSongIds = <String>{};
-      final collabSongIds = <String>{};
-      final langHints = <String, String>{};
-      final deduped = <SongModel>[];
-
-      for (final res in results) {
-        for (final rawSong in res.songs) {
-          if (res.origin == 'editorial') editorialSongIds.add(rawSong.id);
-          if (res.origin == 'collab') collabSongIds.add(rawSong.id);
-
-          final song = rawSong.copyWith(
-            thumbnailUrl: upgradeThumbnailUrl(rawSong.thumbnailUrl),
-          );
-          if (!isCleanMoodSong(song)) continue;
-          if (!MoodCategory.isCleanMoodAlbumTitle(song.album) &&
-              song.album.trim().isNotEmpty) {
-            continue;
-          }
-          final secs = song.duration.inSeconds;
-          if (secs > 0 &&
-              (secs < mood.minDurationSec || secs > mood.maxDurationSec)) {
-            continue;
-          }
-
-          var merged = false;
-          for (var i = 0; i < deduped.length; i++) {
-            if (SongIdentity.isSameSong(song, deduped[i]) ||
-                areDuplicateSongs(song, deduped[i])) {
-              if (_isPreferredRelease(song, deduped[i])) {
-                deduped[i] = song;
-                final inf = QueueCalibrator.inferSongLanguage(song);
-                langHints[song.id] = inf != 'unknown' ? inf : res.lang;
-              }
-              merged = true;
-              break;
-            }
-          }
-          if (!merged) {
-            deduped.add(song);
-            final inf = QueueCalibrator.inferSongLanguage(song);
-            langHints[song.id] = inf != 'unknown' ? inf : res.lang;
-          }
-        }
-      }
-
-      // Stage C Scoring: TasteMatrixScorer + Mood Acoustic-Intent + Literal-Trap Penalty
-      final scorer = TasteMatrixScorer(
-        stats: stats,
-        likedSongs: likedSongs,
-        tasteProfile: _tasteProfile,
-      );
-      final otherMoodKeys = <String>{};
-      _assignedMoodTrackIds.forEach((moodIdx, keys) {
-        if (moodIdx != index) {
-          otherMoodKeys.addAll(keys);
-        }
-      });
-
-      bool isAssignedToOtherMood(SongModel song) {
-        if (otherMoodKeys.contains(song.id)) return true;
-        final tk = canonicalDedupKey(song.title);
-        return tk.isNotEmpty && otherMoodKeys.contains('t:$tk');
-      }
-
-      final scoredAll = deduped.asMap().entries.map((entry) {
-        final song = entry.value;
-        final posWeight = math.max(0.0, (30 - entry.key) / 30.0) * 1.5;
-        final lang =
-            langHints[song.id] ?? QueueCalibrator.inferSongLanguage(song);
-        var baseScore = posWeight;
-
-        if (activeLangs.contains(lang)) {
-          baseScore += 3.5;
-        } else if (lang != 'unknown') {
-          baseScore -= _selectedMoodLanguage != 'all' ? 8.0 : 4.0;
-        }
-        if (editorialSongIds.contains(song.id)) baseScore += 2.5;
-        if (collabSongIds.contains(song.id)) baseScore += 2.0;
-        if (song.source == 'jiosaavn') baseScore += 1.5;
-        baseScore += mood.scoreAcousticFit(song);
-
-        return (
-          song: song,
-          inOtherMood: isAssignedToOtherMood(song),
-          score: scorer.scoreCandidate(song, baseScore: baseScore),
-        );
-      }).toList()..sort((a, b) => b.score.compareTo(a.score));
-
-      // Stage C Cross-Mood Mutual Exclusion: strictly < 15% overlap across Chill/Focus/Workout/Night/Party
-      const totalCap = 30;
-      final freshSongs = scoredAll
-          .where((e) => !e.inOtherMood)
-          .map((e) => e.song)
-          .toList();
-      final sharedSongs = scoredAll
-          .where((e) => e.inOtherMood)
-          .map((e) => e.song)
-          .toList();
-
-      final List<SongModel> preBalanced;
-      if (freshSongs.length >= totalCap) {
-        preBalanced = freshSongs;
-      } else if (freshSongs.isNotEmpty) {
-        final maxAllowedShared = (freshSongs.length * 14) ~/ 86;
-        preBalanced = [
-          ...freshSongs,
-          ...sharedSongs.take(
-            math.min(maxAllowedShared, totalCap - freshSongs.length),
-          ),
-        ];
-      } else {
-        preBalanced = sharedSongs.take(totalCap).toList();
-      }
-
-      final curated = interleaveBalancedCandidates(
-        scoredCandidates: preBalanced,
-        activeLanguages: activeLangs,
-        activeGenres: activeGenres,
-        trackLanguageHints: langHints,
-        limit: totalCap,
-        maxPerWindow: 2,
-        windowSize: 4,
-      );
+      final curated = resolved.songs;
+      final moodAlbums = resolved.albums;
 
       final assignedSet = <String>{};
       for (final s in curated) {
@@ -3306,129 +3080,6 @@ class HomeViewModel extends ChangeNotifier {
         if (tk.isNotEmpty) assignedSet.add('t:$tk');
       }
       _assignedMoodTrackIds[index] = assignedSet;
-
-      // Build distinct, mood-aligned Albums (never copying _mightLikeAlbums across moods)
-      final moodAlbumFutures =
-          <Future<({String lang, List<AlbumModel> albums})>>[];
-      for (final lang in activeLangs) {
-        if (homeCatalogRepository is HomeCatalogRepositoryImpl) {
-          moodAlbumFutures.add(
-            (homeCatalogRepository as HomeCatalogRepositoryImpl)
-                .fetchMoodAlbums(mood: mood, language: lang, limit: 8)
-                .catchError((_) => const <AlbumModel>[])
-                .then((albs) => (lang: lang, albums: albs)),
-          );
-        }
-        final albumQueries = mood.albumQueriesFor(lang);
-        if (albumQueries.isNotEmpty) {
-          moodAlbumFutures.add(
-            audioRepository
-                .searchAlbums(albumQueries.first, limit: 6)
-                .catchError((_) => const <AlbumModel>[])
-                .then((albs) => (lang: lang, albums: albs)),
-          );
-        }
-      }
-
-      // Source C: Derive studio LPs organically from curated tracks matching this mood
-      final trackAlbumQueries = <({String lang, String query})>[];
-      final seenTrackAlbs = <String>{};
-      for (final track in curated) {
-        final rawAlb = track.album.trim();
-        final rawArt = track.artist
-            .split(RegExp(r'[,&]|feat\.?|ft\.', caseSensitive: false))
-            .first
-            .trim();
-        if (rawAlb.isEmpty ||
-            rawAlb.toLowerCase() == 'dilse' ||
-            !MoodCategory.isCleanMoodAlbumTitle(rawAlb)) {
-          continue;
-        }
-        final k = canonicalDedupKey(rawAlb);
-        if (k.isEmpty || !seenTrackAlbs.add(k)) continue;
-        final tLang =
-            langHints[track.id] ?? QueueCalibrator.inferSongLanguage(track);
-        trackAlbumQueries.add((
-          lang: tLang != 'unknown' ? tLang : activeLangs.first,
-          query: '$rawAlb $rawArt'.trim(),
-        ));
-        if (trackAlbumQueries.length >= 3) break;
-      }
-      for (final tq in trackAlbumQueries) {
-        moodAlbumFutures.add(
-          audioRepository
-              .searchAlbums(tq.query, limit: 3)
-              .catchError((_) => const <AlbumModel>[])
-              .then((albs) => (lang: tq.lang, albums: albs)),
-        );
-      }
-
-      final albumResults = await Future.wait(moodAlbumFutures);
-      if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
-
-      final otherMoodAlbumKeys = <String>{};
-      _assignedMoodAlbumIds.forEach((moodIdx, keys) {
-        if (moodIdx != index) otherMoodAlbumKeys.addAll(keys);
-      });
-
-      final moodAlbumsByLang = <String, List<AlbumModel>>{
-        for (final l in activeLangs) l: <AlbumModel>[],
-      };
-      final fallbackSharedByLang = <String, List<AlbumModel>>{
-        for (final l in activeLangs) l: <AlbumModel>[],
-      };
-      final seenMoodAlbumKeys = <String>{};
-      for (final batch in albumResults) {
-        final targetLang = moodAlbumsByLang.containsKey(batch.lang)
-            ? batch.lang
-            : activeLangs.first;
-        for (final alb in batch.albums) {
-          if (!MoodCategory.isCleanMoodAlbumTitle(alb.title)) continue;
-          if ((targetLang == 'english' || targetLang == 'global') &&
-              !HomeCatalogRepositoryImpl.isPureEnglishAlbum(alb)) {
-            continue;
-          }
-          final ak = canonicalDedupKey(alb.title);
-          if (ak.isEmpty || !seenMoodAlbumKeys.add(ak)) continue;
-          final normalizedAlb = alb.copyWith(
-            thumbnailUrl: upgradeThumbnailUrl(alb.thumbnailUrl),
-          );
-          if (otherMoodAlbumKeys.contains(ak) ||
-              otherMoodAlbumKeys.contains(normalizedAlb.id)) {
-            fallbackSharedByLang[targetLang]!.add(normalizedAlb);
-          } else {
-            moodAlbumsByLang[targetLang]!.add(normalizedAlb);
-          }
-        }
-      }
-
-      var moodAlbums = interleaveBalancedAlbums(
-        albumsByLanguage: moodAlbumsByLang,
-        activeLanguages: activeLangs,
-        cap: 8,
-      );
-      if (moodAlbums.isEmpty) {
-        moodAlbums = _mightLikeAlbums
-            .where((a) {
-              if (!MoodCategory.isCleanMoodAlbumTitle(a.title)) return false;
-              final ak = canonicalDedupKey(a.title);
-              if (otherMoodAlbumKeys.contains(ak) ||
-                  otherMoodAlbumKeys.contains(a.id)) {
-                return false;
-              }
-              return a.language.trim().isEmpty ||
-                  activeLangs.contains(a.language.trim().toLowerCase());
-            })
-            .take(6)
-            .toList();
-      }
-      if (moodAlbums.isEmpty) {
-        moodAlbums = interleaveBalancedAlbums(
-          albumsByLanguage: fallbackSharedByLang,
-          activeLanguages: activeLangs,
-          cap: 4,
-        );
-      }
 
       if (albumArtworkResolver != null && moodAlbums.isNotEmpty) {
         unawaited(
@@ -3442,7 +3093,6 @@ class HomeViewModel extends ChangeNotifier {
           if (canonicalDedupKey(a.title).isNotEmpty) canonicalDedupKey(a.title),
         ],
       };
-      if (_isDisposed || currentVibeEpoch != _vibeEpoch) return;
 
       final moodArtists = await _resolveRegionalArtists(
         topArtists: const [],
@@ -3475,60 +3125,6 @@ class HomeViewModel extends ChangeNotifier {
       _vibeArtists = [];
       _isLoadingVibe = false;
       _safeNotify();
-    }
-  }
-
-  static String _moodAlignedGenrePhrase(
-    MoodCategory mood,
-    List<String> activeGenres,
-  ) {
-    if (activeGenres.isEmpty) return '';
-    final preferredByMood = switch (mood.id) {
-      'chill' => const ['melody', 'indie', 'sufi_folk', 'classical'],
-      'focus' => const ['lofi', 'classical', 'indie', 'melody'],
-      'workout' => const [
-        'hip_hop',
-        'film_ost',
-        'bhangra',
-        'electronic',
-        'rock',
-      ],
-      'night' => const ['rnb_soul', 'sufi_folk', 'melody', 'indie'],
-      'party' => const ['pop', 'electronic', 'bhangra', 'film_ost', 'hip_hop'],
-      _ => const <String>[],
-    };
-    final activeSet = activeGenres.map((g) => g.trim().toLowerCase()).toSet();
-    final matchedId = preferredByMood.firstWhere(
-      activeSet.contains,
-      orElse: () => activeGenres.first.trim().toLowerCase(),
-    );
-    switch (matchedId) {
-      case 'hip_hop':
-        return 'hip hop rap';
-      case 'melody':
-        return 'unplugged acoustic';
-      case 'lofi':
-        return 'instrumental piano ambient';
-      case 'electronic':
-        return 'electronic dance';
-      case 'bhangra':
-        return 'bhangra dhol hits';
-      case 'rnb_soul':
-        return 'r&b soul slow';
-      case 'sufi_folk':
-        return 'sufi acoustic ghazal';
-      case 'rock':
-        return 'indie rock guitar';
-      case 'classical':
-        return 'classical flute raga';
-      case 'indie':
-        return 'indie unplugged';
-      case 'pop':
-        return 'dance pop synth';
-      case 'film_ost':
-        return 'cinema soundtrack hits';
-      default:
-        return '';
     }
   }
 

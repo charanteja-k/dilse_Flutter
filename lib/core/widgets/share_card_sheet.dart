@@ -1,13 +1,12 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../extensions/context_extensions.dart';
+import '../utils/local_file_exporter.dart';
 import 'dilse_logo.dart';
 import 'dilse_notification.dart';
 
@@ -111,28 +110,26 @@ class _ShareCardModalState extends State<ShareCardModal> {
       image.dispose();
       if (byteData == null) return;
 
-      final dir = await getApplicationDocumentsDirectory();
-      final cardsDir = Directory('${dir.path}/dilse_cards');
-      if (!await cardsDir.exists()) {
-        await cardsDir.create(recursive: true);
-      }
       final safeTitle = widget.title
           .replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')
           .replaceAll(RegExp(r'^_+|_+$'), '');
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final prefix = widget.quoteLines.isNotEmpty ? 'quote' : 'track';
-      final file = File(
-        '${cardsDir.path}/${prefix}_${safeTitle.isEmpty ? 'dilse' : safeTitle}_$stamp.png',
+      final fileName =
+          '${prefix}_${safeTitle.isEmpty ? 'dilse' : safeTitle}_$stamp.png';
+      final savedPath = await saveBytesToAppDocuments(
+        subfolder: 'dilse_cards',
+        fileName: fileName,
+        bytes: byteData.buffer.asUint8List(),
       );
-      await file.writeAsBytes(byteData.buffer.asUint8List(), flush: true);
       await Clipboard.setData(ClipboardData(text: _formattedShareText));
 
       if (!context.mounted) return;
       Navigator.of(context).pop();
       DilSeNotification.success(
         context,
-        'Card Saved & Copied',
-        subtitle: file.path,
+        savedPath != null ? 'Card Saved & Copied' : 'Copied to Clipboard',
+        subtitle: savedPath ?? '${widget.title} • ${widget.artist}',
       );
     } catch (_) {
       if (context.mounted) {

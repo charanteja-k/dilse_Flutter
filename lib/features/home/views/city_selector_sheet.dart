@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/extensions/context_extensions.dart';
+import '../../auth/viewmodels/auth_viewmodel.dart';
+import '../../search/viewmodels/search_viewmodel.dart';
 import '../viewmodels/home_viewmodel.dart';
 
 /// Monochrome vector landmark emblem representing each music city as an
@@ -544,6 +546,16 @@ class CitySelectorSheet extends StatelessWidget {
                 activeCityId: activeCityId,
                 onCitySelected: (city) {
                   homeVm.selectCity(city.id);
+                  try {
+                    final searchVm = context.read<SearchViewModel?>();
+                    searchVm?.clearCategoryCache();
+                    searchVm?.refreshDynamicArtists(
+                      preferredLanguages: city.languages,
+                    );
+                  } catch (_) {}
+                  try {
+                    context.read<AuthViewModel?>()?.scheduleBackgroundSync();
+                  } catch (_) {}
                   Navigator.of(context).pop();
                 },
               ),

@@ -745,6 +745,57 @@ void main() {
         );
       },
     );
+
+    test(
+      'GLOBAL MadeForYou crossover strictly excludes Bollywood and regional language leaks',
+      () async {
+        const engine = MadeForYouCrossoverEngine();
+        final repo = _TestAudioRepo()
+          ..fallbackSongs = [
+            _song('g_ok', 'As It Was', 'Harry Styles', album: "Harry's House"),
+            _song(
+              'hi_leak',
+              'Kesariya (From "Brahmastra")',
+              'Arijit Singh',
+              album: 'Brahmastra',
+            ),
+            _song(
+              'te_leak',
+              'Samajavaragamana',
+              'Sid Sriram',
+              album: 'Ala Vaikunthapurramuloo',
+            ),
+          ];
+        final homeRepo = _TestHomeCatalogRepo();
+        final ctx = CircadianContext.fromHour(19, primaryLanguage: 'Mix');
+
+        const profile = TasteProfile(
+          languages: ['english', 'telugu'],
+          lovedGenres: ['pop', 'indie'],
+          lovedArtists: ['The Weeknd', 'Sid Sriram'],
+          preferredVibes: ['chill'],
+        );
+
+        final mixes = await engine.generateCrossovers(
+          tasteProfile: profile,
+          stats: const [],
+          likedSongs: [_song('l_en', 'Blinding Lights', 'The Weeknd')],
+          activeLanguages: const ['english', 'telugu'],
+          circadianContext: ctx,
+          audioRepository: repo,
+          homeCatalogRepository: homeRepo,
+          now: DateTime(2026, 12, 30, 19),
+        );
+
+        final globalMix = mixes.firstWhere(
+          (m) => m.id.startsWith('crossover_global_'),
+        );
+        final ids = globalMix.songs.map((s) => s.id).toSet();
+        expect(ids, contains('g_ok'));
+        expect(ids, isNot(contains('hi_leak')));
+        expect(ids, isNot(contains('te_leak')));
+      },
+    );
   });
 
   group('5. Universal Typo Tolerance & Instant Autocomplete', () {

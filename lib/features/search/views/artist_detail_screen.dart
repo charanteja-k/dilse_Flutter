@@ -783,145 +783,159 @@ class _ArtistDetailViewState extends State<_ArtistDetailView> {
     int rank,
     List<SongModel> allTracks,
   ) {
-    final playerVm = context.watch<AudioPlayerViewModel>();
-    final isCurrent = playerVm.currentSong?.id == song.id;
     final textTheme = Theme.of(context).textTheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final thumbPx = (context.sizes.thumbnailMd * dpr).round().clamp(96, 256);
 
-    return SwipeToPlayNextTile(
-      tileKey: ValueKey('artist_${song.id}_$rank'),
-      song: song,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () {
-            HapticFeedback.lightImpact();
-            playerVm.playFromQueue(allTracks, initialIndex: rank - 1);
-          },
-          borderRadius: context.radius.asBorderRadiusMd,
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              vertical: context.spacing.xs,
-              horizontal: context.spacing.xs,
-            ),
-            decoration: isCurrent
-                ? BoxDecoration(
-                    color: _kCardSurface,
-                    borderRadius: context.radius.asBorderRadiusMd,
-                    border: Border.all(color: _kHairlineBorder, width: 1.0),
-                  )
-                : null,
-            child: Row(
-              children: [
-                // 1-based tabular track number or active wave icon
-                SizedBox(
-                  width: 30,
-                  child: isCurrent
-                      ? Icon(
-                          Icons.volume_up_rounded,
-                          color: _kTextPrimary,
-                          size: context.sizes.iconSm,
-                        )
-                      : Text(
-                          '$rank',
-                          textAlign: TextAlign.center,
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: _kTextSecondary,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
+    return Builder(
+      builder: (context) {
+        final isCurrent = context.select<AudioPlayerViewModel, bool>(
+          (vm) => vm.currentSong?.id == song.id,
+        );
+
+        return SwipeToPlayNextTile(
+          tileKey: ValueKey('artist_${song.id}_$rank'),
+          song: song,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                context.read<AudioPlayerViewModel>().playFromQueue(
+                  allTracks,
+                  initialIndex: rank - 1,
+                );
+              },
+              borderRadius: context.radius.asBorderRadiusMd,
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  vertical: context.spacing.xs,
+                  horizontal: context.spacing.xs,
                 ),
-                SizedBox(width: context.spacing.xs),
-                // 500x500 Song Thumbnail with high filterQuality
-                ClipRRect(
-                  borderRadius: context.radius.asBorderRadiusSm,
-                  child: Container(
-                    width: context.sizes.thumbnailMd,
-                    height: context.sizes.thumbnailMd,
-                    decoration: BoxDecoration(
-                      color: _kCardSurface,
-                      border: Border.all(color: _kHairlineBorder, width: 0.8),
-                    ),
-                    child: song.thumbnailUrl.isNotEmpty
-                        ? Image.network(
-                            song.thumbnailUrl,
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.high,
-                            cacheWidth: thumbPx,
-                            cacheHeight: thumbPx,
-                            errorBuilder: (_, _, _) => Icon(
-                              Icons.music_note_rounded,
-                              color: _kTextSecondary,
+                decoration: isCurrent
+                    ? BoxDecoration(
+                        color: _kCardSurface,
+                        borderRadius: context.radius.asBorderRadiusMd,
+                        border: Border.all(color: _kHairlineBorder, width: 1.0),
+                      )
+                    : null,
+                child: Row(
+                  children: [
+                    // 1-based tabular track number or active wave icon
+                    SizedBox(
+                      width: 30,
+                      child: isCurrent
+                          ? Icon(
+                              Icons.volume_up_rounded,
+                              color: _kTextPrimary,
                               size: context.sizes.iconSm,
+                            )
+                          : Text(
+                              '$rank',
+                              textAlign: TextAlign.center,
+                              style: textTheme.bodyMedium?.copyWith(
+                                color: _kTextSecondary,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
-                          )
-                        : Icon(
-                            Icons.music_note_rounded,
-                            color: _kTextSecondary,
-                            size: context.sizes.iconSm,
+                    ),
+                    SizedBox(width: context.spacing.xs),
+                    // 500x500 Song Thumbnail with high filterQuality
+                    ClipRRect(
+                      borderRadius: context.radius.asBorderRadiusSm,
+                      child: Container(
+                        width: context.sizes.thumbnailMd,
+                        height: context.sizes.thumbnailMd,
+                        decoration: BoxDecoration(
+                          color: _kCardSurface,
+                          border: Border.all(
+                            color: _kHairlineBorder,
+                            width: 0.8,
                           ),
-                  ),
-                ),
-                SizedBox(width: context.spacing.sm),
-                // Title & Album/Artist subtitle
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        song.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.titleMedium?.copyWith(
-                          color: _kTextPrimary,
-                          fontWeight: isCurrent
-                              ? FontWeight.w800
-                              : FontWeight.w600,
                         ),
+                        child: song.thumbnailUrl.isNotEmpty
+                            ? Image.network(
+                                song.thumbnailUrl,
+                                fit: BoxFit.cover,
+                                filterQuality: FilterQuality.high,
+                                cacheWidth: thumbPx,
+                                cacheHeight: thumbPx,
+                                errorBuilder: (_, _, _) => Icon(
+                                  Icons.music_note_rounded,
+                                  color: _kTextSecondary,
+                                  size: context.sizes.iconSm,
+                                ),
+                              )
+                            : Icon(
+                                Icons.music_note_rounded,
+                                color: _kTextSecondary,
+                                size: context.sizes.iconSm,
+                              ),
                       ),
-                      SizedBox(height: context.spacing.xxs),
+                    ),
+                    SizedBox(width: context.spacing.sm),
+                    // Title & Album/Artist subtitle
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            song.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.titleMedium?.copyWith(
+                              color: _kTextPrimary,
+                              fontWeight: isCurrent
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                            ),
+                          ),
+                          SizedBox(height: context.spacing.xxs),
+                          Text(
+                            song.album.isNotEmpty && song.album != 'DilSe'
+                                ? '${song.album} • ${song.artist}'
+                                : song.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: _kTextSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (song.duration > Duration.zero) ...[
                       Text(
-                        song.album.isNotEmpty && song.album != 'DilSe'
-                            ? '${song.album} • ${song.artist}'
-                            : song.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        _formatDuration(song.duration),
                         style: textTheme.bodySmall?.copyWith(
                           color: _kTextSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
+                      SizedBox(width: context.spacing.xxs),
                     ],
-                  ),
-                ),
-                if (song.duration > Duration.zero) ...[
-                  Text(
-                    _formatDuration(song.duration),
-                    style: textTheme.bodySmall?.copyWith(
-                      color: _kTextSecondary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                    // Unified 3-dot More menu
+                    IconButton(
+                      icon: Icon(
+                        Icons.more_vert_rounded,
+                        color: _kTextSecondary,
+                        size: context.sizes.iconSm,
+                      ),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        SongOptionsBottomSheet.show(context, song);
+                      },
                     ),
-                  ),
-                  SizedBox(width: context.spacing.xxs),
-                ],
-                // Unified 3-dot More menu
-                IconButton(
-                  icon: Icon(
-                    Icons.more_vert_rounded,
-                    color: _kTextSecondary,
-                    size: context.sizes.iconSm,
-                  ),
-                  onPressed: () {
-                    HapticFeedback.lightImpact();
-                    SongOptionsBottomSheet.show(context, song);
-                  },
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:meta/meta.dart';
 
+import '../../../core/services/queue_calibrator.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/utils/song_identity.dart';
 import '../../../data/models/album_model.dart';
@@ -342,7 +343,19 @@ class MadeForYouCrossoverEngine {
         if (i < artistAlbumPool.length) rawBlend.add(artistAlbumPool[i]);
       }
 
-      // Filter clean, deduplicate & balance universally across user active languages
+      final allowedLangSet = spec.scopeLanguages
+          .map(
+            (l) => l.trim().toLowerCase() == 'global'
+                ? 'english'
+                : l.trim().toLowerCase(),
+          )
+          .where((l) => l.isNotEmpty)
+          .toSet();
+      final singleTrustedHint = allowedLangSet.length == 1
+          ? allowedLangSet.first
+          : null;
+
+      // Filter clean, deduplicate & strictly enforce target language boundary
       final cleanDeduped = SongIdentity.deduplicate(
         rawBlend
             .map(
@@ -350,10 +363,32 @@ class MadeForYouCrossoverEngine {
                 thumbnailUrl: ImageUtils.toHighResUrl(s.thumbnailUrl),
               ),
             )
-            .where(
-              (s) =>
-                  s.title.trim().isNotEmpty && HomeViewModel.isCleanMoodSong(s),
-            ),
+            .where((s) {
+              if (s.title.trim().isEmpty || !HomeViewModel.isCleanMoodSong(s)) {
+                return false;
+              }
+              if (allowedLangSet.isEmpty) return true;
+              if (singleTrustedHint != null) {
+                return QueueCalibrator.matchesStrictLanguage(
+                  s,
+                  allowedLanguages: allowedLangSet,
+                  trustedChartLanguage: singleTrustedHint,
+                );
+              }
+              // Multi-language blended crossover: reject any foreign-language track
+              // cleanly while keeping pre-scoped poolA/poolB unknown emerging tracks.
+              final inf = QueueCalibrator.inferSongLanguage(s);
+              if (inf != 'unknown') {
+                if (!allowedLangSet.contains(inf)) return false;
+                if (inf == 'english') {
+                  return QueueCalibrator.isPureGlobalEnglishTrack(
+                    s,
+                    allowUnknownWestern: true,
+                  );
+                }
+              }
+              return true;
+            }),
       );
       if (cleanDeduped.isEmpty) return null;
 

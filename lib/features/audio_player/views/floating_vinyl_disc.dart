@@ -297,6 +297,8 @@ class _FloatingVinylDiscState extends State<FloatingVinylDisc>
                 widget.song.thumbnailUrl,
                 width: labelSize,
                 height: labelSize,
+                cacheWidth: 160,
+                cacheHeight: 160,
                 fit: BoxFit.cover,
                 errorBuilder: (context, error, stackTrace) => Container(
                   color: context.colors.cardDarkSurface,

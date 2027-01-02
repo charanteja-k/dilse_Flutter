@@ -777,6 +777,8 @@ void main() {
         final vm = HomeViewModel(audioRepository: repo);
         addTearDown(vm.dispose);
 
+        await vm.setPreferredLanguages(const ['tamil']);
+
         // Start Chill (hangs), then immediately switch to Workout
         final chillFuture = vm.selectMood(1);
         await vm.selectMood(3); // Workout
@@ -840,7 +842,9 @@ void main() {
     testWidgets(
       'Tapping Chill renders hi-res 52x52 tiles and Shuffle plays via AudioPlayerViewModel',
       (tester) async {
-        SharedPreferences.setMockInitialValues({});
+        SharedPreferences.setMockInitialValues({
+          HomeViewModel.preferredLanguagesPrefKey: const ['telugu', 'hindi'],
+        });
         final driver = _StubAudioDriver();
         final repo = _ConfigurableAudioRepository();
         repo.onSearchSongs = (_, _) async => [
@@ -1707,7 +1711,7 @@ void main() {
           _song(
             id: 'mood_1',
             title: 'Mass Track',
-            artist: 'Thaman S',
+            artist: 'Anirudh Ravichander',
             thumb: 'https://c.saavncdn.com/2/m-150x150.jpg',
           ),
           _song(
@@ -2823,6 +2827,264 @@ void main() {
         expect(
           albums.map((a) => a.title),
           isNot(contains('Christmas Hip-Hop Party')),
+        );
+      },
+    );
+
+    test(
+      'Switching city on warm user updates Top Charts, Albums You Might Like, Made For You, TasteProfile.cityId, and active Mood',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final london = HomeViewModel.availableCities.firstWhere(
+          (c) => c.id == 'london',
+        );
+        final chennai = HomeViewModel.availableCities.firstWhere(
+          (c) => c.id == 'chennai',
+        );
+        final hyderabad = HomeViewModel.availableCities.firstWhere(
+          (c) => c.id == 'hyderabad',
+        );
+
+        final warmStats = [
+          const SongPlayStatsModel(
+            songId: 'w1',
+            title: 'Blinding Lights',
+            artist: 'The Weeknd',
+            language: 'english',
+            playCount: 8,
+            completedCount: 6,
+          ),
+        ];
+
+        final repo = _ConfigurableAudioRepository()
+          ..onSearchSongs = (q, _) async {
+            final ql = q.toLowerCase();
+            if (ql.contains('tamil') || ql.contains('anirudh')) {
+              return [
+                _song(
+                  id: 'ta_m',
+                  title: 'Hukum',
+                  artist: 'Anirudh Ravichander',
+                  album: 'Jailer',
+                ),
+              ];
+            }
+            if (ql.contains('telugu') || ql.contains('sid sriram')) {
+              return [
+                _song(
+                  id: 'te_m',
+                  title: 'Inkem Inkem Inkem Kaavaale',
+                  artist: 'Sid Sriram',
+                  album: 'Geetha Govindam',
+                ),
+              ];
+            }
+            return [
+              _song(
+                id: 'en_m',
+                title: 'Espresso',
+                artist: 'Sabrina Carpenter',
+                album: 'Short n Sweet',
+              ),
+            ];
+          }
+          ..onGetRecommendations = (q, _) async => [
+            _song(
+              id: 'rec_hi_leak',
+              title: 'Kesariya (From "Brahmastra")',
+              artist: 'Arijit Singh',
+              album: 'Brahmastra',
+            ),
+            _song(
+              id: 'rec_en',
+              title: 'Cruel Summer',
+              artist: 'Taylor Swift',
+              album: 'Lover',
+            ),
+          ];
+
+        final catalog = _ConfigurableCatalogRepository()
+          ..onFetchTopChartSongs = (lang, _) async {
+            final l = (lang ?? 'english').toLowerCase();
+            if (l == 'tamil') {
+              return [
+                _song(
+                  id: 'c_ta',
+                  title: 'Arabic Kuthu',
+                  artist: 'Anirudh Ravichander',
+                  album: 'Beast',
+                ),
+              ];
+            }
+            if (l == 'telugu') {
+              return [
+                _song(
+                  id: 'c_te',
+                  title: 'Samajavaragamana',
+                  artist: 'Sid Sriram',
+                  album: 'Ala Vaikunthapurramuloo',
+                ),
+              ];
+            }
+            return [
+              _song(
+                id: 'c_en',
+                title: 'Die With A Smile',
+                artist: 'Lady Gaga, Bruno Mars',
+                album: 'Mayhem',
+              ),
+            ];
+          }
+          ..onFetchFeaturedAlbums = (lang, _) async {
+            final l = (lang ?? 'english').toLowerCase();
+            return [
+              AlbumModel(
+                id: 'alb_$l',
+                title: l == 'english' ? 'After Hours' : '$l Top Soundtrack',
+                subtitle: l == 'english' ? 'The Weeknd' : 'Studio OST',
+                artist: l == 'english'
+                    ? 'The Weeknd'
+                    : (l == 'tamil' ? 'Anirudh Ravichander' : 'Sid Sriram'),
+                year: '2025',
+                language: l,
+                thumbnailUrl: 'https://c.saavncdn.com/1/$l-500x500.jpg',
+                songCount: 10,
+              ),
+            ];
+          }
+          ..onFetchAlbumsForTopArtists = (_, _) async => const [
+            AlbumModel(
+              id: 'stale_warm_alb',
+              title: 'Old Warm Cache LP',
+              subtitle: 'The Weeknd',
+              artist: 'The Weeknd',
+              year: '2020',
+              language: 'english',
+              thumbnailUrl: 'https://c.saavncdn.com/1/w-500x500.jpg',
+              songCount: 10,
+            ),
+          ];
+
+        final vm = HomeViewModel(
+          audioRepository: repo,
+          homeCatalogRepository: catalog,
+          storageDatasource: _StubStorageDatasource(
+            liked: [
+              _song(id: 'l1', title: 'Blinding Lights', artist: 'The Weeknd'),
+            ],
+          ),
+          telemetryDatasource: _StubTelemetryDatasource(warmStats),
+        );
+        addTearDown(vm.dispose);
+
+        await vm.loadHomeFeed();
+        await vm.selectMood(1); // Chill active
+
+        // 1) Switch to London (english)
+        await vm.selectCity(london.id);
+        expect(vm.activeCityId, equals('london'));
+        expect(vm.tasteProfile.cityId, equals('london'));
+        expect(vm.topChartsIndia.map((s) => s.id), contains('c_en'));
+        expect(vm.mightLikeAlbums.map((a) => a.id), contains('alb_english'));
+        // Bollywood leak must never enter English Mood
+        expect(
+          vm.vibeRadioTracks.map((s) => s.id),
+          isNot(contains('rec_hi_leak')),
+        );
+        expect(vm.vibeRadioTracks.map((s) => s.id), contains('en_m'));
+
+        // 2) Switch to Chennai (tamil, english) on warm user -> Chennai chart + album + mood
+        await vm.selectCity(chennai.id);
+        expect(vm.activeCityId, equals('chennai'));
+        expect(vm.tasteProfile.cityId, equals('chennai'));
+        expect(vm.topChartsIndia.map((s) => s.id), contains('c_ta'));
+        expect(vm.mightLikeAlbums.map((a) => a.id), contains('alb_tamil'));
+        expect(vm.vibeRadioTracks.map((s) => s.id), contains('ta_m'));
+        expect(vm.madeForYouCrossovers, isNotEmpty);
+
+        // 3) Switch to Hyderabad (telugu, english) -> Telugu chart + album + mood
+        await vm.selectCity(hyderabad.id);
+        expect(vm.activeCityId, equals('hyderabad'));
+        expect(vm.tasteProfile.cityId, equals('hyderabad'));
+        expect(vm.topChartsIndia.map((s) => s.id), contains('c_te'));
+        expect(vm.mightLikeAlbums.map((a) => a.id), contains('alb_telugu'));
+        expect(vm.vibeRadioTracks.map((s) => s.id), contains('te_m'));
+      },
+    );
+
+    test(
+      'Single regional Mood (Tamil) rejects Telugu/Hindi tracks, and English Mood rejects regional/Bollywood leaks',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final repo = _ConfigurableAudioRepository();
+        repo.onGetRecommendations = (q, _) async => [
+          _song(
+            id: 'te_intruder',
+            title: 'Inkem Inkem Inkem Kaavaale',
+            artist: 'Sid Sriram',
+          ),
+          _song(
+            id: 'hi_intruder',
+            title: 'Abhi Na Jao Chhod Kar',
+            artist: 'Mohammed Rafi, Asha Bhosle',
+          ),
+          _song(
+            id: 'ta_valid',
+            title: 'Kanave Kanave',
+            artist: 'Anirudh Ravichander',
+          ),
+          _song(id: 'en_valid', title: 'Midnight Rain', artist: 'Taylor Swift'),
+        ];
+        repo.onSearchSongs = (q, _) async => [
+          _song(
+            id: 'hi_s_intruder',
+            title: 'Tum Hi Ho',
+            artist: 'Arijit Singh',
+          ),
+          _song(id: 'te_s_intruder', title: 'Butta Bomma', artist: 'Thaman S'),
+          _song(
+            id: 'ta_s_valid',
+            title: 'Munbe Vaa',
+            artist: 'A.R. Rahman, Naresh Iyer',
+          ),
+          _song(id: 'en_s_valid', title: 'After Hours', artist: 'The Weeknd'),
+        ];
+
+        final vm = HomeViewModel(audioRepository: repo);
+        addTearDown(vm.dispose);
+
+        await vm.setPreferredLanguages(const ['tamil', 'english']);
+        await vm.selectMood(1);
+        await vm.setMoodLanguage('tamil');
+        final tamilIds = vm.vibeRadioTracks.map((s) => s.id).toSet();
+        expect(tamilIds, containsAll(['ta_valid', 'ta_s_valid']));
+        expect(
+          tamilIds,
+          isNot(
+            anyOf(
+              contains('te_intruder'),
+              contains('te_s_intruder'),
+              contains('hi_intruder'),
+              contains('hi_s_intruder'),
+              contains('en_valid'),
+            ),
+          ),
+        );
+
+        await vm.setMoodLanguage('english');
+        final englishIds = vm.vibeRadioTracks.map((s) => s.id).toSet();
+        expect(englishIds, contains('en_s_valid'));
+        expect(
+          englishIds,
+          isNot(
+            anyOf(
+              contains('hi_intruder'),
+              contains('hi_s_intruder'),
+              contains('te_intruder'),
+              contains('te_s_intruder'),
+              contains('ta_valid'),
+            ),
+          ),
         );
       },
     );

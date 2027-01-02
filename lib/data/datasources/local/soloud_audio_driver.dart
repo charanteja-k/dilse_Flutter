@@ -188,15 +188,23 @@ class JustAudioDriverImpl
     _fadeSession++;
     _isCrossfading = false;
     if (clearStandby) {
-      _standbySession++;
+      final session = ++_standbySession;
+      final hadStandbyWork =
+          _standbyBufferedSongId != null || _standbyPrebufferingSongId != null;
       _standbyBufferedSongId = null;
       _standbyPrebufferingSongId = null;
-      unawaited(() async {
-        try {
-          await _standbyPlayer.stop();
-          await _standbyPlayer.setVolume(1.0);
-        } catch (_) {}
-      }());
+      _standbyInitialPosition = Duration.zero;
+      if (hadStandbyWork) {
+        unawaited(() async {
+          try {
+            if (_isDisposed || session != _standbySession) return;
+            await _standbyPlayer.stop();
+            if (!_isDisposed && session == _standbySession) {
+              await _standbyPlayer.setVolume(1.0);
+            }
+          } catch (_) {}
+        }());
+      }
     }
     unawaited(() async {
       try {
@@ -406,17 +414,57 @@ class JustAudioDriverImpl
         }),
       );
 
-      // Hold outgoing at 100% until incoming deck begins decoding (max 300ms guard).
+      // Hold outgoing at 100% until incoming deck is actually decoded/playing
+      // so we never fade out outgoing audio into silent buffering.
       final warmWatch = Stopwatch()..start();
-      while (!incomingPlayer.playing &&
-          warmWatch.elapsedMilliseconds < 300 &&
-          !_isDisposed &&
-          _fadeSession == session) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+      while (!_isDisposed &&
+          _fadeSession == session &&
+          outgoingPlayer.playing &&
+          outgoingPlayer.processingState != ja.ProcessingState.completed) {
+        final readyOrPlaying =
+            incomingPlayer.playing ||
+            incomingPlayer.processingState == ja.ProcessingState.ready;
+        if (readyOrPlaying) break;
+        if (warmWatch.elapsedMilliseconds >= 1400) break;
+        await Future<void>.delayed(const Duration(milliseconds: 25));
       }
 
       if (_isDisposed || _fadeSession != session) {
         return;
+      }
+
+      final incomingFailed =
+          !incomingPlayer.playing &&
+          incomingPlayer.processingState == ja.ProcessingState.idle;
+      if (incomingFailed || !outgoingPlayer.playing) {
+        _isCrossfading = false;
+        await playSongAtPosition(song, initialPosition: initialPosition);
+        return;
+      }
+
+      // Compute effective overlap AFTER incoming deck is decoded so slow networks
+      // or late buffers do not truncate mid-fade and cause a silent tail cut.
+      int effectiveMs = duration.inMilliseconds.clamp(1000, 12000);
+      final inDur = incomingPlayer.duration;
+      if (inDur != null &&
+          inDur.inMilliseconds > 0 &&
+          inDur.inMilliseconds <= effectiveMs * 2) {
+        effectiveMs = (inDur.inMilliseconds ~/ 2).clamp(1000, effectiveMs);
+      }
+      final outDur = outgoingPlayer.duration;
+      final outPos = outgoingPlayer.position;
+      if (outDur != null && outDur > outPos) {
+        final remainingMs = (outDur - outPos).inMilliseconds;
+        // Reserve ~150ms before EOF so outgoing deck reaches 0% cleanly before completion.
+        final safeMaxMs = remainingMs - 150;
+        if (safeMaxMs < 400) {
+          _isCrossfading = false;
+          await playSongAtPosition(song, initialPosition: initialPosition);
+          return;
+        }
+        if (safeMaxMs < effectiveMs) {
+          effectiveMs = safeMaxMs.clamp(400, effectiveMs);
+        }
       }
 
       // Swap active deck so UI scrubber, lyrics, and lockscreen track the incoming
@@ -438,25 +486,12 @@ class JustAudioDriverImpl
       _audioHandler?.notifyLoading(isLoading: false);
       _setState(PlaybackState.playing);
 
-      // Adapt effective overlap window to short incoming or remaining outgoing durations.
-      int effectiveMs = duration.inMilliseconds.clamp(1000, 12000);
-      final inDur = incomingPlayer.duration;
-      if (inDur != null &&
-          inDur.inMilliseconds > 0 &&
-          inDur.inMilliseconds <= effectiveMs * 2) {
-        effectiveMs = (inDur.inMilliseconds ~/ 2).clamp(1000, effectiveMs);
-      }
-      final outDur = outgoingPlayer.duration;
-      final outPos = outgoingPlayer.position;
-      if (outDur != null && outDur > outPos) {
-        final remainingMs = (outDur - outPos).inMilliseconds;
-        if (remainingMs > 500 && remainingMs < effectiveMs) {
-          effectiveMs = remainingMs.clamp(500, effectiveMs);
-        }
-      }
-
+      // Pace platform setVolume channels smoothly (~25 steps max) to avoid choking
+      // Android's main UI thread during transitions.
       final fadeWatch = Stopwatch()..start();
-      final int tickMs = (effectiveMs / 40).clamp(16, 75).toInt();
+      final int tickMs = (effectiveMs / 26).clamp(36, 80).toInt();
+      double lastOutVol = -1.0;
+      double lastInVol = -1.0;
 
       while (true) {
         if (_isDisposed || _fadeSession != session) {
@@ -465,36 +500,53 @@ class JustAudioDriverImpl
         final double progress = (fadeWatch.elapsedMilliseconds / effectiveMs)
             .clamp(0.0, 1.0);
         // Equal-power crossfade curve maintains constant acoustic energy across transition.
-        final double outVol = math
-            .cos(progress * 0.5 * math.pi)
-            .clamp(0.0, 1.0);
-        final double inVol = math.sin(progress * 0.5 * math.pi).clamp(0.0, 1.0);
+        final double outVol = progress >= 1.0
+            ? 0.0
+            : math.cos(progress * 0.5 * math.pi).clamp(0.0, 1.0);
+        final double inVol = progress >= 1.0
+            ? 1.0
+            : math.sin(progress * 0.5 * math.pi).clamp(0.0, 1.0);
 
-        await Future.wait([
-          outgoingPlayer.setVolume(outVol),
-          incomingPlayer.setVolume(inVol),
-        ]);
+        final needsUpdate =
+            progress >= 1.0 ||
+            (outVol - lastOutVol).abs() >= 0.015 ||
+            (inVol - lastInVol).abs() >= 0.015;
+        if (needsUpdate) {
+          lastOutVol = outVol;
+          lastInVol = inVol;
+          await Future.wait([
+            outgoingPlayer.setVolume(outVol).catchError((_) {}),
+            incomingPlayer.setVolume(inVol).catchError((_) {}),
+          ]);
+        }
 
-        if (progress >= 1.0) break;
+        if (progress >= 1.0 ||
+            outgoingPlayer.processingState == ja.ProcessingState.completed) {
+          break;
+        }
         await Future<void>.delayed(Duration(milliseconds: tickMs));
       }
     } catch (e, stack) {
       debugPrint('[Crossfade] Error during dual-deck transition: $e\n$stack');
       if (!_isDisposed && _fadeSession == session) {
         _isCrossfading = false;
-        await playSong(song);
+        await playSongAtPosition(song, initialPosition: initialPosition);
       }
     } finally {
       if (_fadeSession == session) {
         _isCrossfading = false;
+        if (!identical(outgoingPlayer, _activePlayer)) {
+          try {
+            await outgoingPlayer.stop();
+            await outgoingPlayer.setVolume(1.0);
+          } catch (_) {}
+        }
         try {
-          await outgoingPlayer.stop();
-          await outgoingPlayer.setVolume(1.0);
+          await _activePlayer.setVolume(1.0);
         } catch (_) {}
-        try {
-          await incomingPlayer.setVolume(1.0);
-        } catch (_) {}
-        _audioHandler?.bindPlayer(_activePlayer);
+        if (!_isDisposed) {
+          _audioHandler?.bindPlayer(_activePlayer);
+        }
         debugPrint(
           '[Crossfade] Equal-power transition completed for "${song.title}".',
         );

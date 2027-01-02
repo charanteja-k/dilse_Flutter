@@ -455,11 +455,52 @@ class ResolveCategorySongsUseCase {
       tasteProfile: tasteProfile,
     );
 
+    final activeLangSet = activeLangs
+        .map((l) => l.trim().toLowerCase())
+        .where((l) => l.isNotEmpty)
+        .toSet();
+    final strictScopedLangs =
+        (category.isRegionalCategory && category.primaryLanguage != null)
+        ? {category.primaryLanguage!.trim().toLowerCase()}
+        : (category.id == 'pop_global' ? const {'english'} : activeLangSet);
+
     for (final raw in rawPool) {
       final song = raw.song.copyWith(
         thumbnailUrl: ImageUtils.toHighResUrl(raw.song.thumbnailUrl),
       );
       if (!isCleanCategoryTrack(song, category)) continue;
+      if (strictScopedLangs.isNotEmpty) {
+        final normHint = raw.language.trim().toLowerCase() == 'global'
+            ? 'english'
+            : raw.language.trim().toLowerCase();
+        // Every category query in ResolveCategorySongsUseCase is tagged with its
+        // explicit query language; allow unknown emerging artists only within
+        // that language while still hard-rejecting any foreign/Indian leaks.
+        final trustedHint = normHint.isNotEmpty ? normHint : null;
+        if (category.isRegionalCategory ||
+            category.id == 'pop_global' ||
+            strictScopedLangs.length == 1) {
+          if (!QueueCalibrator.matchesStrictLanguage(
+            song,
+            allowedLanguages: strictScopedLangs,
+            trustedChartLanguage: trustedHint,
+          )) {
+            continue;
+          }
+        } else {
+          final inf = QueueCalibrator.inferSongLanguage(song);
+          if (inf != 'unknown') {
+            if (!strictScopedLangs.contains(inf)) continue;
+            if (inf == 'english' &&
+                !QueueCalibrator.isPureGlobalEnglishTrack(
+                  song,
+                  allowUnknownWestern: true,
+                )) {
+              continue;
+            }
+          }
+        }
+      }
       if (!_passesGenreRelevance(
         song: song,
         category: category,
